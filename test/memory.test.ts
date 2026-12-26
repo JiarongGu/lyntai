@@ -356,6 +356,17 @@ test('a new file can be opened by several at once', async (t) => {
   Atomics.store(go, 0, 1)
   Atomics.notify(go, 0)
   assert.deepEqual(await ended, [[0], [0], [0], [0]])
+
+  // one that has just been made, while another is at it: whoever comes then waits
+  const made = `${path}/made.db`
+  openMemory(made).close()
+  const holding = new Worker(`const { DatabaseSync } = require('node:sqlite'), { workerData, parentPort } = require('node:worker_threads'), db = new DatabaseSync(workerData, { timeout: 5000 })
+    db.exec('PRAGMA journal_mode = DELETE; BEGIN IMMEDIATE')
+    parentPort.postMessage('held')
+    setTimeout(() => { db.exec('ROLLBACK'); db.close() }, 300)`, { eval: true, workerData: made }), over = once(holding, 'exit')
+  await once(holding, 'message')
+  openMemory(made).close()
+  await over
 })
 
 test('pruning by date goes by when an entry was last written', async (t) => {

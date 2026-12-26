@@ -165,7 +165,7 @@ export function openDatabase(path: string): DatabaseSync {
       }
       database.exec(`${schema} COMMIT`)
     }
-    database.exec('PRAGMA journal_mode = WAL')
+    writeAhead(database)
     // how many of the terms, one to a line and in capitals, stand in a text
     database.function('lyntai_held', { deterministic: true }, (text, terms) => {
       const capitals = narrow(String(text)).toUpperCase()
@@ -182,6 +182,22 @@ export function openDatabase(path: string): DatabaseSync {
   } catch (error) {
     database.close()
     throw error
+  }
+}
+
+/**
+ * Turns to a log that others can read beside, which the file keeps from then on. Where several open a new file at once each may find it locked by another
+ * at this, and SQLite, which waits otherwise, does not here.
+ */
+function writeAhead(database: DatabaseSync): void {
+  for (const until = Date.now() + 5000; ;) {
+    try {
+      return database.exec('PRAGMA journal_mode = WAL')
+    } catch (error) {
+      const isBusy = ((error as { errcode?: number }).errcode ?? 0) % 256 === 5
+      if (!isBusy || Date.now() > until) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+    }
   }
 }
 
