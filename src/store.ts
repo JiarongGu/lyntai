@@ -930,7 +930,10 @@ export class Store {
   }
 
   #run(sql: string, values: Row): number {
-    return Number(this.#prepare(sql).run(this.#bound(values)).changes)
+    const statement = this.#prepare(sql)
+    // with the changes comes the last row that was written, and the indexes number theirs beyond what a number holds
+    statement.setReadBigInts(true)
+    return Number(statement.run(this.#bound(values)).changes)
   }
 
   #prepare(sql: string): StatementSync {

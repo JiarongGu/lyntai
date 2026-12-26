@@ -252,3 +252,18 @@ test('what is told of an entry does not go by the way a word of somebody reached
   }
   assert.deepEqual(seen[0], seen[1])
 })
+
+test('what was replaced is deleted in whatever language it is, and no word of it is left', async (t) => {
+  const days = ['周一', '周二', '周三', '周四', '周五', '周六'], things = ['开会', '排练', '买菜', '看牙', '寄信']
+  for (const english of [false, true]) {
+    const path = fileIn(t), memory = memoryOf(t, {}, path), ids: number[] = []
+    for (let i = 0; i < 40; i++) ids.push(await say(memory, `${english && i % 2 === 0 ? `Take the umbrella, number ${i}. ` : ''}${days[i % 6]}要去${things[i % 5]}，记得带伞。`, { occurrence: `${i}` }))
+    const [bird, zoo] = await write(memory, '妹妹怕鸵鸟，别带她去。', '动物园周一关门。')
+    const { replaced } = await memory.acceptDream(dreamt('one', entry('动物园周一关门，妹妹不去。', [bird, zoo]), entry('周一开会，周二排练，都要带伞。', ids.slice(0, 2))), replace)
+    assert.equal(await memory.forget('me', replaced), 4)
+    assert.deepEqual([(await memory.recall({ taskKey: 'me', query: '鸵鸟', lens: 'lookup', validity: 'history' })).items.length, (await memory.recall({ taskKey: 'me', query: '带伞', lens: 'lookup', limit: 100 })).items.length], [0, 39])
+    memory.close()
+    const bytes = readFileSync(path)
+    for (const word of ['鸵鸟', '怕鸵', '鸟，']) assert.ok(!bytes.includes(word), word)
+  }
+})
