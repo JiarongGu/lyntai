@@ -111,6 +111,44 @@ test('a recall can be narrowed by anything known of an entry, however far down t
   }
 })
 
+test('what the application does not want to see is told nowhere, and bars no way', async (t) => {
+  const memory = memoryOf(t, { beside: { secret: 3 } })
+  const write = async (content: string, more = {}) => (await memory.remember({ ...home, content, ...more })).id
+  const code = await write('PRIVATE the code is 1234.', { kind: 'private', story: 'the lock' })
+  const changed = await write('The code has been changed.', { supersedes: [code], story: 'the lock' })
+  const hidden = await write('PRIVATE Lin is ill.', { kind: 'private', from: [changed], story: 'the lock' })
+  const dinner = await write('We moved the dinner.', { from: [hidden, changed], story: 'the lock' })
+  await write('I am worried.', { kind: 'secret', from: [changed] })
+  const where = (e: { kind?: string }) => e.kind !== 'private' && e.kind !== 'secret', asked = { taskKey: 'me', where }
+  const told: MemoryItem[] = []
+  const { items: [found] } = await memory.recall({ ...asked, query: 'code', detail: 'full' })
+  assert.deepEqual([found?.id, found?.earlier], [changed, undefined])
+  for (const lens of [undefined, 'wander', 'lookup'] as const) {
+    const { items, beside } = await memory.recall({ ...asked, query: 'code PRIVATE worried', lens })
+    told.push(...items, ...beside)
+    for await (const step of memory.walk({ ...asked, query: 'code', lens })) told.push(...step.newItems)
+    const opened = await memory.expand(changed, { ...asked, lens, validity: 'history' })
+    told.push(...opened.items, ...opened.beside)
+  }
+  told.push(...await memory.around(changed, { where }), ...(await memory.retrace({ ...asked, query: 'PRIVATE' })).flatMap((s) => s.items))
+  assert.ok(told.length > 10 && told.every(where) && told.every((i) => (i.earlier ?? []).length === 0))
+  assert.deepEqual(ids((await memory.retrace({ ...asked, query: 'the lock' }))[0]!.items), [changed, dinner], 'though one of its sources is not shown')
+  assert.deepEqual((await memory.stories('me', { where: (e) => e.kind === 'secret' })), [])
+
+  // a way through what is not shown, to what lies behind it
+  const chain = [await write('First.'), await write('PRIVATE second.', { kind: 'private' }), await write('PRIVATE third.', { kind: 'private' }), await write('Fourth.')]
+  await memory.link(chain[0]!, chain[1]!, { kind: 'then' }); await memory.link(chain[1]!, chain[2]!, { kind: 'then' }); await memory.link(chain[2]!, chain[3]!, { kind: 'then' })
+  const { items } = await memory.expand(chain[0]!, { where, kinds: ['then'] })
+  assert.deepEqual([ids(items), items[1]?.reach?.steps], [[chain[0], chain[3]], 3])
+  assert.deepEqual((await memory.expand(chain[1]!, { where })).items, [])
+
+  const only: MemoryItem[] = []
+  for await (const step of memory.walk({ taskKey: 'me', kind: 'private' })) only.push(...step.newItems)
+  assert.ok(only.length > 2 && only.every((i) => i.kind === 'private'), 'and a kind that was asked for holds for the whole of a walk')
+  await assert.rejects(memory.recall({ taskKey: 'me', where: (async () => true) as never }), /promise/)
+  for (const limit of [1.3, NaN]) await assert.rejects(memory.recall({ taskKey: 'me', limit }), /limit is/)
+})
+
 test('what belongs to one story is the application\'s to say, when it writes, later, and when it looks', async (t) => {
   const memory = memoryOf(t)
   const write = async (content: string, more = {}) => (await memory.remember({ ...home, content, ...more })).id
@@ -127,7 +165,8 @@ test('what belongs to one story is the application\'s to say, when it writes, la
   assert.deepEqual(await moving(), [source, first, stray, felt])
   assert.deepEqual(ids((await memory.retrace({ taskKey: 'me', id: stray }))[0]!.items), [source, first, stray, felt], 'from either end')
   assert.deepEqual(await moving({ where: (e: { story?: string }) => e.story === 'moving' }), [first])
-  assert.deepEqual(await memory.retrace({ taskKey: 'me', id: habit, where: (e) => e.kind !== 'trait' }), [])
+  const behind = (await memory.retrace({ taskKey: 'me', id: habit, where: (e) => e.kind !== 'trait' })).flatMap((s) => ids(s.items))
+  assert.ok(behind.includes(first) && behind.includes(other) && !behind.includes(habit), 'what is not shown still leads to what is')
 })
 
 test('some entries can be forgotten by their ids, and nothing else goes with them but what a dream wrote of them', async (t) => {

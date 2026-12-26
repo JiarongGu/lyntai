@@ -277,6 +277,14 @@ test('how findings are checked is a setting: strictly, statement by statement, o
   await assert.rejects(memory.dream({ taskKey: 'me', ask: dreamer().ask, check: 'hard' as 'soft' }), RangeError)
 })
 
+test('an answer may stand among other words, with braces of their own', async (t) => {
+  const memory = memoryOf(t)
+  await write(memory, ...lantern)
+  const ask: Ask = async ({ system }) => (system.includes('"checks"') ? 'As {asked}: {"checks":[{"id":1,"contradicts":false,"misattributed":false,"supported":true}]} (all {1} of them)'
+    : 'The set {1, 2} says it. {"note":"a } in it"} {"entries":[{"text":"Glue {and wind} do not go together.","from":[1,2]}]} Hope {that} helps.')
+  assert.deepEqual((await memory.dream({ taskKey: 'me', ask })).found.map((f) => f.text), ['Glue {and wind} do not go together.'])
+})
+
 test('what does not hold together in an answer is left out, and an answer that is none fails and leaves all unread', async (t) => {
   const memory = memoryOf(t)
   const [fell, glued] = await write(memory, ...lantern)

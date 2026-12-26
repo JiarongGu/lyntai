@@ -146,7 +146,7 @@ const told = (node: Node) => {
 
 /** The findings in an answer, each resting on entries that were read. What does not hold together is left out. */
 export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
-  const answer = objectIn(reply), parts = ['entries', 'links', 'corrections'].map((name) => answer[name])
+  const answer = objectIn(reply, ['entries', 'links', 'corrections']), parts = ['entries', 'links', 'corrections'].map((name) => answer[name])
   if (!parts.some(Array.isArray)) throw new Error('the model did not answer with findings')
   const [entries, links, corrections] = parts.map((part) => (Array.isArray(part) ? part.filter((p) => p !== null && typeof p === 'object') : [])) as [Raw[], Raw[], Raw[]]
   const held = new Set(rows.map((r) => r.node.content))
@@ -218,6 +218,19 @@ ${ofLinks} It has support ${setAside}
 Reply with ONLY a JSON object, one check for every id: {"checks":[{"id":1,"contradicts":false,"misattributed":false,"support":[[1],[1,2]],"kept":true}]}`,
 }
 
+/** Where the object that begins here ends, by its braces outside of any text; -1 when it does not. */
+function endOf(reply: string, start: number): number {
+  let depth = 0, quoted = false
+  for (let i = start; i < reply.length; i++) {
+    const c = reply[i]
+    if (quoted) { if (c === '\\') i++; else if (c === '"') quoted = false }
+    else if (c === '"') quoted = true
+    else if (c === '{') depth++
+    else if (c === '}' && --depth === 0) return i + 1
+  }
+  return -1
+}
+
 const statementsOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|(?<=[。！？])\s*|\n+/).map((s) => s.trim()).filter(Boolean)
 
 /** Whether every statement has records that bear it out; nothing where the answer does not fit the question. */
@@ -243,7 +256,7 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamF
   }
   const verdicts = new Map<number, Raw>()
   for (const batch of batches) {
-    const { checks } = objectIn(await ask({ system: checking[how], user: batch.join('\n') }))
+    const { checks } = objectIn(await ask({ system: checking[how], user: batch.join('\n') }), ['checks'])
     if (!Array.isArray(checks)) throw new Error('the model did not answer with checks')
     for (const check of checks) if (check !== null && typeof check === 'object') verdicts.set(Number(check.id), verdicts.has(Number(check.id)) ? {} : check)
   }
@@ -257,11 +270,15 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamF
   })
 }
 
-/** The object in an answer, which may stand in other words. */
-function objectIn(reply: string): Raw {
-  try {
-    const answer: unknown = JSON.parse(reply.slice(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
-    if (answer !== null && typeof answer === 'object') return answer as Raw
-  } catch { /* said below */ }
+/** The object in an answer that has one of these parts. It may stand among other words, with braces of their own. */
+function objectIn(reply: string, parts: string[]): Raw {
+  for (let start = reply.indexOf('{'); start >= 0; start = reply.indexOf('{', start + 1)) {
+    const end = endOf(reply, start)
+    if (end < 0) continue
+    try {
+      const answer = JSON.parse(reply.slice(start, end)) as Raw
+      if (parts.some((part) => part in answer)) return answer
+    } catch { /* no JSON, or not from here */ }
+  }
   throw new Error(`the model did not answer with a JSON object: ${reply.slice(0, 80)}`)
 }

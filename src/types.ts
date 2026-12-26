@@ -130,6 +130,8 @@ export interface ExpandOptions {
   charBudget?: number
   validity?: Reading
   lens?: Lens
+  /** Shows only the entries of which this is true, and nothing when it is not true of the one opened. */
+  where?: Where
   /** Follow these kinds of tie only. */
   kinds?: string[]
   /** Find nothing when the entry belongs to another task. */
@@ -167,6 +169,11 @@ export interface MemoryEntry {
   revision: number
 }
 
+/**
+ * Which entries you want to see, wherever it can be given: one it is not true of is not told, neither as an item nor in what is told of
+ * another, such as `earlier`. It hides an entry and bars no way: what lies behind it, by a tie or in a story, is still reached. It has to
+ * answer at once.
+ */
 export type Where = (entry: MemoryEntry) => boolean
 
 /** When a fact held. An entry whose writer stated none of this has no validity, and always holds. */
@@ -266,7 +273,7 @@ export interface RetraceQuery {
   id?: number
   /** The most entries to return: all when left out. What matched stays, then how each story ended, its own entries, and the nearest of the rest. */
   limit?: number
-  /** Leaves out the entries for which this is not true, and what only they lead to: `(entry) => entry.story !== undefined` keeps to what names its story. */
+  /** Shows only the entries of which this is true: `(entry) => entry.story !== undefined` keeps to what names its story. */
   where?: Where
   /** Follows these kinds of `links` into other stories as well, such as a `reminds-of` of your own. They come after. */
   links?: string[]
@@ -289,6 +296,8 @@ export interface AroundOptions {
   /** How many before it and how many after it: 3 when left out. */
   before?: number
   after?: number
+  /** Shows only the entries of which this is true, and counts no others. */
+  where?: Where
   /** Find nothing when the entry belongs to another task. */
   taskKey?: string
 }

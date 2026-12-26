@@ -12,7 +12,7 @@ import { Store, type About, type Neighbour, type Node, type Seed } from './store
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
   AcceptOptions, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
-  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, WriteResult,
+  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
 
@@ -24,6 +24,8 @@ const fadedFloor = 0.05
 /** Candidates read for each entry asked for, and the most read when entries that no longer hold crowd out those that do. */
 const candidatesPerItem = 4
 const maxCandidates = 1000
+/** How many entries in a row that are not to be shown an `expand` passes through on its way. */
+const mostPassed = 20
 /** As good as all of them, where SQLite wants a number. */
 const everyOne = 1e9
 /**
@@ -111,7 +113,7 @@ export interface MemoryOptions {
 /** Opens the memory kept in a SQLite file, which may be your application's own, and makes what is missing. */
 export function openMemory(path: string, options: MemoryOptions = {}): Memory {
   const { engine = 'memory', beside = {}, fades } = options
-  for (const [kind, most] of Object.entries(beside)) if (most !== false && !(most >= 0)) throw new RangeError(`beside: ${kind} is neither false nor how many`)
+  for (const [kind, most] of Object.entries(beside)) if (most !== false && !(most === Infinity || (Number.isInteger(most) && most >= 0))) throw new RangeError(`beside: ${kind} is neither false nor how many`)
   if (typeof fades === 'number') measured('fades', fades)
   return new Memory(new Store(path, engine, new Map(Object.entries(beside).map(([kind, most]) => [kind, most !== false]))), options)
 }
@@ -199,6 +201,7 @@ export class Memory {
   /** Finds what the query matches and what is tied to it, best first, as headlines unless asked for more. */
   async recall(query: MemoryQuery): Promise<MemoryRecall> {
     const way = query.kind ? lenses.lookup : wayOf(query.lens)
+    whole('limit', query.limit)
     if ((query.limit ?? defaultLimit) <= 0) return { items: [], beside: [] }
     const vector = query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
     const { recall, used } = this.#store.reading(() => this.#read(query, way, vector))
@@ -232,14 +235,14 @@ export class Memory {
       score: matcher ? matcher.score(node) : undefined,
       passage: matcher && detail === 'matching' ? matcher.passage(node.content, query.passageLength ?? defaultPassage) : undefined,
     }))
-    const recall = this.#told(itemsOf([...page, ...beside.map((node) => ({ node }))]), query.charBudget, [...page.map((c) => c.node), ...beside], page.length, now)
+    const recall = this.#told(itemsOf([...page, ...beside.map((node) => ({ node }))]), wanted, query.charBudget, [...page.map((c) => c.node), ...beside], page.length, now)
     return { recall, used: page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id)) }
   }
 
   /** The first `own` of the items, and what stands beside them, which has only the room that is left. */
-  #told(items: MemoryItem[], budget: number | undefined, nodes: Node[], own: number, now: Date): MemoryRecall {
+  #told(items: MemoryItem[], wanted: (node: Node) => boolean, budget: number | undefined, nodes: Node[], own: number, now: Date): MemoryRecall {
     const main = new Set(items.slice(0, own).map((i) => i.id))
-    const told = withTies(this.#store, within(budget, withEarlier(this.#store, items)), new Map(nodes.map((n) => [n.id, n])), now, ownKinds)
+    const told = withTies(this.#store, within(budget, withEarlier(this.#store, items, wanted)), new Map(nodes.map((n) => [n.id, n])), now, ownKinds)
     return { items: told.filter((i) => main.has(i.id)), beside: told.filter((i) => !main.has(i.id)) }
   }
 
@@ -316,6 +319,7 @@ export class Memory {
    */
   async retrace(query: RetraceQuery): Promise<Story[]> {
     const { taskKey } = query
+    whole('limit', query.limit)
     const vector = query.id === undefined && query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
     return this.#store.reading(() => {
       const now = this.#now(), alike = () => (vector ? this.#nearest(vector, taskKey, undefined, maxCandidates) : []).filter((n) => n.score >= resembling).map((n) => n.id)
@@ -327,7 +331,9 @@ export class Memory {
    * What was said around an entry, in its order and whole, with the entry itself among it: in the conversation `threadKey` names, else in
    * its `source`, else in its scope. Whether or not it still holds. Changes nothing.
    */
-  async around(id: number, { before = 3, after = 3, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
+  async around(id: number, { before = 3, after = 3, where, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
+    whole('before', before)
+    whole('after', after)
     return this.#store.reading(() => {
       const node = this.#store.node(id)
       if (!node || inside(node) || (taskKey !== undefined && taskKey !== node.taskKey)) return []
@@ -338,14 +344,17 @@ export class Memory {
         ?? this.#store.saidWhere(node.taskKey, { scope: node.scope })
       if (!said.some((e) => e.id === id)) said = [...said, { ...node, text: node.content }]
       const order = said.map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id), at = order.indexOf(id)
-      const shown = order.slice(Math.max(at - before, 0), at + after + 1), nodes = new Map(this.#store.some(shown).map((n) => [n.id, n]))
+      const wanted = wantedBy(where), sees = (ids: number[]) => (where ? this.#store.some(ids).filter(wanted).map((n) => n.id) : ids)
+      const seen = new Set(where ? sees(order) : order), [earlier, later] = [order.slice(0, at).filter((i) => seen.has(i)), order.slice(at + 1).filter((i) => seen.has(i))]
+      const shown = [...earlier.slice(Math.max(earlier.length - before, 0)), ...(seen.has(id) ? [id] : []), ...later.slice(0, after)]
+      const nodes = new Map(this.#store.some(shown).map((n) => [n.id, n]))
       return this.#whole(shown.map((i) => nodes.get(i)!), this.#now())
     })
   }
 
   /** The names stories have, the one last added to first: the name to use again for the same one. */
-  async stories(taskKey: string): Promise<StoryName[]> {
-    return storyNames(this.#store, taskKey)
+  async stories(taskKey: string, { where }: { where?: Where } = {}): Promise<StoryName[]> {
+    return this.#store.reading(() => storyNames(this.#store, taskKey, where))
   }
 
   /**
@@ -353,6 +362,7 @@ export class Memory {
    * longest. A day agreed on after it was brought up comes before the quiet. Changes nothing: only you know whether one was really brought up, and say so with `raised`.
    */
   async followUps({ taskKey, scope, limit = defaultLimit, where, quietDays = 3, all = false }: FollowUpQuery): Promise<MemoryItem[]> {
+    whole('limit', limit)
     const now = this.#now(), quietFor = (node: Node) => measured('quietDays', typeof quietDays === 'number' ? quietDays : quietDays(entryOf(node)), Infinity) * day
     return this.#store.reading(() => {
       const due = this.#openMatters(taskKey, scope, now).filter(wantedBy(where))
@@ -522,10 +532,14 @@ export class Memory {
   walk(query: MemoryQuery, options: WalkOptions = {}): AsyncGenerator<WalkStep, void> {
     // what the walk opens of itself is not remembered better for it; what you choose is
     const learns = options.choose !== undefined && wayOf(query.lens).learns.expand
-    const { taskKey, validity, lens, detail } = query
+    const { taskKey, validity, lens, detail, kind } = query
     const { hops } = options
-    return walk(() => this.recall(query), (id) =>
-      this.#expand(id, { taskKey, validity, lens, hops, detail: detail === 'full' ? 'full' : 'headline' }, learns), options)
+    // what the recall was asked for holds for all that follows
+    const where = kind === undefined ? query.where : (entry: MemoryEntry) => entry.kind === kind && (query.where?.(entry) ?? true)
+    return walk(() => this.recall(query), (id) => {
+      const { items, beside } = this.#expand(id, { taskKey, validity, lens, hops, where, detail: detail === 'full' ? 'full' : 'headline' }, learns)
+      return { items: kind === undefined ? items : [...items, ...beside], beside }
+    }, options)
   }
 
   /** States what one entry has to do with another. Stated again, the tie weighs more. */
@@ -653,28 +667,35 @@ export class Memory {
     const { validity = 'current', kinds } = options
     const node = this.#store.node(id)
     if (!node || inside(node) || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { items: [], beside: [] }
-    const now = this.#now(), full = options.detail === 'full'
+    const now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where)
+    if (!wanted(node)) return { items: [], beside: [] }
     const items = [this.#item(node, { full: true, relevance: 1 })], nodes = [node]
     // what a dream made opens with all it was made from, whether or not that still holds
     const madeOf = !kinds && (options.hops ?? 1) > 0 && node.metadata?.['dream.id'] !== undefined ? this.#store.sources([id]).get(id)?.map((s) => s.id) ?? [] : []
-    for (const source of this.#store.some(madeOf)) {
+    for (const source of this.#store.some(madeOf).filter(wanted)) {
       items.push(this.#item(source, { full, reach: { steps: 1, origin: id, from: id, kind: 'comes-from', weight: 1 } }))
       nodes.push(source)
     }
     const seen = new Set([id, ...madeOf])
     let frontier = [id]
     for (let steps = 1; steps <= Math.min(options.hops ?? 1, way.expandHops) && frontier.length > 0; steps++) {
-      const reached = this.#step(frontier, node.taskKey, way, defaultLimit, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id))
+      const reached: Neighbour[] = [], passed = new Map<number, number>()
+      // what is not to be shown is passed through, and what lies behind it is reached all the same
+      for (let at = frontier, further = 0; at.length > 0 && further <= mostPassed; further++) {
+        const next = this.#step(at, node.taskKey, way, defaultLimit, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id))
+        for (const n of next.filter(wanted)) reached.push(n), passed.set(n.id, further)
+        at = next.filter((n) => !wanted(n)).map((n) => n.id)
+      }
       const stale = this.#stale(reached, now)
       for (const next of reached.filter((n) => admits(validity, n.validity, now) && !stale.has(n.id))) {
-        items.push(this.#item(next, { full, reach: reachOf(next, steps, id) }))
+        items.push(this.#item(next, { full, reach: reachOf(next, steps + passed.get(next.id)!, id) }))
         nodes.push(next)
       }
       frontier = reached.map((n) => n.id)
     }
     if (learns && !node.standing) this.#store.attempt(() => this.#learn([node]), 100)
-    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => admits(validity, n.validity, now), now)
-    return this.#told([...items, ...beside.map((n) => this.#item(n, { full }))], options.charBudget, [...nodes, ...beside], items.length, now)
+    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => admits(validity, n.validity, now) && wanted(n), now)
+    return this.#told([...items, ...beside.map((n) => this.#item(n, { full }))], wanted, options.charBudget, [...nodes, ...beside], items.length, now)
   }
 
   #whole(nodes: Node[], now: Date): MemoryItem[] {
@@ -935,6 +956,11 @@ interface Found extends Candidate {
 function measured(name: string, value: number, most = Number.MAX_VALUE): number {
   if (!(value >= 0 && value <= most)) throw new RangeError(`${name} gave ${value}, which is no number from 0 up`)
   return value
+}
+
+/** How many of something: a whole number, or all there are. */
+function whole(name: string, value: number | undefined): void {
+  if (value !== undefined && value !== Infinity && !Number.isInteger(value)) throw new RangeError(`${name} is ${value}, which is no whole number`)
 }
 
 /** Neither moves the memory on, nor is held by its age. */

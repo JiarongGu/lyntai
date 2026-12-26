@@ -5,7 +5,7 @@ import { wantedBy, whenOf } from './items.ts'
 import { isDreamt, saidIn } from './notes.ts'
 import { narrow } from './search-terms.ts'
 import type { Node, Store } from './store.ts'
-import type { RetraceQuery, StoryName } from './types.ts'
+import type { RetraceQuery, StoryName, Where } from './types.ts'
 
 /**
  * What holds a story together. The first two are written for `from`, the last for what settles a follow-up; `same-story` is for the
@@ -28,11 +28,11 @@ const inTime = (a: Node, b: Node): number => whenOf(a).getTime() - whenOf(b).get
 /** The stories a topic or an entry belongs to, the best match's first. `alike` finds entries by meaning where no word matches. */
 export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[]): Told[] {
   const known = new Map<number, Node>(), wanted = wantedBy(where)
-  /** Those of these entries that can be part of a story: all but what dreams wrote of it, and what the application does not want. */
+  /** Those of these entries that can be part of a story: all but what dreams wrote of it. */
   const load = (ids: Iterable<number>): Node[] => {
     const all = [...new Set(ids)], missing = all.filter((i) => !known.has(i))
     if (missing.length > 0) for (const node of store.some(missing)) known.set(node.id, node)
-    return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && !isDreamt(n.kind) && wanted(n))
+    return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && !isDreamt(n.kind))
   }
   const tiesOf = (ids: number[]) => [...store.ties(ids, storyTies), ...store.versions(ids).map((v) => ({ ...v, kind: '' }))]
 
@@ -86,7 +86,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 
   const stories = new Map<string, { name?: string; ids: Set<number>; beyond: boolean }>()
   function open(at: number, beyond = false): void {
-    const node = load([at])[0] ?? store.some([at]).find((n) => n.taskKey === taskKey && wanted(n))
+    const node = load([at])[0] ?? store.some([at]).find((n) => n.taskKey === taskKey)
     if (!node) return
     const own = storyOf(node)
     const found = (own === undefined ? namesNear(node) : [own])
@@ -98,14 +98,19 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
   }
 
   const said = query.trim()
-  const matches = id !== undefined ? [id] : said && named(said).size > 0 ? said : matching(store, taskKey, said, alike, (ids) => (where ? load(ids).map((n) => n.id) : ids))
+  const matches = id !== undefined ? [id] : said && named(said).size > 0 ? said : matching(store, taskKey, said, alike, (ids) => {
+    if (!where) return ids.slice(0, mostMatches)
+    // those that are shown first, but a story may be found by what is not
+    const [shown, others] = [true, false].map((show) => load(ids).filter((n) => wanted(n) === show).slice(0, mostMatches).map((n) => n.id)) as [number[], number[]]
+    return [...shown, ...others]
+  })
   if (typeof matches === 'string') stories.set(`=${matches}`, { name: matches, ids: named(matches), beyond: false })
   else for (const at of matches) open(at)
   if (links.length > 0) for (const { ids } of [...stories.values()]) for (const { other } of store.ties(ids, links)) open(other, true)
 
   const hits = new Set(typeof matches === 'string' ? [] : matches)
   const told = [...stories.values()].map(({ name, ids, beyond }) => {
-    const nodes = [...ids].map((i) => known.get(i)!).sort(inTime)
+    const nodes = [...ids].map((i) => known.get(i)!).filter(wanted).sort(inTime)
     const ends = nodes.findLast((n) => name !== undefined && storyOf(n) === name)
     const places = nodes.flatMap((n, i) => (hits.has(n.id) ? [i] : []))
     // when there are too many: what matched, how it ended, the entries that name the story, and what lies nearest in time
@@ -114,7 +119,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
       rank: (beyond ? 4 : 0) + (hits.has(node.id) ? 0 : node === ends ? 1 : name !== undefined && storyOf(node) === name ? 2 : 3),
       far: places.length > 0 ? Math.min(...places.map((p) => Math.abs(p - i))) : nodes.length - i,
     }))
-    return { name, entries }
+    return { name: nodes.some((n) => storyOf(n) === name) ? name : undefined, entries }
   })
   const kept = new Set(told.flatMap((s) => s.entries).sort((a, b) => a.rank - b.rank || a.far - b.far).slice(0, limit))
   return told.map(({ name, entries }) => {
@@ -124,7 +129,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 }
 
 /** The entries a topic is about, the best match first, or the name of the story it names. */
-function matching(store: Store, taskKey: string, query: string, alike: () => number[], wanted: (ids: number[]) => number[]): number[] | string {
+function matching(store: Store, taskKey: string, query: string, alike: () => number[], best: (ids: number[]) => number[]): number[] | string {
   const topic = folded(query)
   if (topic === '') return []
   const entries = store.belonging(taskKey, storyTies).map((e) => ({ ...e, story: storyOf(e) }))
@@ -134,11 +139,11 @@ function matching(store: Store, taskKey: string, query: string, alike: () => num
   const found = entries.map((e) => ({ id: e.id, share: shareHeld(words, folded(`${e.story ?? ''}\n${e.text}`)) })).filter((e) => e.share > 0)
   if (found.length === 0) {
     const among = new Set(entries.map((e) => e.id))
-    return wanted(alike().filter((id) => among.has(id))).slice(0, 3)
+    return best(alike().filter((id) => among.has(id)).slice(0, 3))
   }
   // what holds one word of a topic is about something else where another entry holds the topic
   const least = found.reduce((most, f) => Math.max(most, f.share), 0) * 2 / 3
-  return wanted(found.filter((f) => f.share >= least).sort((a, b) => b.share - a.share || b.id - a.id).map((f) => f.id)).slice(0, mostMatches)
+  return best(found.filter((f) => f.share >= least).sort((a, b) => b.share - a.share || b.id - a.id).map((f) => f.id))
 }
 
 const folded = (text: string): string => narrow(text).toLowerCase()
@@ -166,8 +171,9 @@ function shareHeld(words: string[], text: string): number {
 }
 
 /** The names in use, the story with the latest entry first. */
-export function storyNames(store: Store, taskKey: string): StoryName[] {
-  const entries = store.belonging(taskKey, []).map((e) => ({ name: storyOf(e), at: whenOf(e) })).filter((e) => e.name !== undefined)
+export function storyNames(store: Store, taskKey: string, where: Where | undefined): StoryName[] {
+  const all = store.belonging(taskKey, []), shown = where && new Set(store.some(all.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
+  const entries = all.filter((e) => !shown || shown.has(e.id)).map((e) => ({ name: storyOf(e), at: whenOf(e) })).filter((e) => e.name !== undefined)
   return [...Map.groupBy(entries, (e) => e.name!)].map(([name, own]) => {
     const times = own.map((e) => e.at.getTime())
     return { name, entries: own.length, first: new Date(Math.min(...times)), latest: new Date(Math.max(...times)) }

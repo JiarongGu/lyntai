@@ -641,7 +641,8 @@ export class Store {
   prune(taskKey: string, scope: string | undefined, hasFaded: (node: Node) => boolean, before: Date | undefined): number {
     const pruned = this.#all(`${select(undefined, ', COALESCE(n.written_at, n.created_at) < @before AS old')}
         WHERE ${inTask} AND n.grade <> 2 AND n.standing IS NULL AND (n.recheck IS NULL OR n.recheck NOT LIKE 'open-matter%')
-        AND NOT EXISTS (SELECT 1 FROM lyntai_memory_edge s WHERE s.to_id = n.id AND s.kind = 'comes-from')
+        AND NOT EXISTS (SELECT 1 FROM lyntai_memory_edge s JOIN lyntai_memory_node o ON o.id = s.from_id
+          WHERE s.to_id = n.id AND s.kind = 'comes-from' AND NOT (o.entry_kind IN ('${dreamKinds.join(`', '`)}') AND o.ended_reason IS NOT NULL))
         AND n.superseded_at IS NULL AND n.valid_to IS NULL AND n.ended_reason IS NULL`, { taskKey, scope, before: timeText(before) })
       .filter((row) => row.old === 1 || hasFaded(nodeOf(row))).map((row) => row.id)
     if (pruned.length > 0) {

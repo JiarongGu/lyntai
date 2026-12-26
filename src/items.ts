@@ -52,22 +52,29 @@ export const whenOf = (node: Pick<Node, 'metadata' | 'written'>): Date => saidIn
 /** The days it came up. An entry of the .NET library has none noted, and then it is the one it was said. */
 export const daysOf = (node: Node): string[] => node.days ?? [dayOf(whenOf(node))]
 
+/** An answer given at once. A promise is always true, and would let everything through. */
+function answered(answer: unknown): boolean {
+  if (typeof (answer as { then?: unknown } | undefined)?.then === 'function') throw new TypeError('where gave a promise; it has to answer at once')
+  return Boolean(answer)
+}
+
 /** Whether an entry is one the application wants, asked once of each. */
 export function wantedBy(where: Where | undefined): (node: Node) => boolean {
   const known = new Map<number, boolean>()
   return (node) => {
     if (!where) return true
-    if (!known.has(node.id)) known.set(node.id, where(entryOf(node)))
+    if (!known.has(node.id)) known.set(node.id, answered(where(entryOf(node))))
     return known.get(node.id)!
   }
 }
 
 /** Says of each item what stood in its place before it, the latest first, and whole where the item is. */
-export function withEarlier(store: Store, items: MemoryItem[]): MemoryItem[] {
+export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: Node) => boolean): MemoryItem[] {
   const before = store.earlier(items.map((i) => i.id))
   return before.size === 0 ? items : items.map((item) => {
     const told = (n: Node): Earlier => ({ id: n.id, headline: n.headline, content: item.content === undefined ? undefined : n.content, at: whenOf(n), end: n.validity!.end! })
-    return { ...item, earlier: before.get(item.id)?.map(told) }
+    const earlier = before.get(item.id)?.filter(wanted).map(told)
+    return { ...item, earlier: earlier?.length ? earlier : undefined }
   })
 }
 
