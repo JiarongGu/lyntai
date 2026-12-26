@@ -68,6 +68,13 @@ export function occurrenceOf({ occurrence, followUp, by, at, story, source = '' 
 /** What a writer stated as the occurrence, without what sets a follow-up apart from an event told in the same words. */
 export const statedIn = (occurrence: string | undefined): string | undefined => occurrence?.replace(`${matter}/`, '')
 
+/** What a dream made of several entries is of kind `dream`, and what it noted of two of them, a link or a correction, of kind `dream-note`. */
+export const dreamKinds = ['dream', 'dream-note']
+export const isDreamt = (kind: string | undefined): boolean => kind !== undefined && dreamKinds.includes(kind)
+
+/** Where the words stand, by the names a write and the samples have for it. */
+export const sourceKeys = ['said.source', 'moment.source', 'source']
+
 /** Marks an entry as one to come back to, from a day on. */
 export const markOf = (followUp: string | Date | true): string =>
   (followUp === true ? matter : `${matter};from=${exact(typeof followUp === 'string' ? startOfDay(followUp) : followUp)}`)

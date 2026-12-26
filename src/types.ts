@@ -25,7 +25,7 @@ export interface MemoryWrite {
   by?: string
   /** When it was said or happened. */
   at?: Date
-  /** Where the words can be read again: a document, a conversation, the id of a message. */
+  /** Where the words can be read again: a file, a conversation, the id of a message. A line in it, or a page, is yours to keep in `metadata`. */
   source?: string
   /** The name of the one thing going on that it belongs to, which `retrace` brings back whole. `stories` tells the names in use. */
   story?: string
@@ -47,7 +47,7 @@ export interface MemoryWrite {
   grade?: Grade
   /** Yours to read back, whatever else you know of it. Replaced whole when given again. */
   metadata?: Record<string, string>
-  /** When it began to hold in the world, which need not be when it was written. */
+  /** When it began to hold in the world, which need not be when it was written. What replaces another holds from `at`, else from now. */
   validFrom?: Date
   /** When it stopped holding. */
   validTo?: Date
@@ -95,7 +95,10 @@ export interface MemoryQuery {
   scope?: string
   /** What was used or written last when left out. */
   query?: string
-  /** Finds the entries of this kind alone, wherever they stand, as `lookup` does. What dreams wrote is of kind `dream`. */
+  /**
+   * Finds the entries of this kind alone, wherever they stand, as `lookup` does. What a dream made of several entries is of kind `dream`,
+   * what it noted of two of them of kind `dream-note`.
+   */
   kind?: string
   /** Leaves out the entries for which this is not true. */
   where?: Where
@@ -141,7 +144,7 @@ export interface MemoryEntry {
   headline: string
   content: string
   grade: Grade
-  /** Missing where the writer gave none. `dream` when a dream wrote it. */
+  /** Missing where the writer gave none. `dream` or `dream-note` when a dream wrote it. */
   kind?: string
   metadata?: Record<string, string>
   occurrence?: string
@@ -209,9 +212,22 @@ export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
   /** The entries it came from, and which of them were corrected or ended since: it may be worth another look then. */
   from?: number[]
   changed?: number[]
+  /** What it took the place of, and what that had, the latest first. In a recall and an `expand`. */
+  earlier?: Earlier[]
   /** What a writer said this entry has to do with others of the same recall. */
   links?: { to: number; kind: string }[]
   reach?: Reach
+}
+
+/** An entry that another took the place of. */
+export interface Earlier {
+  id: number
+  headline: string
+  /** There where the item itself has its content. */
+  content?: string
+  /** When it was said, or written where nobody says, and when it stopped holding. */
+  at: Date
+  end: Date
 }
 
 export interface DreamMark {
@@ -224,10 +240,11 @@ export interface DreamMark {
 }
 
 export interface MemoryRecall {
+  /** What a dream made, when it matches, comes before the entries it was made from, and is left out once one of those has changed. */
   items: MemoryItem[]
   /**
    * Of each kind that stands beside the items, those that match the query or came from one of the items, the best first. They take no
-   * place among the items and move none. What a dream wrote is one such kind, and left out once something it came from has changed.
+   * place among the items and move none.
    */
   beside: MemoryItem[]
 }
@@ -266,6 +283,14 @@ export interface FollowUpQuery {
   quietDays?: number | ((entry: MemoryEntry) => number)
   /** Also those whose day has not come, and those left alone. */
   all?: boolean
+}
+
+export interface AroundOptions {
+  /** How many before it and how many after it: 3 when left out. */
+  before?: number
+  after?: number
+  /** Find nothing when the entry belongs to another task. */
+  taskKey?: string
 }
 
 export interface MemorySource {
@@ -332,9 +357,8 @@ export interface Dream {
 
 export interface AcceptOptions {
   /**
-   * What becomes of the entries a new one was made from. `keep` when left out: they stay, and the new one stands beside them, because a
-   * model leaves things out and nobody can tell which will matter. `replace`: the new one takes their place among the items, and they
-   * end as if it had superseded them. Neither deletes; `forget` does.
+   * What becomes of the entries a new one was made from. `keep` when left out: they stay, to be found as before and opened from the new
+   * one, which read best when that was measured. `replace`: they end as if the new one had superseded them. Neither deletes; `forget` does.
    */
   originals?: 'keep' | 'replace'
 }

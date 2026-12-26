@@ -62,6 +62,7 @@ give them a time limit of your own, or do not wait for it.
 | `findUpdates` | the entries a new one may be a correction of, for you to confirm |
 | `recall` | finds, best first, as headlines, matching passages or whole |
 | `expand` | opens one entry, with what it is tied to |
+| `around` | what was said before and after an entry, in the same conversation |
 | `walk` | goes on from a recall, tie after tie, for as long as you read |
 | `retrace`, `stories` | brings back one thing that went on, whole and in order; the names such things have |
 | `followUps`, `raised` | what is to be followed up and is due; notes that one was brought up |
@@ -82,11 +83,13 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | | when you say nothing | when you do |
 |---|---|---|
 | what a kind is | a word of yours; its entries are like any other | `beside`, and any function below, may go by it |
-| where a kind stands in a recall | among the `items`. What dreams write stands `beside` them, three at most, because the words it came from answered better | `beside: { feeling: 3, dream: false }` |
+| where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#dreams) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
 | what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` |
 | what is read | all that holds now | `where: (entry) => …`, in `recall`, `retrace`, `followUps` and `dream` |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
+
+A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.
 
 `beside`, `fades` and `weight` are given to `openMemory`. A kind that stands beside the items takes no place from them and moves none:
 
@@ -121,8 +124,8 @@ otherwise with you, `weight` can.
 
 ## Looking back
 
-An entry can say who said it (`by`), when (`at`), where that can be read again (`source`), what you want to add (`note`), in what
-`story` it belongs, and `from` which entries it came.
+An entry can say who said it (`by`), when (`at`), where that can be read again (`source`: a file, say, with the line in `metadata`), what you
+want to add (`note`), in what `story` it belongs, and `from` which entries it came. All of it comes back with every find.
 
 ```js
 const asked = await memory.remember({ ...here, content: 'I am afraid I will forget my lines.', by: 'Mei', at: new Date('2026-03-02'), source: 'chat/41' })
@@ -131,12 +134,17 @@ await memory.remember({ ...here, content: 'The rehearsal went without a slip.', 
 
 const [play] = await memory.retrace({ taskKey: 'home', query: 'rehearsal' })   // or { id }, any entry of it
 play.items   // all three, in the order they happened, each in its own words
+
+const talk = await memory.around(asked.id, { before: 2, after: 5 })            // what was said there, whether or not it belongs to a story
 ```
 
 - **What belongs together is what you state**: the name of the story, `from`, `supersedes`, a follow-up and its outcome, and later a
   `link` of kind `same-story`. What was made of one story alone is part of it; what was made of several is not. `where` narrows what you
   are shown, `links: ['reminds-of']` goes on into other stories. What was merely written next to an entry is what `wander` follows; when
   that comes upon an entry of a story, its `id` opens the rest.
+- **What holds now tells what it took the place of.** `earlier` lists the entries it superseded, and those they had, with the day each was said and
+  the day it stopped holding: that on which the correction was said, however late you write it down.
+- **`around` goes back to the conversation**: the one `threadKey` names, else all from the same `source`, else the scope.
 - **Words with `by`, `at` or `story` are a happening.** The same words by another, at another time or in another story are another
   entry; all the same, they are the one already there, so events can be told again.
 - **`changed` names what an entry came from and has since been corrected or ended.** Nothing else happens to it. Write it again with
@@ -170,7 +178,7 @@ for (;;) {
   dream.found = dream.found.filter((finding) => finding.what !== 'correction')   // look through it, now or tomorrow: it is plain data
   const { id } = await memory.acceptDream(dream)                                 // undoDream(id, { taskKey: 'home' }) takes it back
 }
-const { items: words, beside: dreams } = await memory.recall({ taskKey: 'home', query: 'what tires Mei' })
+const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tires Mei' })   // what a dream made of it first, then the words
 ```
 
 | yours to say | when you say nothing |
@@ -180,14 +188,40 @@ const { items: words, beside: dreams } = await memory.recall({ taskKey: 'home', 
 | what for: `direction`, `wants` | `default`. A direction is a name of yours: each reads the memory for itself, and what it wrote carries it |
 | what is read: `where`, `scope`, `end`, `entries` | all that stands among the items, 40 at a time, from the newest and the oldest end of what is unread in turn, so that neither waits for the other |
 | what is kept | what you leave in `found`. Nothing is written before `acceptDream` |
-| what becomes of the originals: `originals` | `keep`: they stay, since a model leaves things out and nobody can tell which will matter. `replace`: the new entry takes their place, and they are history. `forget` then deletes them |
+| what becomes of the originals: `originals` | `keep`: they stay, are found as before and open from the new entry. `replace`: they end as if it had superseded them. `forget` then deletes them |
+| where it is read | what it made of several entries is of kind `dream`: among the items, where it matches before the first of what it was made from, and that after it. `beside: { dream: 3 }` puts it beside, `where: (entry) => !entry.dream` reads the originals alone. What it noted of two entries, a link or a correction, is of kind `dream-note` and stands beside |
 
 - **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
   `found` only notes what was read.
-- **What it wrote says so**: in `dream`, with the entries it is `from`. It is no longer told once one of those has changed. An accepted
-  correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
-- **It is no way to better answers.** Measured in the .NET library with four models, none answered better from dreams than from the
-  originals. It is for the connections, and for saying a thing once.
+- **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it. It is no longer told once one of those has
+  changed. An accepted correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
+
+### Does it answer better?
+
+Often, and not always. These are the readings of the .NET library in December 2026, each against the originals of its own run:
+
+| who dreamt, who read, and what was counted | from the originals | with dreams |
+|---|---|---|
+| gpt-6.3-astra dreamt over two long conversations; a small model (Qwen2.5 7B) read a page of five and could open two more. Right, of 900 answers, in three trials | 204, 213, 190 | 271, 280, 263 |
+| the last of these: a full answer lay within its reach, of 810, by `wander` and by `lookup` | 169, 282 | 356, 347 |
+| Claude Opus 5.6 dreamt; two strong models took over somebody's work with a brief and one fixed reading. Right, of 84, for three dreams | 47 and 55 (without the brief 41 and 42) | 80 to 83 |
+| gpt-6.3-astra dreamt over a private memory; Claude Sonnet 5.5 read. Right answers for each 1,000 tokens read, by `lookup` and by `wander` | 1.96, 1.36 | 1.89 to 2.13, 1.45 to 1.76 |
+| the same memory as it grew, dreamt over by Claude Sonnet 5.5 and Opus 5.5 | 1.88 to 1.95 | 1.58 to 1.85 |
+| the same, dreamt over by DeepSeek V4.1 Flash | 1.83 to 1.87 | 1.77 to 1.95 |
+| a strong model that searched for itself, over a small memory. Right and shown, of 36, and tokens read for each question | 35, 1,864 | 36, 2,391 |
+| the fault behind a symptom, found in the notes of 48 past ones | 39 | 30 to 39 |
+
+- **How it is read decides as much as what was dreamt.** The three trials that gained had dreams and originals on one page, a dream before what it
+  was made from. With places kept for the originals it was 202 without and 191 with dreams; put in the place of the originals, 201 and 211.
+- **The great gains were with a reader that is handed one page or one reading.** The one that searched on by itself had 35
+  of 36 from the originals already, and read 28% more with dreams.
+- **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258, 245 and 133 to 360, 320 and 187, though
+  they were a smaller share of all that was said.
+- **The test memories were few**: two conversations, one private memory, invented histories. In the first rows a model of the dreamer's family was
+  the judge. The dreams were those of the .NET library; the wording here asks for shorter entries, and has not been measured.
+
+So ask your own questions both ways, with and without `where: (entry) => !entry.dream`, before you rely on it. That leaves the dreams out, though
+their words still count in how rare a word is; `beside: { dream: 0 }` keeps them out of that as well.
 
 ## How it behaves
 
@@ -200,6 +234,8 @@ const { items: words, beside: dreams } = await memory.recall({ taskKey: 'home', 
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
   dream connected included. With `threadKey`, the metadata key that names a conversation, it follows one as far as its messages still
   hold, and from end to end with `validity: 'history'`.
+- **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
+  rather than with both at once. What was said a moment ago is found as well.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters.
 - **The same words in one scope are one entry, as long as they speak of the time it held.** Writing them again refreshes it: what
   the write states replaces, what it leaves out stays. Once it has ended they are a new entry, so a fact can come back and what

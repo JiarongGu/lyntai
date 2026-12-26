@@ -155,6 +155,23 @@ test('with an embedder a topic that no word holds is found by its meaning', asyn
   assert.deepEqual(told(await memory.retrace({ taskKey: 'me', query: '登台' })), [['play', play, 0]])
 })
 
+test('what was said around an entry is that of its conversation, else of its source, else of its scope', async (t) => {
+  const memory = memoryOf(t, { threadKey: 'chat' })
+  const said: number[] = []
+  // two conversations at once, and a letter that came between; written later than said, in another order
+  for (const i of [3, 0, 5, 1, 4, 2]) said[i] = (await memory.remember({ ...chat, content: `Said ${i}.`, at: on(1, i), metadata: { chat: i % 2 ? 'odd' : 'even' } })).id
+  const letter = []
+  for (const i of [0, 1]) letter.push((await memory.remember({ ...chat, content: `Line ${i}.`, at: on(1, 2 + i), source: 'letter' })).id)
+  const lone = await memory.remember({ ...chat, content: 'By the way.', at: on(1, 6), source: 'm9' })
+  const feeling = await memory.remember({ ...chat, content: 'Glad.', at: on(1, 6), kind: 'mood', from: [lone.id] })
+  const around = async (id: number, more = {}) => ids(await memory.around(id, more))
+  assert.deepEqual(await around(said[2]!), [said[0], said[2], said[4]])
+  assert.deepEqual(await around(letter[0]!), letter)
+  assert.deepEqual(await around(lone.id, { before: 2, after: 0 }), [said[4], said[5], lone.id])
+  assert.deepEqual(await around(feeling.id, { before: 1 }), [lone.id, feeling.id])
+  assert.deepEqual([await around(lone.id, { taskKey: 'other' }), await around(999)], [[], []])
+})
+
 test('what a scene brought back is another story, which comes after when its tie is followed', async (t) => {
   const memory = memoryOf(t)
   const school = await memory.remember({ ...chat, content: '小学汇报卡住了，台下都笑了', story: 'school', at: new Date('2019-06-01') })
@@ -339,6 +356,18 @@ test('what is written again from the same entries is known to rest on what they 
   assert.deepEqual(await changed(), [five.id])
   await memory.remember(plan)
   assert.equal(await changed(), undefined)
+})
+
+test('what is corrected ended when the correction was said, however late that is written down', async (t) => {
+  const memory = memoryOf(t)
+  const five = await memory.remember({ ...chat, content: 'The gate closes at five.', at: on(1) })
+  const six = await memory.remember({ ...chat, content: 'The gate closes at six.', at: on(5), supersedes: [five.id] })
+  const early = await memory.remember({ ...chat, content: 'The gate closes at seven.', at: on(3), supersedes: [six.id] })
+  const gate = async (validity: Date) => ids((await memory.recall({ taskKey: 'me', query: 'gate', validity, lens: 'lookup' })).items)
+  assert.deepEqual([await gate(on(4)), await gate(on(6))], [[five.id], [six.id]])
+  const { items: [now] } = await memory.recall({ taskKey: 'me', query: 'gate' })
+  assert.deepEqual([now?.id, now?.earlier?.map((e) => e.id), now?.earlier?.[1]?.end], [early.id, [six.id, five.id], on(5)])
+  assert.ok(now!.earlier![0]!.end > on(20), 'said before what it replaces began, it holds from now')
 })
 
 test('pruning keeps an open follow-up, and what another entry came from', async (t) => {

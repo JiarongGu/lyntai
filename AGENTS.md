@@ -10,7 +10,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   `src/notes.ts`, which also reads those the samples wrote.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
   its ties, what it came from and when it held; a feeling or a promise is one use of that, and no code knows such a kind by name but
-  `dream`. Where a rule is a matter of taste, it is a default with its reason beside it, and a value or a function replaces it. An option
+  the two a dream writes. Where a rule is a matter of taste, it is a default with its reason beside it, and a value or a function replaces it. An option
   that no use can be named for stays out; `test/uses.test.ts` holds three applications that have little in common.
 - What stands `beside` the items of a recall takes no place from them and does not change their order.
 - No runtime dependencies. A model is a function the application passes in.

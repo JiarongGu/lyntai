@@ -2,7 +2,7 @@
 // replaced it, what was left open by it. What was merely written next to an entry, or found together with it, does not.
 
 import { wantedBy, whenOf } from './items.ts'
-import { saidIn } from './notes.ts'
+import { isDreamt, saidIn } from './notes.ts'
 import { narrow } from './search-terms.ts'
 import type { Node, Store } from './store.ts'
 import type { RetraceQuery, StoryName } from './types.ts'
@@ -28,11 +28,11 @@ const inTime = (a: Node, b: Node): number => whenOf(a).getTime() - whenOf(b).get
 /** The stories a topic or an entry belongs to, the best match's first. `alike` finds entries by meaning where no word matches. */
 export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[]): Told[] {
   const known = new Map<number, Node>(), wanted = wantedBy(where)
-  /** Those of these entries that can be part of a story: all but what dreams wrote beside it, and what the application does not want. */
+  /** Those of these entries that can be part of a story: all but what dreams wrote of it, and what the application does not want. */
   const load = (ids: Iterable<number>): Node[] => {
     const all = [...new Set(ids)], missing = all.filter((i) => !known.has(i))
     if (missing.length > 0) for (const node of store.some(missing)) known.set(node.id, node)
-    return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && n.kind !== 'dream' && wanted(n))
+    return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && !isDreamt(n.kind) && wanted(n))
   }
   const tiesOf = (ids: number[]) => [...store.ties(ids, storyTies), ...store.versions(ids).map((v) => ({ ...v, kind: '' }))]
 

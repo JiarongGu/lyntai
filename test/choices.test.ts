@@ -186,11 +186,15 @@ test('what a dream made can take the place of what it was made from, which can t
   await assert.rejects(memory.acceptDream({ ...dream, id: 'more' }, { originals: 'burn' as 'keep' }), RangeError)
 })
 
-test('what dreams write can stand among the items, where the application wants it', async (t) => {
-  const memory = memoryOf(t, { beside: { dream: false } })
+test('what dreams make can stand beside the items, or weigh less, where the application wants it', async (t) => {
+  const memory = memoryOf(t, { beside: { dream: 3 } })
   for (const content of lantern) await memory.remember({ ...home, content })
   await memory.acceptDream(await memory.dream({ taskKey: 'me', ask: dreamer() }))
   const { items, beside } = await memory.recall({ taskKey: 'me', query: 'lantern', detail: 'full', lens: 'lookup' })
-  assert.deepEqual([words(items)?.toSorted(), beside], [[...lantern, lesson].toSorted(), []])
+  assert.deepEqual([words(items)?.toSorted(), words(beside)], [lantern.toSorted(), [lesson]])
+  const light = memoryOf(t, { weight: (e) => (e.dream ? 0.5 : 1) })
+  for (const content of lantern) await light.remember({ ...home, content })
+  await light.acceptDream(await light.dream({ taskKey: 'me', ask: dreamer() }))
+  assert.equal((await light.recall({ taskKey: 'me', query: 'lantern', detail: 'full', lens: 'lookup' })).items.at(-1)?.content, lesson)
   assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer(), direction: 'other' })).read.length, 3, 'and no dream reads another')
 })

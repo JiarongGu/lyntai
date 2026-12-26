@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
-import { listIn, sha256 } from './notes.ts'
+import { dreamKinds, listIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
 import { indexOf, indexPairs, openDatabase, type Standing } from './schema.ts'
 import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
@@ -19,6 +19,8 @@ const inTask = 'n.engine = @engine AND n.task_key = @taskKey AND (@scope IS NULL
 const inQuestion = 'n.standing IS @standing AND (@kind IS NULL OR n.entry_kind = @kind)'
 /** Kept for the memory itself: words an entry is found by, and what a dream read. */
 const inside = `COALESCE(n.standing, 'beside') <> 'beside'`
+/** Neither made nor noted by a dream; what one put in the place of the originals counts as one of them. */
+const undreamt = `COALESCE(n.entry_kind, '') NOT IN ('${dreamKinds.join(`', '`)}')`
 /** Written by a dream, wherever it stands. */
 const dreamt = `EXISTS (SELECT 1 FROM lyntai_memory_node_meta m WHERE m.node_id = n.id AND m.key = 'dream.id')`
 const latest = 'n.salience DESC, n.last_recalled_position DESC, n.id DESC'
@@ -98,6 +100,8 @@ export interface NodeWrite extends Identity {
   validTo?: Date
   now: Date
   tick: Tick
+  /** How long ago it was last used, as if it had been there already. 0 when left out. */
+  age?: number
 }
 
 export interface Tie {
@@ -173,14 +177,14 @@ export class Store {
 
   /**
    * Where the entries of a kind stand: where the application says, else where those in the file do, so that a tool that opens the file
-   * without saying anything does not mix them up. Else among the items, but for what dreams write.
+   * without saying anything does not mix them up. Else among the items, but for what a dream noted of two entries.
    */
   standingOf(kind: string | undefined): 'beside' | undefined {
     if (kind === undefined) return undefined
     const said = this.#beside.get(kind)
     if (said !== undefined) return said ? 'beside' : undefined
     const held = this.#get(`SELECT n.standing FROM lyntai_memory_node n WHERE n.engine = @engine AND n.entry_kind = @kind AND NOT ${inside} LIMIT 1`, { kind })
-    return held ? held.standing ?? undefined : kind === 'dream' ? 'beside' : undefined
+    return held ? held.standing ?? undefined : kind === 'dream-note' ? 'beside' : undefined
   }
 
   /** Moves the entries of a kind to where the application now says they stand. */
@@ -243,6 +247,7 @@ export class Store {
       validFrom: timeText(write.validFrom),
       validFromIfUnset: timeText(write.validFromIfUnset),
       validTo: timeText(write.validTo),
+      age: write.age ?? 0,
     }
     if (held === undefined) {
       // the entry last begun has the key of the words, and one before it makes way
@@ -251,7 +256,7 @@ export class Store {
       return this.#get(`INSERT INTO lyntai_memory_node (engine, task_key, scope, headline, content, content_hash, occurrence, grade,
           metadata, created_at, written_at, last_recalled_position, stability, valid_from, valid_to, entry_kind, standing, days, recheck)
         VALUES (@engine, @taskKey, @scope, COALESCE(@headline, @derivedHeadline), @content, @hash, @occurrence, COALESCE(@grade, 1),
-          @metadata, @now, @now, ${position}, @stability, COALESCE(@validFrom, @validFromIfUnset), @validTo, @kind, @standing, @days, @recheck)
+          @metadata, @now, @now, ${position} - @age, @stability, COALESCE(@validFrom, @validFromIfUnset), @validTo, @kind, @standing, @days, @recheck)
         RETURNING id`, values)!.id
     }
     // an entry that was ended keeps the time it held
@@ -394,6 +399,23 @@ export class Store {
     { ids: JSON.stringify([...ids]) }) as { id: number; other: number }[]
   }
 
+  /** What each of these entries took the place of, and what that had taken the place of, the latest first. */
+  earlier(ids: number[]): Map<number, Node[]> {
+    const rows = this.#all(`WITH RECURSIVE chain(now, id, step) AS (
+        SELECT superseded_by, id, 1 FROM lyntai_memory_node WHERE superseded_by IN (SELECT value FROM json_each(@ids))
+        UNION ALL SELECT c.now, n.id, c.step + 1 FROM chain c JOIN lyntai_memory_node n ON n.superseded_by = c.id WHERE c.step < 100)
+      SELECT now, id FROM chain ORDER BY step, id DESC`, { ids: JSON.stringify(ids) })
+    const nodes = new Map(rows.length > 0 ? this.some(rows.map((row) => row.id)).map((n) => [n.id, n]) : [])
+    return new Map([...Map.groupBy(rows, (row) => row.now as number)].map(([now, own]) => [now, own.flatMap((row) => nodes.get(row.id) ?? []).filter((n) => n.validity?.end)]))
+  }
+
+  /** What was said in one scope, or where one of these keys has a value. */
+  saidWhere(taskKey: string, by: { scope: string } | { keys: string[]; value: string }): Outline[] {
+    return this.#outlines(`n.standing IS NULL AND ${undreamt}${'scope' in by ? '' : ` AND n.id IN (
+      SELECT node_id FROM lyntai_memory_node_meta WHERE key IN (SELECT value FROM json_each(@keys)) AND value = @value)`}`,
+    'scope' in by ? { taskKey, scope: by.scope } : { taskKey, keys: JSON.stringify(by.keys), value: by.value })
+  }
+
   /** The entries that may name this story. */
   naming(taskKey: string, story: string): number[] {
     return this.#all(`SELECT DISTINCT m.node_id AS id FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
@@ -402,14 +424,14 @@ export class Store {
 
   /** The entries that belong to something: those that name a story, and those tied by these kinds. */
   belonging(taskKey: string, kinds: string[]): Outline[] {
-    return this.#outlines(`NOT ${inside} AND n.entry_kind IS NOT 'dream' AND n.id IN (
+    return this.#outlines(`NOT ${inside} AND ${undreamt} AND n.id IN (
       SELECT node_id FROM lyntai_memory_node_meta WHERE key IN ('said.story', 'story', 'moment.at')
       UNION SELECT from_id FROM lyntai_memory_edge WHERE kind IN (SELECT value FROM json_each(@kinds)))`, { taskKey, kinds: JSON.stringify(kinds) })
   }
 
   /** The entries that hold at a time, but those dreams wrote: those among the items, or `all`. */
   holding(taskKey: string, scope: string | undefined, at: Date, all: boolean): Outline[] {
-    return this.#outlines(`${all ? `NOT ${inside}` : 'n.standing IS NULL'} AND n.entry_kind IS NOT 'dream' AND (n.valid_from IS NULL OR n.valid_from <= @at) AND (n.valid_to IS NULL OR n.valid_to > @at)
+    return this.#outlines(`${all ? `NOT ${inside}` : 'n.standing IS NULL'} AND ${undreamt} AND (n.valid_from IS NULL OR n.valid_from <= @at) AND (n.valid_to IS NULL OR n.valid_to > @at)
       AND (n.superseded_at IS NULL OR n.superseded_at > @at)`, { taskKey, scope, at: timeText(at) })
   }
 
@@ -447,7 +469,7 @@ export class Store {
       `COALESCE(json_extract(n.metadata, '$."said.${name}"'), json_extract(n.metadata, '$."moment.${name}"'), json_extract(n.metadata, '$.${plain}'))`
     return this.#all(`SELECT n.scope, ${said('source', 'source')} AS source, COUNT(*) AS entries,
         MAX(COALESCE(julianday(${said('at', 'at')}), julianday(n.created_at))) AS latest
-      FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NULL AND (n.valid_to IS NULL OR n.valid_to > @now)
+      FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NULL AND ${undreamt} AND (n.valid_to IS NULL OR n.valid_to > @now)
         AND (n.superseded_at IS NULL OR n.superseded_at > @now) GROUP BY 1, 2 ORDER BY 4 DESC`, { taskKey, scope, now: timeText(now) })
       .map((row) => ({ scope: row.scope, source: row.source ?? undefined, entries: row.entries, latest: new Date(Math.round((row.latest - 2440587.5) * 86_400_000)) }))
   }
@@ -458,10 +480,10 @@ export class Store {
       AND standing = 'dreaming' AND content = @direction`, { taskKey, direction }).map((row) => listIn(row.read))
   }
 
-  /** What the dreams of a direction wrote among the items, which is nothing new to the next of them. */
+  /** What the dreams of a direction wrote, which is nothing new to the next of them. */
   writtenFor(taskKey: string, direction: string): number[] {
     return this.#all(`SELECT n.id FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
-      WHERE m.key = 'dream.direction' AND m.value = @direction AND n.engine = @engine AND n.task_key = @taskKey AND n.standing IS NULL`, { taskKey, direction }).map((row) => row.id)
+      WHERE m.key = 'dream.direction' AND m.value = @direction AND n.engine = @engine AND n.task_key = @taskKey`, { taskKey, direction }).map((row) => row.id)
   }
 
   /** What one dream wrote. */
@@ -490,7 +512,7 @@ export class Store {
     const latest = 'scope' in by
       ? 'FROM lyntai_memory_node n WHERE n.scope = @scope AND n.id < @id'
       : 'FROM lyntai_memory_node_meta m CROSS JOIN lyntai_memory_node n ON n.id = m.node_id WHERE m.key = @key AND m.value = @value AND m.node_id < @id'
-    return this.#get(`SELECT n.id ${latest} AND n.engine = @engine AND n.task_key = @taskKey AND n.standing IS NULL
+    return this.#get(`SELECT n.id ${latest} AND n.engine = @engine AND n.task_key = @taskKey AND n.standing IS NULL AND ${undreamt}
       ORDER BY ${'scope' in by ? 'n.id' : 'm.node_id'} DESC LIMIT 1`, { id, taskKey, ...by })?.id
   }
 
