@@ -188,6 +188,7 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 | when | never by itself: it dreams when you call it |
 | who dreams, who checks: `ask`, `checkedBy` | the memory's own `ask`, for both |
 | how strictly it is checked: `check` | `'soft'`, [and what the others give](#how-strictly-to-check) |
+| in what words the model is asked: `wording` | `'full'`, [and what `'brief'` gives](#in-what-words-to-ask) |
 | what for: `direction`, `wants` | `default`. A direction is a name of yours: each reads the memory for itself, and what it wrote carries it |
 | what is read: `where`, `scope`, `end`, `entries` | all that stands among the items, 40 at a time, from the newest and the oldest end of what is unread in turn, so that neither waits for the other |
 | what is kept | what you leave in `found`. Nothing is written before `acceptDream` |
@@ -204,12 +205,26 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 - **`check: 'strict'`** goes statement by statement, and leaves out as well what puts several entries into one and loses what any of them said. Laid
   over a dream made without a check it left 2 of 15 such entries, and every reading fell, so it is not the default. It suits `originals: 'replace'`.
 
+### In what words to ask
+
+- **`wording: 'full'`**, the default, is the prompt of the .NET library's seventh dream, word for word as it was when [measured](#does-it-answer-better), and
+  after it what this package asks and answers in a form of its own. Two judges who did not know which was which held it against that prompt alone, over
+  six parts of a private memory, forty entries each. They found it better in four of the six, by little: on a scale of five it was as much to the point
+  (4.3), as right (4.3) and as easy to find (4.0), and lost a little less (4.3 against 4.1). Of its links 16 in 27 were of use, there 23 in 32; five of
+  those seven come from one part.
+- **`wording: 'brief'`** asks for a few entries of a sentence or two. Over two such parts, against the prompt the library has now, they were easier to
+  find (5 against 3) and more to the point (4.5 against 4), but lost more (3 against 4), were less often right (4 against 4.5) and came with 9 links
+  where that gave 41.
+
+These are few parts of one memory, and tell what the dreams are like, not how many questions they answer.
+
 ### What else it does
 
 - **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
   `found` only notes what was read.
 - **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it, and with `hunch` where it is a guess: show that
-  wherever you show the entry. It is no longer told once one of those has changed. An accepted correction ends the older entry, as
+  wherever you show the entry. `form` is what the model called it, a `rule` for the next time, a `topic` that sums up or a `merge` of what was said twice,
+  `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. It is no longer told once one of those has changed. An accepted correction ends the older entry, as
   `supersedes` would, but none that is authoritative or still to be followed up.
 - **Taken back, it is as if it had not been accepted**, but for what people said since, which stands. `undoDream` says whether that was the `whole` of
   it: what you deleted meanwhile is `missing`, and an entry that is all that is left of it is `kept`.
@@ -242,7 +257,8 @@ Often, and not always. These are the readings of the .NET library in December 20
 - **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258 and 133 to 360 and 187, though they were a
   smaller share of all that was said.
 - **The test memories were few**: two conversations, one private memory, invented histories. In the first rows a model of the dreamer's family was
-  the judge. The dreams were those of the .NET library; the wording here asks for shorter entries, and has not been measured.
+  the judge. The dreams were those of the .NET library. The wording here is that of the second trial in the first rows; with what this package adds to it, no
+  questions have been put to its dreams yet.
 
 So ask your own questions both ways, with and without `where: (entry) => !entry.dream`, before you rely on it. That leaves the dreams out, though
 their words still count in how rare a word is; `beside: { dream: 0 }` keeps them out of that as well.

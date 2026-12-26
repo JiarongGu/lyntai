@@ -321,7 +321,10 @@ export interface DreamOptions {
   direction?: string
   /** What it is for and what to leave out, in words for the model. */
   wants?: string
-  /** In what words the model is asked. WORDING */
+  /**
+   * In what words the model is asked: `full` when left out, those of the .NET library's seventh dream, for they were measured. `brief` asks for
+   * a few entries of a sentence or two, which were easier to find, but lost more and came with far fewer links.
+   */
   wording?: 'full' | 'brief'
   /** The model that dreams: the memory's own `ask` when left out. */
   ask?: Ask
