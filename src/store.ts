@@ -883,7 +883,7 @@ function validityOf(row: Row): Validity | undefined {
 export const timeText = (time: Date | undefined): string | undefined =>
   time?.toISOString().replace('T', ' ').replace(/\.?0*Z$/, '+00:00')
 
-const timeOf = (text: string | null): Date | undefined =>
+export const timeOf = (text: string | null): Date | undefined =>
   text === null ? undefined : new Date(text.replace(' ', 'T').replace(/(\+00:00)?$/, 'Z'))
 
 const metadataText = (metadata: Record<string, string> | undefined): string | undefined =>

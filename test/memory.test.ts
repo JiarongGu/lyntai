@@ -272,6 +272,17 @@ test('said again without a date, a fact that had ended holds from now on', async
   assert.deepEqual([await on(), await on(new Date('2025-12-25')), await on(new Date('2025-12-30'))], [[again.id], [id], []])
 })
 
+test('the same words about two times are two entries, whichever is told first', async (t) => {
+  const memory = memoryOf(t), home = { taskKey: 'me', scope: 'home' }, shop = { ...home, content: 'The shop is closed.' }, june = { validFrom: new Date('2026-06-10'), validTo: new Date('2026-06-20') }, christmas = { validFrom: new Date('2026-12-24'), validTo: new Date('2027-01-02') }
+  const winter = await memory.remember({ ...shop, ...christmas }), summer = await memory.remember({ ...shop, ...june })
+  const on = async (day: string) => (await memory.recall({ taskKey: 'me', query: 'shop closed', validity: new Date(day) })).items.map((i) => i.id)
+  assert.deepEqual([await on('2026-06-15'), await on('2026-09-01'), await on('2026-12-26')], [[summer.id], [], [winter.id]])
+  // open to one side each
+  const fee = { ...home, content: 'The fee is ten.' }
+  const later = await memory.remember({ ...fee, validFrom: new Date('2027-01-01') }), until = await memory.remember({ ...fee, validTo: new Date('2026-07-01') })
+  assert.notEqual(later.id, until.id)
+})
+
 test('two entries cannot replace one another, which would leave neither', async (t) => {
   const memory = memoryOf(t)
   const a = await memory.remember({ ...people, content: 'Plan A holds.' })

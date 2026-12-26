@@ -312,8 +312,8 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
   rather than with both at once. What was said a moment ago is found as well.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters.
-- **The same words in one scope are one entry, as long as they speak of the time it held.** Writing them again refreshes it: what
-  the write states replaces, what it leaves out stays. Once somebody has ended it they are a new entry, so a fact can come back and
+- **The same words in one scope are one entry, as long as they speak of the time it held.** Said of another time they are another. Writing
+  them again refreshes it: what the write states replaces, what it leaves out stays. Once somebody has ended it they are a new entry, so a fact can come back and
   what held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
   a date, or everything. Nothing is guessed from the text.

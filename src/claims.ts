@@ -5,7 +5,8 @@
 
 import { isDeepStrictEqual } from 'node:util'
 import { isDreamt, overIn } from './notes.ts'
-import { timeText, type Held, type Store } from './store.ts'
+import { timeOf, timeText, type Held, type Store } from './store.ts'
+import type { Validity } from './types.ts'
 
 export interface Claim {
   id: number
@@ -88,6 +89,14 @@ function bookOf(store: Store) {
 export function wordOf(store: Store, id: number): { over: boolean; claims: Claim[] } {
   const { about, wordOn, saying } = bookOf(store), word = wordOn(id)
   return { over: word?.by !== undefined || word?.reason !== undefined || about(id).some((c) => saying(c)), claims: about(id) }
+}
+
+/** When an entry held, had no dream said anything of it. */
+export function withoutDreams(store: Store, { id, validity }: { id: number; validity?: Validity }): Validity | undefined {
+  const { about, wordOn } = bookOf(store)
+  if (about(id).length === 0) return validity
+  const { by, at, end } = wordOn(id) ?? {}, ends = [at, end].filter((time) => time !== undefined).sort()
+  return { from: validity?.from, end: timeOf(ends[0] ?? null), supersededBy: by }
 }
 
 /** Which entries of dreams may stand or fall when these fall and those may be over: what was built on them, and on what they speak of in turn. */

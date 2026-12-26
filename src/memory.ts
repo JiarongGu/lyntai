@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { retired, settle, wordOf, type Claim } from './claims.ts'
+import { retired, settle, withoutDreams, wordOf, type Claim } from './claims.ts'
 import { agePast, continued, faded, retrievability, salienceOf, tickOf, type Burst } from './decay.ts'
 import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dream.ts'
 import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withTies, type Telling } from './items.ts'
@@ -536,16 +536,13 @@ export class Memory {
   }
 
   /**
-   * The entry that a write in the same words tells again: one that held at the time it speaks of; or one that only a dream has put away, if the
-   * write says of a time after that that it holds. Who says so has the last word.
+   * The entry that a write in the same words tells again: one that held at the time it speaks of, or would have, had no dream put it away. Where
+   * the write says that it holds after a dream did so, it does again: who says so has the last word.
    */
   #heldAs(same: Node[], start: Date | undefined, validTo: Date | undefined, now: Date): Node | undefined {
-    const at = start && !(validTo && validTo <= now) ? timeText(start)! : ''
-    const found = same.find((n) => overlaps(n.validity, start, validTo)) ?? same.find((n) => {
-      const until = this.#store.held(n.id)?.validTo
-      return at !== '' && !(until && until <= at) && !wordOf(this.#store, n.id).over
-    })
-    const { over, claims } = found ? wordOf(this.#store, found.id) : { over: false, claims: [] }, struck = over ? [] : claims.filter((c) => c.at! <= at)
+    const found = same.find((n) => overlaps(n.validity, start, validTo)) ?? same.find((n) => overlaps(withoutDreams(this.#store, n), start, validTo))
+    if (!found || !start || (validTo && validTo <= now)) return found
+    const { over, claims } = wordOf(this.#store, found.id), struck = over ? [] : claims.filter((c) => c.at! <= timeText(start)!)
     if (struck.length > 0) settle(this.#store, now, { struck })
     return found
   }
