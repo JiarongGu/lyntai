@@ -755,12 +755,12 @@ export class Store {
     }
   }
 
-  /** Has what came from an entry come from these as well. */
-  passFrom(id: number, sources: number[]): void {
+  /** Has what people wrote from an entry, or what dreams made of it, come from these as well. */
+  passFrom(id: number, sources: number[], who: 'people' | 'dreams'): void {
     if (sources.length > 0) for (const [one, other, kind] of [['from_id', 'to_id', 'comes-from'], ['to_id', 'from_id', 'led-to']]) {
       this.#run(`INSERT OR IGNORE INTO lyntai_memory_edge (${one}, ${other}, kind, weight, strengthened_position, connects)
-        SELECT e.${one}, s.value, e.kind, e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e, json_each(@sources) s
-        WHERE e.${other} = @id AND e.kind = '${kind}' AND e.${one} <> s.value`, { id, sources: JSON.stringify(sources) })
+        SELECT e.${one}, s.value, e.kind, e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.${one}, json_each(@sources) s
+        WHERE e.${other} = @id AND e.kind = '${kind}' AND n.id <> s.value AND ${who === 'dreams' ? '' : 'NOT '}${dreamt}`, { id, sources: JSON.stringify(sources) })
     }
   }
 

@@ -573,6 +573,19 @@ test('an entry takes the place of those alone that it can stand for, and carries
   assert.deepEqual((await memory.retrace({ taskKey: 'me', query: 'baking' }))[0]?.items.length, 3)
 })
 
+test('however many dreams were built on one, taking that back leaves the others what they came from, and no more', async (t) => {
+  const memory = memoryOf(t), [first] = await write(memory, 'Day 0.'), dreams: number[] = [], made: number[] = [], days: number[] = []
+  for (let day = 1, top = first; day <= 12; day++) {
+    const next = (await write(memory, `Day ${day}.`))[0], { id, entries } = await memory.acceptDream(dreamt(`${day}`, [{ what: 'entry', text: `Up to day ${day}.`, from: [top, next] }]), replace)
+    dreams.push(id), made.push(entries[0]!), days.push(next), top = entries[0]!
+  }
+  assert.deepEqual(await memory.undoDream(dreams[0]!, { taskKey: 'me' }), { whole: true, missing: [], kept: [] })
+  assert.equal((await texts(memory)).length, 13)
+  const from = async (n: number) => (await memory.expand(made[n]!)).items[0]?.from
+  // the one that was made of what is no more came from what that was made of
+  assert.deepEqual([await from(1), await from(2), await from(11)], [[first, days[0], days[1]], [made[1], days[2]].toSorted((a, b) => a! - b!), [made[10], days[11]].toSorted((a, b) => a! - b!)])
+})
+
 test('a guess takes the place of nothing', async (t) => {
   const memory = memoryOf(t), said = ['Otto: I still enjoy candy.', 'Mei: Something else than candy?'], [x, y] = await write(memory, ...said)
   const { replaced } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Mei wants to give up candy.', from: [x, y], hunch: true }]), replace)

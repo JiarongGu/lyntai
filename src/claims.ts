@@ -348,13 +348,18 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
     .filter((is) => (['supersededBy', 'supersededAt', 'endedReason', 'validTo'] as const).some((part) => held(is.id)![part] !== is[part]))
   const linked = claims.filter((c) => c.what === 'linked' && stays(c.about) && stays(c.by))
     .map(({ about, by }) => ({ about, by, holds: store.claims('about', about).some((c) => c.what === 'linked' && c.by === by && counts(c)) }))
-  // What came from an entry that is never to stand again came from what that was made of, and what people tied it to is tied to what it stood for.
-  // One that was built on an earlier dream came from what that was made of as well, also where it names no source of it.
-  const within = once((id): number[] => [...new Set([...sources(id), ...bases(id).filter((base) => !sources(id).includes(base)).flatMap((base) => within(base))])])
-  const from = under(within), stoodFor = under((id) => madeBy(id).filter(isPlaced).map((c) => c.about))
-  const passed = [...new Set([...lost].filter((id) => fallen.has(id) || out(id) !== 'for good').concat([...idle].filter(isOfDream)))].map((id) => ({ id, from: from(id), stoodFor: stoodFor(id) }))
+  // What people wrote from an entry that is never to stand again came from what that was made of, and what they tied it to is tied to what it stood for.
+  const isPast = (id: number) => lost.has(id) || (idle.has(id) && isOfDream(id)) || out(id) === 'for good'
+  const from = under(sources, isPast), stoodFor = under((id) => madeBy(id).filter(isPlaced).map((c) => c.about), isPast)
+  // What a dream made of one that is deleted came from the nearest that are there still; where they stay as history they tell what they came from themselves.
+  const nearest = under(sources, (id) => !stays(id))
+  const passed = [...new Set([...lost].filter((id) => fallen.has(id) || out(id) !== 'for good').concat([...idle].filter(isOfDream)))].map((id) => ({ id, from: from(id), nearest: stays(id) ? [] : nearest(id), stoodFor: stoodFor(id) }))
 
-  for (const { id, from, stoodFor } of passed) store.passFrom(id, from), store.passTies(id, stoodFor)
+  for (const { id, from, nearest, stoodFor } of passed) {
+    store.passFrom(id, from, 'people')
+    store.passFrom(id, nearest, 'dreams')
+    store.passTies(id, stoodFor)
+  }
   for (const [claim, word] of said) store.keepSaid(claim, word)
   for (const [id, metadata] of notes) store.keepMetadata(id, metadata)
   for (const end of ends) store.keepHeld(end)
@@ -407,9 +412,9 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
       : { endedReason: undefined, validTo: own?.end }
     return { id, ...replaced, ...ended }
   }
-  /** What lies under each entry, by a way down that goes on through what is never to stand again. */
-  function under(down: (id: number) => number[]): (id: number) => number[] {
-    const found: (id: number) => number[] = once((id) => [...new Set(down(id).flatMap((next) => [...(stays(next) ? [next] : []), ...(lost.has(next) || (idle.has(next) && isOfDream(next)) || out(next) === 'for good' ? found(next) : [])]))])
+  /** What is there under each entry, by a way down that goes on through some. */
+  function under(down: (id: number) => number[], goesOn: (id: number) => boolean): (id: number) => number[] {
+    const found: (id: number) => number[] = once((id) => [...new Set(down(id).flatMap((next) => [...(stays(next) ? [next] : []), ...(goesOn(next) ? found(next) : [])]))])
     return found
   }
 }
