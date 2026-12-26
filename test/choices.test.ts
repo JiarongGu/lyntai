@@ -146,6 +146,14 @@ test('what the application does not want to see is told nowhere, and bars no way
   const instead = await write('PRIVATE the dinner is off.', { kind: 'private', supersedes: [dinner] })
   assert.deepEqual([(await memory.expand(dinner, { where })).items[0]?.validity?.supersededBy, (await memory.expand(dinner)).items[0]?.validity?.supersededBy], [undefined, instead])
 
+  // an application that chooses nothing has stopped, whatever else would lead on
+  const stopped = memoryOf(t), near = (await stopped.remember({ ...home, content: 'PRIVATE zebra.', kind: 'private' })).id
+  await stopped.remember({ ...home, content: 'Behind it.', from: [near] })
+  await stopped.remember({ ...home, content: 'The zebra is shown.' })
+  const steps: number[] = []
+  for await (const step of stopped.walk({ ...asked, query: 'zebra', lens: 'wander' }, { choose: () => [] })) steps.push(step.newItems.length)
+  assert.deepEqual(steps, [1])
+
   // a walk whose only match is not shown sets out from there all the same
   const alone = memoryOf(t), zebra = (await alone.remember({ ...home, content: 'PRIVATE zebra.', kind: 'private' })).id
   await alone.remember({ ...home, content: 'Behind it.', from: [zebra] })

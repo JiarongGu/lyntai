@@ -17,7 +17,9 @@ export async function* walk(
   for (let number = 2; ; number++) {
     const newItems: MemoryItem[] = []
     let opened = 0
-    for (const seed of [...choose(step), ...(number === 2 ? unseen.map((id) => ({ id, reach: undefined })) : [])]) {
+    const chosen: Pick<MemoryItem, 'id' | 'reach'>[] = [...choose(step)]
+    if (number === 2 && (chosen.length > 0 || step.newItems.length === 0)) chosen.push(...unseen.map((id) => ({ id })))
+    for (const seed of chosen) {
       for (const item of open(seed.id).items) {
         const had = held.get(item.id)
         if (had) {
