@@ -121,8 +121,7 @@ Each line of the user's message is one record, its passage number under "source"
 marked "dream" is an earlier dream, and "from" names the originals it was made from.
 There is one kind more. correction: cite two originals, the earlier first, where the later says that the earlier no longer holds, about the very
 same thing. "text" says what changed. The earlier is set aside whole, so it is no correction where anything it says still holds and the later
-does not say it, nor is a detail added, another occasion, a feeling that passed or a plan that was carried out. If in doubt, leave it out.
-Write each text in the language of its records, with their own key words.
+does not say it, nor is a detail added, another occasion, a feeling that passed or a plan that was carried out. One in doubt is no correction.
 
 The answer has this JSON schema:
 {"type":"object","additionalProperties":false,"required":["changes"],"properties":{
