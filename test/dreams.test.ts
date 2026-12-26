@@ -306,6 +306,19 @@ test('the model is asked in the words that were measured, and what it calls an e
   await assert.rejects(memory.dream({ taskKey: 'me', ask, wording: 'long' as 'full' }), RangeError)
 })
 
+test('a link is kept whether the two were only written one after the other or were linked before', async (t) => {
+  const memory = memoryOf(t, { threadKey: 'chat' }), ids: number[] = []
+  for (const content of ['A parcel broke, packed without corner guards.', 'It rained.', 'A print cracked, also without them.']) ids.push((await memory.remember({ ...home, content, metadata: { chat: 'one' } })).id)
+  const [parcel, rain, print] = ids as [number, number, number]
+  await memory.link(rain, print, { kind: 'reminds-of' })
+  const { ask, asked } = dreamer(() => ({ changes: [[1, 2], [1, 3], [2, 3]].map(([a, b]) => ({ kind: 'link', text: `${a} with ${b}`, evidence: [{ source: a }, { source: b }] })) }))
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  assert.deepEqual(asked[0]!.rows.map((r) => r.linked), [undefined, [3], [2]], 'what somebody connected is told to the model, what merely followed is not')
+  assert.match(asked[0]!.system, /link\s+those again only for something else/)
+  assert.deepEqual(dream.found.map((f) => f.from), [[parcel, rain], [parcel, print], [rain, print]])
+  assert.equal((await memory.acceptDream(dream)).entries.length, 3)
+})
+
 test('an answer may stand among other words, with braces of their own', async (t) => {
   const memory = memoryOf(t)
   await write(memory, ...lantern)

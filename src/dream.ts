@@ -4,7 +4,7 @@
 
 import { changedOf, wantedBy, whenOf } from './items.ts'
 import { dayOf, followUpIn, saidIn } from './notes.ts'
-import type { Node, Store } from './store.ts'
+import { orderKinds, type Node, type Store } from './store.ts'
 import type { Ask, DreamFinding, DreamOptions } from './types.ts'
 
 /** How many entries read before each new one brings along, and of how many entries read at once one is an earlier dream. */
@@ -12,9 +12,10 @@ const nearestToEach = 3
 const entriesPerDream = 66
 /** What an entry costs beside its words. */
 const overhead = 60
-const ties: Record<string, number> = { precedes: 0.05, follows: 0.05, 'precedes-in-thread': 2, 'follows-in-thread': 2 }
-/** Ties that do not say two entries were connected by somebody. */
-const unsaid = ['precedes', 'follows', 'recalled-with', 'resembles', 'shares-subject']
+/** How near a tie makes two entries: 1 where it is not named here. */
+const nearness: Record<string, number> = { precedes: 0.05, follows: 0.05, 'precedes-in-thread': 2, 'follows-in-thread': 2 }
+/** Ties that do not say two entries were connected by somebody. That one was written after the other says nothing of what they have in common. */
+const unsaid = [...orderKinds, 'recalled-with', 'resembles', 'shares-subject']
 
 export interface Reading {
   rows: { node: Node; linked: number[]; from?: number[] }[]
@@ -57,7 +58,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   function around(id: number): number[] {
     const found = new Map<number, number>(), add = (other: number, weight: number) => found.set(other, (found.get(other) ?? 0) + weight)
     for (const s of store.seed(taskKey, scope, rows.get(id)!.content, 50)) if (s.matched) add(s.id, s.relevance)
-    for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, ties[t.tie] ?? 1)
+    for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, nearness[t.tie] ?? 1)
     return [...found].filter(([other]) => readable.has(other) && other !== id).sort((a, b) => b[1] - a[1]).map(([other]) => other)
   }
 
@@ -117,8 +118,9 @@ const full = `${seventh}
 A request, approval or decision for one occasion is no rule unless made standing or repeated on separate occasions: put it in a topic naming
 who asked, for what and until when.
 
-Each line of the user's message is one record, its passage number under "source". "linked" names the records it is connected to already. A record
-marked "dream" is an earlier dream, and "from" names the originals it was made from.
+Each line of the user's message is one record, its passage number under "source". "linked" names the records it is connected to already: link
+those again only for something else they have in common. A record marked "dream" is an earlier dream, and "from" names the originals it was made
+from.
 There is one kind more. correction: cite two originals, the earlier first, where the later says that the earlier no longer holds, about the very
 same thing. "text" says what changed. The earlier is set aside whole, so it is no correction where anything it says still holds and the later
 does not say it, nor is a detail added, another occasion, a feeling that passed or a plan that was carried out. One in doubt is no correction.
@@ -152,7 +154,7 @@ next time. Never one record said again, and no report of a conversation.
   separate occasions: say who asked, for what and until when.
 - A record marked "dream" is an entry of an earlier dream. Do not repeat it. Where later records better it or contradict it, write the
   new entry from the records and add "replaces": its number.
-links: two related records of separate occasions, where "linked" does not already name the other. "text" says what connects them.
+links: two related records of separate occasions; two that "linked" connects already only for something else. "text" says what connects them.
 "use" is the concrete thing it lets somebody do, decide, check, avoid or find when either comes up again. No use, no link.
 - Skip pairs that only share a subject, a plan and its completion with nothing learned, one incident told twice, or a later fact that
   only updates an earlier one.
@@ -220,7 +222,7 @@ export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
   }
   for (const { text: said, use, between } of links) {
     const words = text(said), advice = text(use), two = Array.isArray(between) && between.length === 2 ? pair(between[0], between[1]) : undefined
-    if (words && (advice || use === null) && two && !two[0].linked.includes(two[1].node.id)) {
+    if (words && (advice || use === null) && two) {
       found.push({ what: 'link', text: advice ? `${words}\n→ ${advice}` : words, from: two.map((r) => r.node.id) })
     }
   }
