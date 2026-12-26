@@ -208,15 +208,32 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 ### In what words to ask
 
 - **`wording: 'full'`**, the default, is the prompt of the .NET library's seventh dream, word for word as it was when [measured](#does-it-answer-better), and
-  after it what this package asks and answers in a form of its own. Two judges who did not know which was which held it against that prompt alone, over
-  six parts of a private memory, forty entries each. They found it better in four of the six, by little: on a scale of five it was as much to the point
-  (4.3), as right (4.3) and as easy to find (4.0), and lost a little less (4.3 against 4.1). Of its links 16 in 27 were of use, there 23 in 32; five of
-  those seven come from one part.
+  after it what this package asks and answers in a form of its own. It was held against that prompt alone, [in three rounds](#three-rounds): in the last, the
+  only one to go by, it was as good or a little better.
 - **`wording: 'brief'`** asks for a few entries of a sentence or two. Over two such parts, against the prompt the library has now, they were easier to
   find (5 against 3) and more to the point (4.5 against 4), but lost more (3 against 4), were less often right (4 against 4.5) and came with 9 links
   where that gave 41.
 
 These are few parts of one memory, and tell what the dreams are like, not how many questions they answer.
+
+#### Three rounds
+
+In each round Claude Opus 5.6 dreamt over six parts of a private memory, forty entries each, once with either prompt. It also checked what came, and marked it
+twice over, each time in a session of its own that knew nothing of the others: not which set was of which prompt, and the second had the two the other way
+round. In each field first the prompt alone, then the default here; marks are from 1 to 5:
+
+| round | found better, by parts | to the point | right | loses little | easy to find | links of use |
+|---|---|---|---|---|---|---|
+| 1: two sentences more came after the prompt | 4, 2 | 4.2, 4.1 | 4.8, 4.3 | 4.1, 3.8 | 4.0, 3.9 | 17 in 23, 10 in 20 |
+| 2: those taken out, over the same six parts | 2, 4 | 4.3, 4.3 | 4.3, 4.3 | 4.1, 4.3 | 4.0, 4.0 | 23 in 32, 16 in 27 |
+| 3: as it is now, over six others | 1, 3; of two they thought differently | 4.1, 4.3 | 4.0, 4.1 | 3.8, 4.0 | 4.0, 4.0 | 17 in 28, 20 in 32 |
+
+- **The second round says little.** The two sentences, to write in the records' own key words and to leave out what is in doubt, were taken out because the
+  first round was lost, and then the same parts were read again.
+- **The third was settled beforehand and read once**: parts that nobody had dreamt over in the rounds before, chosen by date and scope, the prompt left as it was.
+  The judges were from 52 to 68 in 100 sure of what they found better, so the difference is small.
+- **Before the third, links were still dropped**: one between two entries that only followed one another in a conversation was thrown away, without the model
+  being told that it would be. Now each is checked like any other finding, and the model is told which entries somebody connected already.
 
 ### In the place of the originals
 
