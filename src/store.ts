@@ -422,8 +422,12 @@ export class Store {
 
   /** The ordinary entry written before this one: in the same scope, or anywhere in the task with the same value under a metadata key. */
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined {
-    const same = 'scope' in by ? '' : 'JOIN lyntai_memory_node_meta m ON m.node_id = n.id AND m.key = @key AND m.value = @value'
-    return this.#get(`SELECT MAX(n.id) AS id FROM lyntai_memory_node n ${same} WHERE ${inTask} AND n.entry_kind IS NULL AND n.id < @id`, { id, taskKey, ...by })?.id ?? undefined
+    // every write asks this, so each form ends in the index it goes by
+    const latest = 'scope' in by
+      ? 'FROM lyntai_memory_node n WHERE n.scope = @scope AND n.id < @id'
+      : 'FROM lyntai_memory_node_meta m CROSS JOIN lyntai_memory_node n ON n.id = m.node_id WHERE m.key = @key AND m.value = @value AND m.node_id < @id'
+    return this.#get(`SELECT n.id ${latest} AND n.engine = @engine AND n.task_key = @taskKey AND n.entry_kind IS NULL
+      ORDER BY ${'scope' in by ? 'n.id' : 'm.node_id'} DESC LIMIT 1`, { id, taskKey, ...by })?.id
   }
 
   tie({ from, to, kind, weight = 1, connects = true, adds = false }: Tie): void {

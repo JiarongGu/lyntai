@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_node (
   entry_kind TEXT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_lyntai_memory_node_dedup ON lyntai_memory_node(engine, task_key, scope, content_hash);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_order ON lyntai_memory_node(engine, task_key, scope) WHERE entry_kind IS NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_recheck ON lyntai_memory_node(engine, task_key) WHERE recheck IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_kind ON lyntai_memory_node(engine, task_key, entry_kind) WHERE entry_kind IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_successor ON lyntai_memory_node(superseded_by) WHERE superseded_by IS NOT NULL;

@@ -1,6 +1,6 @@
 // A dream reads what was written since the last one, beside what is nearest to it among what was read before, and has a model hand back
-// what makes the memory better. What it hands back is checked by a call of its own against the words it came from. The recipe and the
-// wording are those of the .NET library's dreaming sample, by its defaults.
+// what makes the memory better. What it hands back is checked by a call of its own against the words it came from. The recipe is that of
+// the .NET library's dreaming sample, by its defaults, and so is most of the wording.
 
 import { changedOf } from './items.ts'
 import { dayOf, followUpIn, saidIn } from './notes.ts'
@@ -43,19 +43,25 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
     spent += costs(nodes)
     return true
   }
-  /** What shares words with an entry, or is tied to it, the nearest first. */
+  const nearTo = new Map<number, number[]>()
+  /** What shares words with an entry, or is tied to it, the nearest first, but for what is taken already. */
   function near(id: number): number[] {
+    const found = nearTo.get(id) ?? around(id)
+    nearTo.set(id, found)
+    return found.filter((other) => !rows.has(other))
+  }
+  function around(id: number): number[] {
     const found = new Map<number, number>(), add = (other: number, weight: number) => found.set(other, (found.get(other) ?? 0) + weight)
     for (const s of store.seed(taskKey, scope, rows.get(id)!.content, 50)) if (s.matched) add(s.id, s.relevance)
     for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, ties[t.kind] ?? 1)
-    return [...found].filter(([other]) => readable.has(other) && !rows.has(other)).sort((a, b) => b[1] - a[1]).map(([other]) => other)
+    return [...found].filter(([other]) => readable.has(other) && other !== id).sort((a, b) => b[1] - a[1]).map(([other]) => other)
   }
 
   // an earlier dream comes back with all it came from, so that it can be bettered, or found wrong
   const dreams: Reading['rows'] = []
   function reopen(id: number): void {
-    const around = [id, ...near(id).filter((other) => known.has(other)).slice(0, nearestToEach)]
-    const candidates = [...store.neighbours(around, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, entryKind: 'dream' }),
+    const beside = [id, ...near(id).filter((other) => known.has(other)).slice(0, nearestToEach)]
+    const candidates = [...store.neighbours(beside, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, entryKind: 'dream' }),
       ...store.seed(taskKey, scope, rows.get(id)!.content, 10, 'dream').filter((s) => s.matched)]
     for (const dream of new Map(candidates.map((d) => [d.id, d])).values()) {
       if (dreams.length >= Math.max(1, Math.floor(entries / entriesPerDream))) return
@@ -65,23 +71,21 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
     }
   }
 
-  const read: number[] = []
-  let related: number[] = []
+  let related: number[] = [], first = true
   const fresh = (ids: number[]) => ids.find((id) => !known.has(id) && !rows.has(id))
   for (let next = unread[0]; next !== undefined && take(next); next = (newest ? undefined : fresh(related)) ?? fresh(unread)) {
-    if (read.length === 0) {
-      related = near(next)
-      reopen(next)
+    if (first) {
+      related = newest ? [] : near(next)
+      if (known.size > 0) reopen(next)
+      first = false
     }
-    read.push(next)
-    for (const other of near(next).filter((id) => known.has(id)).slice(0, nearestToEach)) take(other)
+    if (known.size > 0) for (const other of near(next).filter((id) => known.has(id)).slice(0, nearestToEach)) take(other)
   }
 
   const chosen = order.filter((id) => rows.has(id)), stated = store.among(chosen, unsaid)
   const ordinary = chosen.map((id) => ({
     node: rows.get(id)!, linked: [...new Set(stated.flatMap((t) => (t.from === id ? [t.to] : t.to === id ? [t.from] : [])))],
   }))
-  // a dream reopened for the first entry may have brought others that were not read before
   const newly = chosen.filter((id) => !known.has(id))
   return { rows: [...ordinary, ...dreams], read: newly, unread: unread.length - newly.length }
 }
@@ -93,9 +97,11 @@ Reply with ONLY a JSON object:
 {"entries":[{"text":"...","from":[1,3]}],"links":[{"text":"...","use":"...","between":[2,5]}],"corrections":[{"text":"...","older":2,"newer":6}]}
 The numbers are the "source" of the records. Each part may be empty.
 
-entries: what several records say, in one stronger entry that tells more in fewer words: a fact told in pieces, an experience and what
-came of it, a lesson for the next time. Never one record said again.
-- Keep who said it, names, dates, uncertainty and exceptions, and the reason where the records give one. Invent none.
+entries: what several records say, as one stronger entry: a fact told in pieces, an experience and what came of it, a lesson for the
+next time. Never one record said again, and no report of a conversation.
+- One thing to an entry, in one or two sentences, with clearly fewer words than its records take together. The records stay and can be
+  opened from it, so leave out how the talk went and what will not matter again.
+- Keep who said it, names, uncertainty and exceptions, the reason where the records give one, and a date where it matters. Invent none.
 - Keep plans apart from things done, and reports and suggestions apart from settled facts. Never contradict a record.
 - Name the speaker of each personal claim, and keep each person's habits apart. Asking about somebody's activity is not doing it.
 - No wider than its records. A request, approval or decision for one occasion is no rule, unless it was made standing or repeated on
@@ -111,8 +117,9 @@ links: two related records of separate occasions, where "linked" does not alread
 - Invented examples. [a parcel arrived broken, packed without corner guards] + [months later a framed print cracked in the post, also
   without them], use "Before posting anything fragile, insist on corner guards". [Sam left a key at the desk] + [Sam Ortiz booked the
   studio], use "Ask whether it is the same Sam before handing over the key". No link: [a garden plan in March] + [the garden planted in April].
-corrections: a later record after which an earlier one no longer holds, about the very same thing. "text" says what changed. A detail
-added, another occasion, a feeling that passed or a plan that was carried out is no correction. If in doubt, leave it out.
+corrections: a later record after which an earlier one no longer holds, about the very same thing. "text" says what changed. The earlier
+record is set aside whole, so it is no correction where anything it says still holds and the later one does not say it. Nor is a detail
+added, another occasion, a feeling that passed or a plan that was carried out. If in doubt, leave it out.
 
 Write each text in the language of its records and keep their own key words, so that a search in those words finds it.`
 
@@ -185,7 +192,8 @@ Use only the records of that id, and never trust the proposed text.
 - supported: true only if the records together say or plainly show every statement of the text. Leaving details out is no fault.
 kind "link": what follows "→" is advice, not a claim. Judge only what it takes for granted. Lack of support for advice or for a possible
 connection is no fault.
-kind "correction": supported is true only if the second record is about the very same thing as the first and the first no longer holds after it.`
+kind "correction": the first record is set aside whole for the second. supported is true only if both are about the very same thing, the
+first no longer holds after the second, and it says nothing that may still hold and is missing from the second.`
 
 /**
  * Has each finding judged against the words it came from. One that contradicts them or takes one thing for another is left out, and so

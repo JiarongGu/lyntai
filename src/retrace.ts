@@ -94,7 +94,8 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
     stories.set(`#${at}`, { ids: gather([node], undefined), beyond })
   }
 
-  const matches = id === undefined ? matching(store, taskKey, query, alike) : [id]
+  const said = query.trim()
+  const matches = id !== undefined ? [id] : said && named(said).size > 0 ? said : matching(store, taskKey, said, alike)
   if (typeof matches === 'string') stories.set(`=${matches}`, { name: matches, ids: named(matches), beyond: false })
   else for (const at of matches) open(at)
   if (kinds.length > 0) for (const { ids } of [...stories.values()]) for (const { other } of store.ties(ids, kinds)) open(other, true)
@@ -121,7 +122,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 
 /** The entries a topic is about, the best match first, or the name of the story it names. */
 function matching(store: Store, taskKey: string, query: string, alike: () => number[]): number[] | string {
-  const topic = folded(query.trim())
+  const topic = folded(query)
   if (topic === '') return []
   const entries = store.belonging(taskKey, storyTies).map((e) => ({ ...e, story: storyOf(e) }))
   const name = entries.find((e) => e.story !== undefined && folded(e.story) === topic)?.story
@@ -133,7 +134,7 @@ function matching(store: Store, taskKey: string, query: string, alike: () => num
     return alike().filter((id) => among.has(id)).slice(0, 3)
   }
   // what holds one word of a topic is about something else where another entry holds the topic
-  const least = Math.max(...found.map((f) => f.share)) * 2 / 3
+  const least = found.reduce((most, f) => Math.max(most, f.share), 0) * 2 / 3
   return found.filter((f) => f.share >= least).sort((a, b) => b.share - a.share || b.id - a.id).slice(0, mostMatches).map((f) => f.id)
 }
 

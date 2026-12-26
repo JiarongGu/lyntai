@@ -144,8 +144,8 @@ const { items: said, dreams } = await memory.recall({ taskKey: 'home', query: 'w
   the entries it is `from`. It is left out once one of those has changed. An accepted correction does end the older entry, as
   `supersedes` would; leave those out, as above, to decide each yourself.
 - **You name the directions.** Each reads the memory for itself and puts its name on what it writes.
-- **One call reads one part** (`entries`, 40 at most) and asks the model once or twice, the second time to check each finding against
-  the words it came from. What says more than they do is marked a `hunch`.
+- **One call reads one part**, 40 `entries` unless you say otherwise, and asks the model once or twice, the second time to check each
+  finding against the words it came from. What says more than they do is marked a `hunch`.
 - **It goes on where the last accepted dream stopped**, from the newest and the oldest end of what is unread in turn. One that was
   not accepted, or failed, is read again; `acceptDream` with an empty `found` only notes what was read.
 - **It is no way to better answers.** Measured in the .NET library with four models, none answered better from dreams than from the
@@ -169,7 +169,7 @@ const { items: said, dreams } = await memory.recall({ taskKey: 'home', query: 'w
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
   a date, or everything. Nothing is guessed from the text.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second
-  for ten thousand entries.
+  for ten thousand entries. Choosing what a dream reads takes up to about a second among four thousand.
 
 ## The file
 
