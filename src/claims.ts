@@ -28,6 +28,8 @@ export interface Claim {
 /** That something holds no longer: what replaced it and when, or why it ended and when. */
 interface Word { by?: number; at?: string; reason?: string; end?: string }
 
+const isSame = (one: Word, other: Word | undefined): boolean => (['by', 'at', 'reason', 'end'] as const).every((part) => one[part] === other?.[part])
+
 /** Why an entry is over: since when, after which entry that was written, where one can be named, and what came instead. */
 interface Reason { at: string; after?: number; instead: number[] }
 
@@ -71,13 +73,13 @@ function bookOf(store: Store) {
   const held = once((id) => store.held(id)), about = once((id) => store.claims('about', id).filter((c) => c.what !== 'linked'))
   const madeBy = once((id) => store.claims('entry', id)), correcting = once((id) => store.claims('successor', id).filter((c) => c.what === 'corrected')), sources = once((id) => store.sourcesOf(id))
   const bases = once((id) => store.basesOf(id)), resting = once((id) => store.restingOn(id))
-  /** What people said of an entry itself: all of its end that no claim accounts for. */
+  /** What people said of an entry itself: all of its end that no claim accounts for, nor what they said of an entry by which a claim has it. */
   const wordOn = once((id): Word | undefined => {
     const entry = held(id)
     if (!entry) return undefined
     const { supersededBy, supersededAt, endedReason, validTo } = entry
-    const replaced = supersededBy !== undefined && !about(id).some((c) => [c, c.said].some((w) => w?.by === supersededBy && w?.at === supersededAt))
-    const ended = validTo !== undefined && endedReason !== retired && !about(id).some((c) => c.said?.end === validTo && c.said?.reason === endedReason)
+    const replaced = supersededBy !== undefined && !about(id).some((c) => [c, saying(c)].some((w) => w?.by === supersededBy && w?.at === supersededAt))
+    const ended = validTo !== undefined && endedReason !== retired && !about(id).some((c) => { const said = saying(c); return said?.end === validTo && said.reason === endedReason })
     return replaced || ended ? { ...(replaced ? { by: supersededBy, at: supersededAt } : {}), ...(ended ? { reason: endedReason, end: validTo } : {}) } : undefined
   })
   /** What an entry of a dream has noted of its ground: nothing where that is sound. What somebody deleted by itself leaves what it said as it was. */
@@ -391,7 +393,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
    */
   function endOf(id: number): Pick<Held, 'id' | 'supersededBy' | 'supersededAt' | 'endedReason' | 'validTo'> {
     const { supersededBy, supersededAt, endedReason, validTo, metadata } = held(id)!, own = wordOn(id)
-    const word = about(id).filter((c) => !counts(c)).map(saying).find(Boolean), first = word ? undefined : about(id).find(counts)
+    const others = about(id).filter(counts), word = about(id).filter((c) => !counts(c)).map(saying).find((said) => said && !others.some((c) => isSame(said, saying(c)))), first = word ? undefined : others[0]
     const atRest = () => ({ endedReason: retired, validTo: rest.get(id)?.at ?? againIn(metadata['dream.again']).at ?? validTo ?? time })
     if (isPlace(id)) {
       const way = teller(id)?.[1], over = own?.reason !== undefined ? own.end : own?.by !== undefined ? own.at : word && (word.end ?? word.at)

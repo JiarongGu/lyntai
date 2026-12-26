@@ -235,3 +235,20 @@ test('words an entry was corrected to are told, whatever becomes of what tells t
   await memory.end(other, { taskKey: 'me', reason: 'She lost it.' })
   assert.deepEqual(await texts(memory), ['At five, says Otto.', 'From May on it closes at six.', 'Otto has the key.', 'The gate closes at five.'])
 })
+
+test('what is told of an entry does not go by the way a word of somebody reached it', async (t) => {
+  const seen: unknown[] = []
+  for (const order of [['three', 'four'], ['four', 'three']] as const) {
+    const memory = memoryOf(t), [a, b, c, d, e] = await write(memory, 'Tea.', 'A cup.', 'A spoon.', 'It is coffee.', 'A big cup.'), [f, g] = await write(memory, 'With milk.', 'A blue cup.')
+    const { entries: [merged] } = await memory.acceptDream(dreamt('one', entry('A cup of tea.', [a, b])), replace)
+    const { entries: [first] } = await memory.acceptDream(dreamt('two', entry('A blue cup, with a spoon.', [c, g])))
+    const second = await memory.acceptDream(dreamt('better', entry('A cup of tea and a spoon.', [merged!, c], { replaces: first })))
+    // what the second was built on is corrected, so the first is told again, and bettered in another way
+    const three = await memory.acceptDream(dreamt('three', correction([merged!, d]), entry('A big cup of coffee.', [d, e], { replaces: second.entries[0] })), replace)
+    const four = await memory.acceptDream(dreamt('four', entry('A big cup of coffee with milk.', [three.entries[1]!, f], { replaces: first })), replace)
+    await memory.end(four.entries[0]!, { taskKey: 'me', reason: 'All drunk.' })
+    for (const which of order) await memory.undoDream({ three, four }[which].id, { taskKey: 'me' })
+    seen.push(await Promise.all([first!, ...second.entries].map(async (id) => (await one(memory, id))?.validity)))
+  }
+  assert.deepEqual(seen[0], seen[1])
+})
