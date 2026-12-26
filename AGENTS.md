@@ -3,15 +3,20 @@
 One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of Lyntai for .NET and from the samples that stood on it
 (dreams, looking back, feelings, follow-ups). Memory only: no agents, no model clients, no server.
 
-- The .NET library's behaviour is the design. Port it, do not redesign it; its form (containers, builders, an interface for each
-  policy) stays behind. What can be a function is a function.
+- The .NET library's behaviour is the design, and this package is to do all that the library's memory and its samples do. Nothing is left out
+  for being written in Node, or because no use for it comes to mind: what is not here yet is named to whoever asked for the work, with what
+  cannot be done without it.
+- The writing is Node's: functions, options and plain data where the library has containers, builders and an interface for each policy. What
+  can be exchanged there can be exchanged here, by a value or a function. It is a library to be built on, with parts that have one task each
+  and a test for what they do, not a heap of scripts.
 - Table and column names in `src/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns;
   never rename one or give it another meaning. What a write states beside its words is in the entry's metadata, under keys of
   `src/notes.ts`, which also reads those the samples wrote.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
   its ties, what it came from and when it held; a feeling or a promise is one use of that, and no code knows such a kind by name but
-  the two a dream writes. Where a rule is a matter of taste, it is a default with its reason beside it, and a value or a function replaces it. An option
-  that no use can be named for stays out; `test/uses.test.ts` holds three applications that have little in common.
+  the two a dream writes. Where a rule is a matter of taste, it is a default with its reason beside it, and a value
+  or a function replaces it. An option that the .NET library does not have needs a use that can be named; `test/uses.test.ts` holds four
+  applications that have little in common.
 - What stands `beside` the items of a recall takes no place from them and does not change their order.
 - No runtime dependencies. A model is a function the application passes in.
 - `npm test` checks the types and runs the tests from source; Node strips the types, so only erasable syntax. `npm run build`
