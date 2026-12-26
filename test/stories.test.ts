@@ -248,6 +248,7 @@ test('a follow-up waits for its day, is quiet for a while once it was brought up
   assert.equal(await memory.raised(deposit.id, { taskKey: 'me' }), true)
   assert.deepEqual([await due(), await due({ quietDays: 0 })], [[interview.id], [interview.id, deposit.id]])
   assert.deepEqual(await due({ quietDays: (e) => (e.content.includes('landlord') ? 0 : 30) }), [interview.id, deposit.id], 'or each for as long as the application says')
+  assert.deepEqual(await due({ quietDays: Infinity }), [interview.id])
   memory.pass(4)
   assert.deepEqual(await due(), [interview.id, deposit.id], 'what was never brought up goes first')
 

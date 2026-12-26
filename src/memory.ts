@@ -310,7 +310,7 @@ export class Memory {
    * longest. Changes nothing: only you know whether one was really brought up, and say so with `raised`.
    */
   async followUps({ taskKey, scope, limit = defaultLimit, where, quietDays = 3, all = false }: FollowUpQuery): Promise<MemoryItem[]> {
-    const now = this.#now(), quietFor = (node: Node) => measured('quietDays', typeof quietDays === 'number' ? quietDays : quietDays(entryOf(node))) * day
+    const now = this.#now(), quietFor = (node: Node) => measured('quietDays', typeof quietDays === 'number' ? quietDays : quietDays(entryOf(node)), Infinity) * day
     return this.#store.reading(() => {
       const due = this.#openMatters(taskKey, scope, now).filter(wantedBy(where))
         .map((node) => ({ node, from: followUpIn(node.recheck)!.from?.getTime(), raised: node.raised?.getTime() }))
@@ -801,8 +801,8 @@ interface Found extends Candidate {
 }
 
 /** A number the application gave, which has to be one to be of any use. */
-function measured(name: string, value: number): number {
-  if (!(value >= 0 && value < Infinity)) throw new RangeError(`${name} gave ${value}, which is no number from 0 up`)
+function measured(name: string, value: number, most = Number.MAX_VALUE): number {
+  if (!(value >= 0 && value <= most)) throw new RangeError(`${name} gave ${value}, which is no number from 0 up`)
   return value
 }
 

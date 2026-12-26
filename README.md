@@ -115,7 +115,7 @@ await notes.remember({ taskKey: 'notes', scope: 'calendar', content: 'Dentist at
 await notes.forget('notes', [beans.id])
 ```
 
-Should what was felt strongly come first? Measured in the .NET library over 5,882 turns of conversation, how strongly something was said
+Should what was felt strongly come first? Measured in the .NET library over 5,882 turns of conversation, how strongly something was felt
 told no better than chance whether it was asked for later (an AUC of 0.474, where a guess has 0.5). So nothing here ranks by it. If it is
 otherwise with you, `weight` can.
 
@@ -153,9 +153,10 @@ await memory.remember({ ...here, content: 'Lin has the book.', supersedes: [book
 // await memory.end(book.id, { taskKey: 'home', reason: 'Lin has a copy by now.' })                  // why it was let go
 ```
 
-- **It is open because you said so.** Nothing is read off the words: they did not tell what would be asked after when that was tried. Any kind of entry can be one. A day is a day by the clock of the computer; `true` is due at any time.
+- **It is open because you said so.** Nothing is read off the words: they did not tell what would be asked after when that was tried. Any
+  kind of entry can be one. A day is a day by the clock of the computer; `true` is due at any time.
 - **Only you know whether it was brought up.** `raised` says so, and then it is left alone for `quietDays`: 3 when you say nothing, which
-  is a guess, a number of yours, or `(entry) => …` for each. `limit` is how many at once, 10 when you say nothing.
+  is a guess, else a number of yours, or `(entry) => …` for each. `limit` is how many at once, 10 when you say nothing.
 
 ## Dreams
 
@@ -206,7 +207,8 @@ const { items: words, beside: dreams } = await memory.recall({ taskKey: 'home', 
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
   a date, or everything. Nothing is guessed from the text.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second
-  for ten thousand entries. Choosing what a dream reads takes up to about a second among four thousand.
+  for ten thousand entries. A `where` that few entries fit is held against all of them, over half a second for fifteen thousand; choosing
+  what a dream reads takes up to about a second among four thousand.
 
 ## The file
 
@@ -216,7 +218,8 @@ Everything is in the one SQLite file. To back it up or move it, `close()` and co
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
 
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
-and open matters its samples kept are known for what they are, and what was felt is their `note`. Its dreams stay where they were and are not read.
+and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
+dreams stay where they were and are not read.
 
 ## Thanks
 

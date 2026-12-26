@@ -262,7 +262,7 @@ export interface FollowUpQuery {
   limit?: number
   /** Leaves out the entries for which this is not true. */
   where?: Where
-  /** How long one that was `raised` is left alone, for all or for each: 3 when left out, which is a guess. 0 brings it back every time. */
+  /** How long one that was `raised` is left alone, for all or for each: 3 when left out, which is a guess. 0 brings it back every time, `Infinity` never again. */
   quietDays?: number | ((entry: MemoryEntry) => number)
   /** Also those whose day has not come, and those left alone. */
   all?: boolean
