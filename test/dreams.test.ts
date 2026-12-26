@@ -231,6 +231,52 @@ test('the check refuses what the records do not bear, and what they only hint at
   assert.deepEqual((await memory.recall({ taskKey: 'me', kind: 'dream', query: 'does not like' })).items[0]?.dream?.hunch, true)
 })
 
+test('how findings are checked is a setting: strictly, statement by statement, or not at all', async (t) => {
+  const memory = memoryOf(t)
+  const written = await write(memory, 'The gate closes at five, because of the dog.', 'The gate closes at five, says Otto.', 'From May on the gate closes at six.')
+  const old = written[0]!, now = written[2]!
+  const texts = ['The gate closes at five. Otto says so.', 'The gate closes at five.', 'Otto shut the gate early. He was cold.', 'Otto minds the gate.']
+  const answer = (n: (text: string) => number) => ({
+    entries: texts.map((text) => ({ text, from: [1, 2] })),
+    corrections: [{ text: 'It closes at six now.', older: n('The gate closes at five, because'), newer: n('From May') }],
+  })
+  const asked: string[] = []
+  const dream = async (check: false | 'soft' | 'strict' | undefined, verdict: (line: { what: string; statements?: string[] }) => object) => {
+    let calls = 0
+    const model = dreamer(answer)
+    const ask: Ask = async (prompt) => {
+      calls++
+      if (!prompt.system.includes('"checks"')) return model.ask(prompt)
+      asked.push(prompt.system)
+      return JSON.stringify({ checks: prompt.user.split('\n').map((l) => JSON.parse(l)).map((l) => ({ id: l.id, contradicts: false, misattributed: false, ...verdict(l) })) })
+    }
+    const made = await memory.dream({ taskKey: 'me', ask, check })
+    return { made, calls, found: made.found.map((f) => [f.text, f.hunch]) }
+  }
+
+  const strict = await dream('strict', ({ what, statements = [] }) => {
+    if (what === 'correction') return { support: [[1, 2]], kept: true }
+    if (statements.join(' ') === texts[1]) return { support: [[1, 2]], kept: false }
+    if (statements[0] === texts[3]) return { support: [[7]], kept: true }
+    return { support: statements.map((s) => (s.startsWith('Otto shut') ? [] : [2])), kept: true }
+  })
+  assert.deepEqual(strict.found, [[texts[0], undefined], [texts[2], true], ['It closes at six now.', undefined]],
+    'what loses what one of them said is left out, and so is what has no fitting verdict; a statement nothing bears out makes a hunch')
+  const soft = await dream(undefined, () => ({ supported: true }))
+  assert.deepEqual([soft.found.length, soft.calls, asked[0] === asked[1]], [5, 2, false])
+
+  const none = await dream(false, () => ({}))
+  assert.deepEqual([none.calls, none.found.length, none.found.at(-1)], [1, 5, ['It closes at six now.', true]])
+  const ended = async () => (await memory.expand(old)).items[0]?.validity?.supersededBy
+  const first = await memory.acceptDream(none.made)
+  assert.equal(await ended(), undefined, 'what nobody checked sets nothing aside')
+  assert.ok((await memory.expand(old)).beside.some((i) => i.dream?.what === 'correction' && i.dream.hunch), 'but is told beside it')
+  await memory.undoDream(first.id, { taskKey: 'me' })
+  await memory.acceptDream({ ...none.made, id: 'looked at', found: none.made.found.map(({ hunch, ...f }) => f) })
+  assert.equal(await ended(), now, 'once somebody looked and took the mark off, it does')
+  await assert.rejects(memory.dream({ taskKey: 'me', ask: dreamer().ask, check: 'hard' as 'soft' }), RangeError)
+})
+
 test('what does not hold together in an answer is left out, and an answer that is none fails and leaves all unread', async (t) => {
   const memory = memoryOf(t)
   const [fell, glued] = await write(memory, ...lantern)

@@ -184,18 +184,31 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 | yours to say | when you say nothing |
 |---|---|
 | when | never by itself: it dreams when you call it |
-| who dreams, who checks: `ask`, `check` | the memory's own `ask`, for both. A finding that contradicts its sources is left out, one that says more than they do is a `hunch`. `check: false` saves the second call |
+| who dreams, who checks: `ask`, `checkedBy` | the memory's own `ask`, for both |
+| how strictly it is checked: `check` | `'soft'`, [and what the others give](#how-strictly-to-check) |
 | what for: `direction`, `wants` | `default`. A direction is a name of yours: each reads the memory for itself, and what it wrote carries it |
 | what is read: `where`, `scope`, `end`, `entries` | all that stands among the items, 40 at a time, from the newest and the oldest end of what is unread in turn, so that neither waits for the other |
 | what is kept | what you leave in `found`. Nothing is written before `acceptDream` |
 | what becomes of the originals: `originals` | `keep`: they stay, are found as before and open from the new entry. `replace`: they end as if it had superseded them. `forget` then deletes them |
 | where it is read | what it made of several entries is of kind `dream`: among the items, where it matches before the first of what it was made from, and that after it. `beside: { dream: 3 }` puts it beside, `where: (entry) => !entry.dream` reads the originals alone. What it noted of two entries, a link or a correction, is of kind `dream-note` and stands beside |
 
+### How strictly to check
+
+- **`check: 'soft'`**, the default, leaves out what contradicts its sources or says of one thing what they say of another, and marks as a `hunch` what
+  says more than they do. A missing detail is no fault. Read as a memory grew, it gave the fewest wrong answers of the three.
+- **`check: false`** saves the call and puts more together, and by `lookup` one dream made so read best of all. But a guess then looks like what was
+  said, and a correction, being nobody's word but the dream's, comes as a `hunch`: accepted so it is noted beside both entries and ends neither. Look
+  at the two, take the `hunch` off the finding, and it ends the older one.
+- **`check: 'strict'`** goes statement by statement, and leaves out as well what puts several entries into one and loses what any of them said. Laid
+  over a dream made without a check it left 2 of 15 such entries, and every reading fell, so it is not the default. It suits `originals: 'replace'`.
+
+### What else it does
+
 - **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
   `found` only notes what was read.
 - **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it, and with `hunch` where it is a guess: show that
-  wherever you show the entry. It is no longer told once one of those has changed. An accepted correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
-
+  wherever you show the entry. It is no longer told once one of those has changed. An accepted correction ends the older entry, as
+  `supersedes` would, but none that is authoritative or still to be followed up.
 - **It may guess wrong, and can be corrected.** One entry is taken back alone, by the `dream` it carries:
   `undoDream(entry.dream.id, { taskKey: 'home', only: [entry.id], reason: 'It is Otto who likes it.' })`. It stays as history with the reason and
   does not come back in the same words. What a later dream built on it goes as well, and the next one makes that anew from the originals.
@@ -240,8 +253,8 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
   places kept on a page, up to half of it when that much else was found.
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
   dream connected included. It starts at what `lookup` puts first: so started, the pages read by `wander` gave more right answers for the same
-  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). With `threadKey`, the metadata key that names a conversation, it follows one as far as its messages still
-  hold, and from end to end with `validity: 'history'`.
+  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). With `threadKey`, the
+  metadata key that names a conversation, it follows one as far as its messages still hold, and from end to end with `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
   rather than with both at once. What was said a moment ago is found as well.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters.

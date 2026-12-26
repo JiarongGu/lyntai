@@ -257,10 +257,10 @@ export class Memory {
     return [...new Set(ranked.flatMap((c) => [...(madeOf.get(c.id) ?? []).filter((dream) => dream.weight >= c.weight), c]))]
   }
 
-  /** Those of these entries that a dream wrote from something that has changed since, or to tell of a correction, which the entry it ended tells. */
+  /** Those of these entries that a dream wrote from something that has changed since, or to tell of a correction, when the entry it ended tells that. */
   #stale(nodes: Node[], now: Date): Set<number> {
     const dreamt = nodes.filter((n) => isDreamt(n.kind)), sources = dreamt.length > 0 ? this.#store.sources(dreamt.map((n) => n.id)) : new Map()
-    return new Set(dreamt.filter((n) => n.metadata?.['dream.what'] === 'correction' || changedOf(sources.get(n.id) ?? [], n, now).length > 0).map((n) => n.id))
+    return new Set(dreamt.filter((n) => (n.metadata?.['dream.what'] === 'correction' && !n.metadata['dream.hunch']) || changedOf(sources.get(n.id) ?? [], n, now).length > 0).map((n) => n.id))
   }
 
   /** How well an entry is still remembered, at the speed the application has it fade at. */
@@ -384,21 +384,23 @@ export class Memory {
    * It reads one part and asks once or twice; dream again until `read` is empty. Changes nothing, and fails when the model does.
    */
   async dream(options: DreamOptions): Promise<Dream> {
-    const { taskKey, scope, direction = 'default', wants, ask = this.#options.ask, check = ask, characters = 32_000 } = options
+    const { taskKey, scope, direction = 'default', wants, ask = this.#options.ask, check = 'soft', checkedBy = ask, characters = 32_000 } = options
     if (!ask) throw new Error('there is no model to dream with')
+    if (check !== false && check !== 'soft' && check !== 'strict') throw new RangeError(`check: '${check}' is neither false nor 'soft' nor 'strict'`)
     if (!direction.trim()) throw new TypeError('direction is blank')
     if (options.entries !== undefined && !(options.entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const reading = this.#store.reading(() => nextReading(this.#store, options, this.#now()))
     const prompt = dreamPrompt(reading, wants)
     const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f) => !this.#dreamtBefore(taskKey, f.text)) : []
-    const found = check ? await checked(check, proposed, reading, characters) : proposed
+    const found = check ? await checked(checkedBy!, check, proposed, reading, characters)
+      : proposed.map((f) => (f.what === 'correction' ? { ...f, hunch: true as const } : f))
     return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread }
   }
 
   /**
    * Writes what a dream found, as entries of their own, and notes what it read, so that the next one reads on. With nothing left in
-   * `found` it notes that alone. A correction ends the entry it overturns, as `supersedes` does; every other entry stays as it is, unless
-   * `originals` says otherwise.
+   * `found` it notes that alone. A correction ends the entry it overturns, as `supersedes` does, unless it is still a `hunch`; every other
+   * entry stays as it is, unless `originals` says otherwise.
    */
   async acceptDream({ id: key, taskKey, scope, direction, found, read }: Dream, { originals = 'keep' }: AcceptOptions = {}): Promise<DreamResult> {
     if (originals !== 'keep' && originals !== 'replace') throw new RangeError(`originals: '${originals}' is neither 'keep' nor 'replace'`)
@@ -415,13 +417,13 @@ export class Memory {
       const sound = found.filter((f) => f.from.length > 1 && f.from.every(holds) && (f.builtOn ?? []).every(stands)
         && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)))
       // first, so that what else rests on an entry that is overturned here is known to rest on it
-      const overturned = sound.filter((f) => f.what === 'correction')
+      const overturned = sound.filter((f) => f.what === 'correction' && !f.hunch)
         .sort((a, b) => whenOf(holds(a.from[1]!)!).getTime() - whenOf(holds(b.from[1]!)!).getTime())
         .filter(({ from: [older, newer] }) => this.#overturn(this.#store.node(older!)!, this.#store.node(newer!)!))
       // what one entry of a dream replaces, the others came from as well, and that is no news to them
       const ends = (finding: DreamFinding) => (originals === 'replace' && finding.what === 'entry' ? finding.from.filter((from) => correctable(this.#store.node(from)!)) : [])
       const ending = new Set(sound.flatMap(ends))
-      const written = sound.filter((f) => f.what !== 'correction' || overturned.includes(f)).map((finding, i) => {
+      const written = sound.filter((f) => f.what !== 'correction' || f.hunch || overturned.includes(f)).map((finding, i) => {
         const { what, text, from, hunch, builtOn = [], replaces } = finding
         const sources = this.#store.some(from), replacing = originals === 'replace' && what === 'entry', kind = what === 'entry' ? 'dream' : 'dream-note'
         const entry = this.#store.keep({
@@ -469,7 +471,7 @@ export class Memory {
       const ids = written.map((n) => n.id), sources = this.#store.sources(ids)
       for (const node of written) {
         const from = sources.get(node.id)?.map((s) => s.id) ?? [], what = node.metadata!['dream.what'] as DreamFinding['what']
-        if (from.length === 2 && what === 'correction') for (const [a, b] of [from, from.toReversed()]) this.#store.restore(a!, b!)
+        if (from.length === 2 && what === 'correction' && !node.metadata!['dream.hunch']) for (const [a, b] of [from, from.toReversed()]) this.#store.restore(a!, b!)
         if (from.length === 2 && what === 'link' && !this.#linked(from[0]!, from[1]!, node.id)) this.#store.untie(from[0]!, from[1]!, 'dreamt')
         // the originals come back; an earlier dream that this one had bettered does so only with the whole of it
         for (const { other } of this.#store.versions([node.id])) if (!only || !isDreamt(this.#store.node(other)?.kind)) this.#store.restore(other, node.id)

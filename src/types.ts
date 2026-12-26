@@ -312,10 +312,14 @@ export interface DreamOptions {
   /** The model that dreams: the memory's own `ask` when left out. */
   ask?: Ask
   /**
-   * Who checks each finding against the words it came from: the model that dreams when left out, since most mistakes of a dream are in
-   * plain sight there. `false` saves the call, and then nobody has said which finding is a `hunch`.
+   * How each finding is checked against the words it came from, by a call of its own. `soft` when left out: what contradicts them, or says
+   * of one thing what they say of another, is left out; what says more than they do is a `hunch`; a detail may be missing. `strict` goes
+   * statement by statement, and leaves out as well what puts several into one and loses what any of them said. `false` asks nobody: a call
+   * less, and more is put together, but nothing tells a guess from what was said, and a correction ends nothing by itself.
    */
-  check?: Ask | false
+  check?: false | 'soft' | 'strict'
+  /** The model that checks: the one that dreams when left out. */
+  checkedBy?: Ask
   /** What it may read, asked of every entry that holds now but those dreams wrote. All that stands among the items when left out. */
   where?: Where
   /** The most entries it reads at once, 40 when left out, of so many characters together, 32000 when left out. A longer entry is never read. */
@@ -335,7 +339,10 @@ export interface DreamFinding {
   text: string
   /** The entries it comes from. */
   from: number[]
-  /** Not all of it is said there. */
+  /**
+   * Not all of it is said there. A correction has it when nobody checked it: accepted so, it is noted beside both entries and ends neither.
+   * Take it off once you have looked at the two yourself.
+   */
   hunch?: true
   /** Entries of earlier dreams that it was built on. When one of them is taken back, it goes as well, and is dreamt anew. */
   builtOn?: number[]

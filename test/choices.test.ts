@@ -153,7 +153,7 @@ test('a dream reads what the application lets it, and is checked by whom it says
   assert.deepEqual(seen, [lantern, [lantern[0], lantern[2], 'The storm frightened me.']], 'all that stands among the items when nothing is said')
 
   const strict: Ask = async () => '{"checks":[{"id":1,"contradicts":true,"misattributed":false,"supported":false}]}'
-  assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer(), check: strict })).found, [])
+  assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer(), checkedBy: strict })).found, [])
   let calls = 0
   const { found } = await memory.dream({ taskKey: 'me', check: false, ask: (prompt) => { calls++; return dreamer()(prompt) } })
   assert.deepEqual([found.length, calls], [1, 1])
