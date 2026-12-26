@@ -222,20 +222,22 @@ These are few parts of one memory, and tell what the dreams are like, not how ma
 
 In each round Claude Opus 5.6 dreamt over six parts of a private memory, forty entries each, once with either prompt. It also checked what came, and marked it
 twice over, each time in a session of its own that knew nothing of the others: not which set was of which prompt, and the second had the two the other way
-round. In each field first the prompt alone, then the default here; marks are from 1 to 5:
+round. In each field first the prompt alone, then the default here. Marks are from 1 to 5, the mean of both times; of the links it says how many were
+found of use the one time and the other:
 
 | round | found better, by parts | to the point | right | loses little | easy to find | links of use |
 |---|---|---|---|---|---|---|
-| 1: two sentences more came after the prompt | 4, 2 | 4.2, 4.1 | 4.8, 4.3 | 4.1, 3.8 | 4.0, 3.9 | 17 in 23, 10 in 20 |
-| 2: those taken out, over the same six parts | 2, 4 | 4.3, 4.3 | 4.3, 4.3 | 4.1, 4.3 | 4.0, 4.0 | 23 in 32, 16 in 27 |
-| 3: as it is now, over six others | 1, 3; of two they thought differently | 4.1, 4.3 | 4.0, 4.1 | 3.8, 4.0 | 4.0, 4.0 | 17 in 28, 20 in 32 |
+| 1: two sentences more came after the prompt | 4, 2 | 4.2, 4.1 | 4.8, 4.3 | 4.1, 3.8 | 4.0, 3.9 | 17 and 17 in 23, 10 and 9 in 20 |
+| 2: those taken out, over the same six parts | 2, 4 | 4.3, 4.3 | 4.3, 4.3 | 4.1, 4.3 | 4.0, 4.0 | 24 and 22 in 32, 17 and 15 in 27 |
+| 3: as it is now, over six others | 1, 3; of two they thought differently | 4.1, 4.3 | 4.0, 4.1 | 3.8, 4.0 | 4.0, 4.0 | 17 and 17 in 28, 19 and 20 in 32 |
 
 - **The second round says little.** The two sentences, to write in the records' own key words and to leave out what is in doubt, were taken out because the
   first round was lost, and then the same parts were read again.
-- **The third was settled beforehand and read once**: parts that nobody had dreamt over in the rounds before, chosen by date and scope, the prompt left as it was.
-  The judges were from 52 to 68 in 100 sure of what they found better, so the difference is small.
-- **Before the third, links were still dropped**: one between two entries that only followed one another in a conversation was thrown away, without the model
-  being told that it would be. Now each is checked like any other finding, and the model is told which entries somebody connected already.
+- **The third was settled beforehand and read once**: parts that nobody had dreamt over in the rounds before, chosen by date and scope. The judges were from
+  52 to 68 in 100 sure of what they found better, so the difference is small.
+- **Between the second and the third what is said of links had changed.** Until then one between two entries that only followed one another in a conversation
+  was thrown away, without the model being told that it would be. Now none is for that; and one sentence, among those that come after the measured prompt,
+  asks to link two that somebody has connected already only for something else they have in common.
 
 ### In the place of the originals
 
@@ -340,7 +342,8 @@ the `-wal` file beside it and a copy would lack them, so use `backup` of `node:s
 
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
-dreams stay where they were and are not read.
+dreams stay where they were and are not read. Such a file goes back and forth between the two. **One that this package made is of no use to that
+library**: it lacks columns the library needs, so that it finds nothing there, and may do so without an error, and cannot write. The file takes no harm by it.
 
 ## Thanks
 
