@@ -60,11 +60,13 @@ function answered(answer: unknown): boolean {
   return Boolean(answer)
 }
 
+const every = (): boolean => true
+
 /** Whether an entry is one the application wants, asked once of each. */
 export function wantedBy(where: Where | undefined): (node: Node) => boolean {
+  if (!where) return every
   const known = new Map<number, boolean>()
   return (node) => {
-    if (!where) return true
     if (!known.has(node.id)) known.set(node.id, answered(where(entryOf(node))))
     return known.get(node.id)!
   }
@@ -80,15 +82,26 @@ export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: No
   })
 }
 
-/** Says of each item what it came from, which of that has changed since, and how a writer tied it to the others. */
-export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[]): MemoryItem[] {
+/**
+ * Says of each item what it came from, which of that has changed since, and how a writer tied it to the others. An entry that is not `wanted` is
+ * named nowhere, neither there nor as what replaced an item or led to it.
+ */
+export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[], wanted: (node: Node) => boolean): MemoryItem[] {
   const ids = items.map((i) => i.id)
   const stated = store.among(ids, unsaid), sources = store.sources(ids)
+  const others = wanted === every ? [] : items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(sources.get(i.id) ?? []).map((s) => s.id)]).filter((id) => id !== undefined)
+  const known = new Map([...store.some(new Set(others.filter((id) => !nodes.has(id)))), ...nodes.values()].map((n) => [n.id, n]))
+  // one that was deleted is no secret, and tells that something was there
+  const told = (id: number | undefined) => (id !== undefined && known.has(id) && !wanted(known.get(id)!) ? undefined : id)
   return items.map((item) => {
+    const { validity, reach } = item
     const links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
-    const from = sources.get(item.id)
+    const from = sources.get(item.id)?.filter((s) => told(s.id) !== undefined)
     const changed = from && changedOf(from, nodes.get(item.id), now)
-    return { ...item, links: links.length > 0 ? links : undefined, from: from?.map((s) => s.id), changed: changed?.length ? changed : undefined }
+    return {
+      ...item, links: links.length > 0 ? links : undefined, from: from?.length ? from.map((s) => s.id) : undefined, changed: changed?.length ? changed : undefined,
+      validity: validity && { ...validity, supersededBy: told(validity.supersededBy) }, reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
+    }
   })
 }
 

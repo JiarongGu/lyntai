@@ -200,21 +200,27 @@ export class Memory {
 
   /** Finds what the query matches and what is tied to it, best first, as headlines unless asked for more. */
   async recall(query: MemoryQuery): Promise<MemoryRecall> {
-    const way = query.kind ? lenses.lookup : wayOf(query.lens)
-    whole('limit', query.limit)
-    if ((query.limit ?? defaultLimit) <= 0) return { items: [], beside: [] }
-    const vector = query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
-    const { recall, used } = this.#store.reading(() => this.#read(query, way, vector))
-    // what was found is worth having, though another process should keep the file from learning that it was used
-    if (way.learns.recall) this.#store.attempt(() => this.#learn(used), 100)
-    return recall
+    return (await this.#find(query)).recall
   }
 
-  #read(query: MemoryQuery, way: Way, vector: Float32Array | undefined): { recall: MemoryRecall; used: Node[] } {
+  /** A recall, and what matches as well but is not to be shown, the best first, for a walk to go on from. */
+  async #find(query: MemoryQuery): Promise<{ recall: MemoryRecall; behind: number[] }> {
+    const way = query.kind ? lenses.lookup : wayOf(query.lens)
+    whole('limit', query.limit)
+    if ((query.limit ?? defaultLimit) <= 0) return { recall: { items: [], beside: [] }, behind: [] }
+    const vector = query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
+    const { recall, used, behind } = this.#store.reading(() => this.#read(query, way, vector))
+    // what was found is worth having, though another process should keep the file from learning that it was used
+    if (way.learns.recall) this.#store.attempt(() => this.#learn(used), 100)
+    return { recall, behind }
+  }
+
+  #read(query: MemoryQuery, way: Way, vector: Float32Array | undefined): { recall: MemoryRecall; used: Node[]; behind: number[] } {
     const { validity = 'current', detail, query: said = '' } = query
     const now = this.#now(), limit = Math.min(query.limit ?? defaultLimit, everyOne), wanted = wantedBy(query.where)
     const reads = (node: Node) => admits(validity, node.validity, now) && wanted(node)
-    const admitted = this.#gather(query, way, limit, vector, reads).filter((c) => reads(c.node))
+    const gathered = this.#gather(query, way, limit, vector, reads), admitted = gathered.filter((c) => reads(c.node))
+    const behind = gathered.filter((c) => c.relevance > 0 && !wanted(c.node) && admits(validity, c.node.validity, now)).sort((a, b) => b.relevance - a.relevance).map((c) => c.id)
     // who asks for a kind, or for history, sees what no longer rests on anything as well
     const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
@@ -236,13 +242,13 @@ export class Memory {
       passage: matcher && detail === 'matching' ? matcher.passage(node.content, query.passageLength ?? defaultPassage) : undefined,
     }))
     const recall = this.#told(itemsOf([...page, ...beside.map((node) => ({ node }))]), wanted, query.charBudget, [...page.map((c) => c.node), ...beside], page.length, now)
-    return { recall, used: page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id)) }
+    return { recall, used: page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id)), behind }
   }
 
   /** The first `own` of the items, and what stands beside them, which has only the room that is left. */
   #told(items: MemoryItem[], wanted: (node: Node) => boolean, budget: number | undefined, nodes: Node[], own: number, now: Date): MemoryRecall {
     const main = new Set(items.slice(0, own).map((i) => i.id))
-    const told = withTies(this.#store, within(budget, withEarlier(this.#store, items, wanted)), new Map(nodes.map((n) => [n.id, n])), now, ownKinds)
+    const told = withTies(this.#store, within(budget, withEarlier(this.#store, items, wanted)), new Map(nodes.map((n) => [n.id, n])), now, ownKinds, wanted)
     return { items: told.filter((i) => main.has(i.id)), beside: told.filter((i) => !main.has(i.id)) }
   }
 
@@ -323,7 +329,7 @@ export class Memory {
     const vector = query.id === undefined && query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
     return this.#store.reading(() => {
       const now = this.#now(), alike = () => (vector ? this.#nearest(vector, taskKey, undefined, maxCandidates) : []).filter((n) => n.score >= resembling).map((n) => n.id)
-      return retrace(this.#store, query, alike).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now), more }))
+      return retrace(this.#store, query, alike).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now, query.where), more }))
     })
   }
 
@@ -348,7 +354,7 @@ export class Memory {
       const seen = new Set(where ? sees(order) : order), [earlier, later] = [order.slice(0, at).filter((i) => seen.has(i)), order.slice(at + 1).filter((i) => seen.has(i))]
       const shown = [...earlier.slice(Math.max(earlier.length - before, 0)), ...(seen.has(id) ? [id] : []), ...later.slice(0, after)]
       const nodes = new Map(this.#store.some(shown).map((n) => [n.id, n]))
-      return this.#whole(shown.map((i) => nodes.get(i)!), this.#now())
+      return this.#whole(shown.map((i) => nodes.get(i)!), this.#now(), where)
     })
   }
 
@@ -370,7 +376,7 @@ export class Memory {
         .filter(({ node, from, raised }) => all || (!(from! > now.getTime()) && (raised === undefined || from! > raised || raised + quietFor(node) <= now.getTime())))
         .sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined)
           || (a.raised ?? a.from ?? Infinity) - (b.raised ?? b.from ?? Infinity) || a.node.id - b.node.id)
-      return this.#whole(due.slice(0, limit).map((d) => d.node), now)
+      return this.#whole(due.slice(0, limit).map((d) => d.node), now, where)
     })
   }
 
@@ -552,7 +558,7 @@ export class Memory {
     const { hops } = options
     // what the recall was asked for holds for all that follows
     const where = kind === undefined ? query.where : (entry: MemoryEntry) => entry.kind === kind && (query.where?.(entry) ?? true)
-    return walk(() => this.recall(query), (id) => {
+    return walk(() => this.#find(query), (id) => {
       const { items, beside } = this.#expand(id, { taskKey, validity, lens, hops, where, detail: detail === 'full' ? 'full' : 'headline' }, learns)
       return { items: kind === undefined ? items : [...items, ...beside], beside }
     }, options)
@@ -670,8 +676,7 @@ export class Memory {
     const node = this.#store.node(id)
     if (!node || inside(node) || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { items: [], beside: [] }
     const now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where)
-    if (!wanted(node)) return { items: [], beside: [] }
-    const items = [this.#item(node, { full: true, relevance: 1 })], nodes = [node]
+    const nodes = [node].filter(wanted), items = nodes.map((n) => this.#item(n, { full: true, relevance: 1 }))
     // what a dream made opens with all it was made from, whether or not that still holds
     const madeOf = !kinds && (options.hops ?? 1) > 0 && node.metadata?.['dream.id'] !== undefined ? this.#store.sources([id]).get(id)?.map((s) => s.id) ?? [] : []
     for (const source of this.#store.some(madeOf).filter(wanted)) {
@@ -695,13 +700,13 @@ export class Memory {
       }
       frontier = reached.map((n) => n.id)
     }
-    if (learns && !node.standing) this.#store.attempt(() => this.#learn([node]), 100)
+    if (learns && !node.standing && wanted(node)) this.#store.attempt(() => this.#learn([node]), 100)
     const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => admits(validity, n.validity, now) && wanted(n), now)
     return this.#told([...items, ...beside.map((n) => this.#item(n, { full }))], wanted, options.charBudget, [...nodes, ...beside], items.length, now)
   }
 
-  #whole(nodes: Node[], now: Date): MemoryItem[] {
-    return withTies(this.#store, nodes.map((n) => this.#item(n, { full: true })), new Map(nodes.map((n) => [n.id, n])), now, ownKinds)
+  #whole(nodes: Node[], now: Date, where: Where | undefined): MemoryItem[] {
+    return withTies(this.#store, nodes.map((n) => this.#item(n, { full: true })), new Map(nodes.map((n) => [n.id, n])), now, ownKinds, wantedBy(where))
   }
 
   #openMatters(taskKey: string, scope: string | undefined, now: Date): Node[] {

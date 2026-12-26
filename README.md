@@ -86,7 +86,7 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#dreams) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
 | what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` |
-| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor in `earlier` of another, but it bars no way: what lies behind it is still reached |
+| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier` or `from` of another, but it bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
 
 A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.

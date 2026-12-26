@@ -131,7 +131,7 @@ export interface ExpandOptions {
   charBudget?: number
   validity?: Reading
   lens?: Lens
-  /** Shows only the entries of which this is true, and nothing when it is not true of the one opened. */
+  /** Shows only the entries of which this is true. When it is not true of the one opened, what lies behind that comes all the same. */
   where?: Where
   /** Follow these kinds of tie only. */
   kinds?: string[]
@@ -172,8 +172,8 @@ export interface MemoryEntry {
 
 /**
  * Which entries you want to see, wherever it can be given: one it is not true of is not told, neither as an item nor in what is told of
- * another, such as `earlier`. It hides an entry and bars no way: what lies behind it, by a tie or in a story, is still reached. It has to
- * answer at once.
+ * another, such as `earlier` or `from`. It hides an entry and bars no way: what lies behind it, by a tie or in a story, is still reached, also
+ * from one that you name or that alone matches. It has to answer at once.
  */
 export type Where = (entry: MemoryEntry) => boolean
 
@@ -189,10 +189,10 @@ export interface Validity {
 /** The way that led to an entry nothing in the query named. */
 export interface Reach {
   steps: number
-  /** The entry the way began at. */
-  origin: number
+  /** The entry the way began at. Missing, as `from` is, where `where` does not show it. */
+  origin?: number
   /** The entry before this one, and the tie between them. */
-  from: number
+  from?: number
   kind: string
   weight: number
 }

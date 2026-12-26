@@ -139,8 +139,21 @@ test('what the application does not want to see is told nowhere, and bars no way
   const chain = [await write('First.'), await write('PRIVATE second.', { kind: 'private' }), await write('PRIVATE third.', { kind: 'private' }), await write('Fourth.')]
   await memory.link(chain[0]!, chain[1]!, { kind: 'then' }); await memory.link(chain[1]!, chain[2]!, { kind: 'then' }); await memory.link(chain[2]!, chain[3]!, { kind: 'then' })
   const { items } = await memory.expand(chain[0]!, { where, kinds: ['then'] })
-  assert.deepEqual([ids(items), items[1]?.reach?.steps], [[chain[0], chain[3]], 3])
-  assert.deepEqual((await memory.expand(chain[1]!, { where })).items, [])
+  assert.deepEqual([ids(items), items[1]?.reach?.steps, items[1]?.reach?.from], [[chain[0], chain[3]], 3, undefined], 'and it is not named on the way')
+  for (const looked of [(await memory.expand(chain[1]!, { where, kinds: ['then'] })).items, (await memory.expand(chain[1]!, { where, kinds: ['then'], detail: 'full' })).items]) assert.deepEqual(ids(looked), [chain[3]], 'nor told when it is opened')
+  const { items: [moved] } = await memory.expand(dinner, { where })
+  assert.deepEqual([moved?.from, moved?.changed, (await memory.around(dinner, { where })).find((e) => e.id === dinner)?.from, (await memory.expand(dinner)).items[0]?.from], [[changed], undefined, [changed], [changed, hidden]])
+  const instead = await write('PRIVATE the dinner is off.', { kind: 'private', supersedes: [dinner] })
+  assert.deepEqual([(await memory.expand(dinner, { where })).items[0]?.validity?.supersededBy, (await memory.expand(dinner)).items[0]?.validity?.supersededBy], [undefined, instead])
+
+  // a walk whose only match is not shown sets out from there all the same
+  const alone = memoryOf(t), zebra = (await alone.remember({ ...home, content: 'PRIVATE zebra.', kind: 'private' })).id
+  await alone.remember({ ...home, content: 'Behind it.', from: [zebra] })
+  for (const lens of [undefined, 'wander'] as const) {
+    const met: MemoryItem[] = []
+    for await (const step of alone.walk({ ...asked, query: 'zebra', lens })) met.push(...step.newItems)
+    assert.deepEqual([met.map((i) => i.headline), met[0]?.from, met[0]?.reach?.origin], [['Behind it.'], undefined, undefined], `${lens}`)
+  }
 
   const only: MemoryItem[] = []
   for await (const step of memory.walk({ taskKey: 'me', kind: 'private' })) only.push(...step.newItems)
