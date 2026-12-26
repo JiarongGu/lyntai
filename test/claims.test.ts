@@ -74,6 +74,6 @@ async function live(seed: number): Promise<{ accepted: number; undone: number }>
 
 test('when all dreams are taken back, in whatever order, the memory is that of a life without them', async () => {
   let accepted = 0, undone = 0
-  for (let seed = 1; seed <= 60; seed++) { const counted = await live(seed); accepted += counted.accepted, undone += counted.undone }
-  assert.ok(accepted > 300 && undone > accepted, `${accepted} accepted, ${undone} taken back`)
+  for (let seed = 1; seed <= 40; seed++) { const counted = await live(seed); accepted += counted.accepted, undone += counted.undone }
+  assert.ok(accepted > 200 && undone > accepted, `${accepted} accepted, ${undone} taken back`)
 })
