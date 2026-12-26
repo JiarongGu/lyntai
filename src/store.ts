@@ -460,7 +460,7 @@ export class Store {
     this.remove(held.map((h) => h.id))
     return wordings.map((content, i) => ({
       content,
-      id: this.keep({ taskKey, scope, content, kind, standing, validTo: now, occurrence: `cue/${id}/${i}`, derivedHeadline: '', now, tick: { advance: 0, stability: 1 } }, undefined),
+      id: this.keep({ taskKey, scope, content, kind, standing, validFrom: now, validTo: now, occurrence: `cue/${id}/${i}`, derivedHeadline: '', now, tick: { advance: 0, stability: 1 } }, undefined),
     }))
   }
 

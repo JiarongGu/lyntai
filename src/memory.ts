@@ -420,8 +420,8 @@ export class Memory {
     const { id, written, replaced } = this.#store.transaction(() => {
       const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
-      // over from the start, so that a program that does not know what it is takes it for no entry that holds
-      const id = this.#store.keep({ ...record, standing: 'dreaming', validTo: now, metadata: { 'dream.read': JSON.stringify(read) } }, undefined)
+      // over as soon as begun, so that a program that does not know what it is takes it for no entry that holds, on whatever day
+      const id = this.#store.keep({ ...record, standing: 'dreaming', validFrom: now, validTo: now, metadata: { 'dream.read': JSON.stringify(read) } }, undefined)
       const holds = (entry: number) => {
         const node = this.#store.node(entry)
         return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && admits('current', node.validity, now) ? node : undefined

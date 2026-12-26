@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { openMemory, type Ask, type Dream, type DreamFinding, type Memory, type MemoryOptions } from '../src/index.ts'
 
@@ -182,6 +183,19 @@ test('forgetting a scope without a name takes no dream of the others with it', a
   await memory.forget('me', '')
   assert.deepEqual(await memory.undoDream(id, { taskKey: 'me' }), { whole: true, missing: [], kept: [] })
   assert.deepEqual(await texts(memory), ['A fourth.', 'A third.'])
+})
+
+test('what is kept for the memory itself holds on no day, for a program that does not know it', async (t) => {
+  const path = fileIn(t), memory = memoryOf(t, { beside: { feeling: 3 } }, path), [a, b] = await write(memory, 'The lantern fell.', 'Otto glued it.')
+  await memory.remember({ ...home, content: 'It got dark.', foundBy: ['when did the light go out'] })
+  await memory.remember({ ...home, content: 'It was gloomy.', kind: 'feeling', foundBy: ['how was it in the dark'] })
+  await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Otto glued what fell.', from: [a, b] }], [a, b]))
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'when did the light go out', lens: 'lookup' })).items[0]?.headline, 'It got dark.')
+  memory.close()
+  const file = new DatabaseSync(path, { readOnly: true })
+  const own = file.prepare("SELECT standing, valid_from, valid_to FROM lyntai_memory_node WHERE standing IN ('dreaming', 'cue', 'beside-cue') ORDER BY standing").all()
+  file.close()
+  assert.deepEqual(own.map((row) => [row.standing, row.valid_to !== null && row.valid_from === row.valid_to]), [['beside-cue', true], ['cue', true], ['dreaming', true]])
 })
 
 test('a link goes with the note of it, and two that dreamt the same at once write it once', async (t) => {
