@@ -32,7 +32,10 @@ export interface MemoryWrite {
   story?: string
   /** What you want to say beside the words, such as how it seemed to you. Told with them, and never searched. */
   note?: string
-  /** The entries it came from: what was said, for a summary; what caused it, for a feeling; where it showed, for a habit. */
+  /**
+   * The entries it came from: what was said, for a summary; what caused it, for a feeling; where it showed, for a habit. One that was deleted for having been
+   * replaced can be named still, and is told as what stands in its place.
+   */
   from?: number[]
   /**
    * Something to come back to: `followUps` brings it by itself until another entry supersedes it or it is ended. From a day on, such as

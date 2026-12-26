@@ -24,7 +24,9 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   with an entry of the dream; and taking dreams back in any order leaves what a memory without them would be, which `test/claims.test.ts` tries.
 - No words are lost that nobody deleted, nor those of an entry that was deleted because another stands in its place. Of such an entry the words go and the
   place stays, `gone` by its `standing`: its times, its ties, and what was made of it. None of that is ever written over to be of the other; a reading that
-  comes upon the place is told what stands there. No word of it may be left in the row, nor a digest, and a program that does not know it sees no entry.
+  comes upon the place is told what stands there. No word of it may be left in the row, nor a digest. With it deleted, every way of reading tells what it told
+  with it there, which `test/twice.test.ts` tries.
+- Whatever is in the file and is no entry stands under the engine that `ownOf` names, so that a program that does not know it never sees it.
 - People write in Chinese as much as in English, and the index of pairs that finds it is another part of SQLite: what is tried in the one is tried in the other.
 - Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later.
 - Without a dream anywhere, none of this may change what a write or a reading does.

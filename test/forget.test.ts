@@ -105,11 +105,10 @@ test('of what is deleted for having been replaced nothing is left that could tel
   const made = (await memory.recall(everything)).items[0]!.id
   await memory.forget('me', replaced)
   await memory.remember({ ...home, content: 'The key is under the stone, the code on the fridge.', foundBy: [] })
-  assert.equal(await memory.expand(key).then((r) => r.items.length), 0)
   memory.close()
   const file = new DatabaseSync(path, { readOnly: true })
-  const rows = file.prepare(`SELECT id, headline || content AS words, content_hash, entry_kind, days, recheck, metadata, valid_from = valid_to AS never FROM lyntai_memory_node WHERE standing = 'gone'`).all().map((r) => ({ ...r }))
-  assert.deepEqual(rows, [key, code].map((id) => ({ id, words: '', content_hash: `gone/${id}`, entry_kind: null, days: null, recheck: null, metadata: null, never: 1 })), 'nor a digest of them, and no other program takes it for an entry')
+  const rows = file.prepare(`SELECT id, headline || content AS words, content_hash, entry_kind, days, recheck, metadata, engine FROM lyntai_memory_node WHERE standing = 'gone'`).all().map((r) => ({ ...r }))
+  assert.deepEqual(rows, [key, code].map((id) => ({ id, words: '', content_hash: `gone/${id}`, entry_kind: null, days: null, recheck: null, metadata: null, engine: 'memory/own' })), 'nor a digest of them, and no other program takes it for an entry')
   for (const table of ['vector', 'subject']) assert.deepEqual(file.prepare(`SELECT node_id FROM lyntai_memory_${table} WHERE node_id IN (${key}, ${code})`).all(), [])
   file.close()
   assert.ok(made > code)
@@ -266,4 +265,96 @@ test('what was replaced is deleted in whatever language it is, and no word of it
     const bytes = readFileSync(path)
     for (const word of ['鸵鸟', '怕鸵', '鸟，']) assert.ok(!bytes.includes(word), word)
   }
+})
+
+test('a conversation goes on after what was said in it was merged and deleted', async (t) => {
+  for (const threadKey of [undefined, 'chat']) {
+    const memory = memoryOf(t, { threadKey }), told = (content: string, chat = 'one') => say(memory, content, { metadata: { chat } })
+    const ties = async (id: number, kind: string) => (await memory.expand(id, { lens: 'wander', kinds: [threadKey ? `${kind}-in-thread` : kind] })).items.slice(1).map((i) => i.id)
+    const first = await told('We go to the sea.'), friday = await told('On Friday.'), tent = await told('Lin brings the tent.')
+    const { entries: [sea] } = await fold(memory, dreamt('one', entry('To the sea on Friday, with the tent of Lin.', [friday, tent])))
+    const boots = await told('Then I shall need boots.')
+    assert.deepEqual([await ties(boots, 'follows'), await ties(sea!, 'precedes'), await ties(sea!, 'follows')], [[sea, first], [boots], [first]])
+    // once more, of what stands there and the next that was said
+    const { entries: [whole] } = await fold(memory, dreamt('two', entry('To the sea on Friday, with a tent and boots.', [sea!, boots])))
+    const hat = await told('And a hat.')
+    assert.deepEqual(await ties(hat, 'follows'), [whole, first])
+    // and where nothing stands there any more, on what was said before
+    await memory.forget('me', [whole!])
+    assert.deepEqual(await ties(hat, 'follows'), [first])
+  }
+  // two conversations in one entry: either goes on from it, and another does not
+  const memory = memoryOf(t, { threadKey: 'chat' }), said = (content: string, chat: string) => say(memory, content, { metadata: { chat } })
+  const [a, b] = [await said('The gate is green.', 'one'), await said('It closes at five.', 'two')]
+  const { entries: [gate] } = await fold(memory, dreamt('one', entry('The green gate closes at five.', [a, b])))
+  const { entries: [more] } = await fold(memory, dreamt('two', entry('The green gate closes at five, and squeaks.', [gate!, await say(memory, 'It squeaks.')])))
+  const before = async (id: number) => (await memory.expand(id, { lens: 'wander', kinds: ['follows-in-thread'] })).items.slice(1).map((i) => i.id)
+  assert.deepEqual([await before(await said('Paint it red.', 'one')), await before(await said('Five is early.', 'two')), await before(await said('Hello.', 'three'))], [[more], [more], []])
+})
+
+test('a story is told whole though a part of it was merged with something else and deleted', async (t) => {
+  const lines = 'I am afraid I will forget my lines.', slip = 'It went without a slip, and Otto bought bread.'
+  for (const deleted of [false, true]) {
+    const memory = memoryOf(t), fear = await say(memory, lines, { story: 'the play' }), well = await say(memory, 'It went without a slip.', { from: [fear] })
+    const bread = await say(memory, 'Otto bought bread.', { from: await write(memory, 'The shop is open again.') })
+    const { replaced } = await memory.acceptDream(dreamt('one', entry(slip, [well, bread])), replace)
+    if (deleted) await memory.forget('me', replaced)
+    const [story] = await memory.retrace({ taskKey: 'me', query: 'the play' })
+    assert.deepEqual([story?.items.at(0)?.content, story?.items.at(-1)?.content, story?.items.length], [lines, slip, deleted ? 3 : 5])
+  }
+  // and it is as far from one entry to another as it was, or another story would be the nearest
+  for (const deleted of [false, true]) {
+    const memory = memoryOf(t), stage = await say(memory, 'The stage was dark.', { story: 'the play' }), lit = await say(memory, 'The stage was lit.', { supersedes: [stage] })
+    const van = await say(memory, 'The van came.', { story: 'the move' }), [late, cold, loud] = await write(memory, 'It came late.', 'It was cold.', 'It was loud.')
+    await memory.link(late, van, { kind: 'same-story' })
+    const accept = async (dream: Dream) => { const answer = await memory.acceptDream(dream, replace); if (deleted) await memory.forget('me', answer.replaced); return answer.entries[0]! }
+    const evening = await accept(dreamt('two', entry('Lit, cold and loud, and the van late.', [await accept(dreamt('one', entry('Lit and cold.', [lit, cold]))), loud, late])))
+    assert.deepEqual((await memory.retrace({ taskKey: 'me', id: evening })).map((s) => s.name), ['the move'], deleted ? 'deleted' : 'there still')
+  }
+})
+
+test('the number of what was deleted for having been replaced leads to what stands in its place', async (t) => {
+  const memory = memoryOf(t), [key, code, cat] = await write(memory, 'The key is under the stone.', 'The code is on the fridge.', 'The cat is asleep.')
+  const { entries: [both] } = await fold(memory, dreamt('one', entry('Key under the stone, code on the fridge.', [key, code])))
+  assert.deepEqual([(await memory.expand(key)).items[0]?.id, (await memory.around(code)).map((i) => i.id), (await memory.retrace({ taskKey: 'me', id: key }))[0]?.items.map((i) => i.id)], [both, [cat, both], [both]])
+  const lost = await say(memory, 'The key is lost.', { from: [key, code], links: [{ to: code, kind: 'about' }] })
+  await memory.link(key, cat, { kind: 'about' })
+  assert.deepEqual([(await one(memory, lost))?.from, (await one(memory, lost))?.changed], [[both], undefined])
+  assert.deepEqual((await memory.recall(everything)).items.flatMap((i) => (i.links ?? []).map((l) => [i.id, l.to])).toSorted(), [[lost, both], [both, cat]].toSorted())
+  // but what is to be said of the one is not said of all that the other tells, nor is that forgotten
+  const refused = new RegExp(`entry ${key} was deleted, and entry ${both} stands in its place`)
+  await assert.rejects(say(memory, 'The key is in the shed.', { supersedes: [key] }), refused)
+  await assert.rejects(memory.end(key, { taskKey: 'me', reason: 'lost' }), refused)
+  await assert.rejects(memory.link(key, code, { kind: 'about' }), /cannot be linked to itself/)
+  assert.deepEqual([await memory.forget('me', [key]), (await one(memory, both!))?.validity?.end], [0, undefined])
+  await memory.forget('me', [both!])
+  assert.deepEqual((await memory.expand(key)).items, [])
+})
+
+test('what is written from an entry whose words were over by then, though a dream had merged them, says of no change', async (t) => {
+  const memory = memoryOf(t), [five, green] = await write(memory, 'The gate closes at five.', 'The gate is green.')
+  const { entries: [gate] } = await memory.acceptDream(dreamt('one', entry('The green gate closes at five.', [five, green])), replace)
+  const before = await say(memory, 'Be there by four.', { from: [five] })
+  await say(memory, 'The gate is gone.', { supersedes: [gate] })
+  const after = await say(memory, 'There was a gate that closed at five.', { from: [five] })
+  assert.deepEqual([(await one(memory, before))?.changed, (await one(memory, after))?.changed], [[five], undefined])
+})
+
+test('no vector is made of what is deleted while vectors are made anew', async (t) => {
+  let model = 'one', asked: (() => void) | undefined, answer: (() => void) | undefined
+  const embed = async (all: string[]) => { if (asked) { asked(); await new Promise<void>((go) => { answer = go }) } return all.map((s) => [1, s.length]) }
+  const path = fileIn(t), first = memoryOf(t, { embedder: { model, embed } }, path), [key, code] = await write(first, 'The key is under the stone.', 'The code is on the fridge.')
+  const { replaced } = await first.acceptDream(dreamt('one', entry('Key under the stone, code on the fridge.', [key, code])), replace)
+  first.close()
+  model = 'two'
+  const memory = memoryOf(t, { embedder: { model, embed } }, path), begun = new Promise<void>((go) => { asked = go }), running = memory.reindex('me')
+  await begun
+  asked = undefined
+  await memory.forget('me', replaced)
+  answer!()
+  await running
+  memory.close()
+  const file = new DatabaseSync(path, { readOnly: true })
+  assert.deepEqual(file.prepare('SELECT node_id FROM lyntai_memory_vector WHERE node_id IN (?, ?)').all(key, code), [])
+  file.close()
 })

@@ -75,7 +75,10 @@ const lenses: Record<Lens, Way> = {
 }
 
 export interface MemoryOptions {
-  /** Which memory of the file to use: several can share one file, and none sees another's entries. `memory` when left out. */
+  /**
+   * Which memory of the file to use: several can share one file, and none sees another's entries. `memory` when left out. What it keeps for itself stands
+   * under its name with `/own` after it.
+   */
   engine?: string
   /** Finds entries by meaning, and ties those that resemble one another. */
   embedder?: Embedder
@@ -151,7 +154,7 @@ export class Memory {
     const burst = standing ? this.#burst : continued(this.#burst, now)
     const { id, cues } = this.#store.transaction(() => {
       const start = startOf(write, now, this.#store.some(replaced))
-      const sources = from.map((source) => this.#own(source, taskKey))
+      const sources = from.map((source) => this.#meant(source, taskKey))
       const open = write.followUp ? this.#sameMatter(write, from, now) : undefined
       const identity = { taskKey, scope, content, kind, occurrence: open?.occurrence ?? occurrenceOf(write) }
       const same = this.#store.inWords(identity)
@@ -165,7 +168,7 @@ export class Memory {
         days: daysWith(write, sources, held, now),
         // said again without a day, it waits for the day it had
         recheck: write.followUp && !(open && write.followUp === true) ? markOf(write.followUp) : undefined,
-        metadata: metadataOf(write, held?.metadata, endedOf(sources, held, now)),
+        metadata: metadataOf(write, held?.metadata, overAs({ ...overIn(held?.metadata), ...this.#store.overOf(from, now) })),
         derivedHeadline: write.grade === 'authoritative' ? content : headlineOf(content),
         // what replaces another, or comes back after it had ended, does not reach back before it
         validFromIfUnset: replaced.length > 0 || (same.length > 0 && held === undefined) ? start : undefined,
@@ -325,7 +328,10 @@ export class Memory {
     })
   }
 
-  /** Opens one entry in full, whether or not it still holds, followed by what it is tied to. Nothing when there is no such entry. */
+  /**
+   * Opens one entry in full, whether or not it still holds, followed by what it is tied to. By the number of one that was deleted for having been replaced,
+   * what stands in its place. Nothing when there is no such entry.
+   */
   async expand(id: number, options: ExpandOptions = {}): Promise<MemoryRecall> {
     return this.#expand(id, options, wayOf(options.lens).learns.expand)
   }
@@ -341,7 +347,7 @@ export class Memory {
     const vector = query.id === undefined && query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
     return this.#store.reading(() => {
       const now = this.#now(), alike = () => (vector ? this.#nearest(vector, taskKey, undefined, maxCandidates) : []).filter((n) => n.score >= resembling).map((n) => n.id)
-      return retrace(this.#store, query, alike).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now, query.where), more }))
+      return retrace(this.#store, query.id === undefined ? query : { ...query, id: this.#store.nodeFor(query.id)?.id ?? query.id }, alike).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now, query.where), more }))
     })
   }
 
@@ -349,13 +355,13 @@ export class Memory {
    * What was said around an entry, in its order and whole, with the entry itself among it: in the conversation `threadKey` names, else in
    * its `source`, else in its scope. Whether or not it still holds. Changes nothing.
    */
-  async around(id: number, { before = 3, after = 3, where, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
+  async around(asked: number, { before = 3, after = 3, where, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
     whole('before', before)
     whole('after', after)
     return this.#store.reading(() => {
-      const node = this.#store.node(id)
-      if (!node || inside(node) || (taskKey !== undefined && taskKey !== node.taskKey)) return []
-      const { threadKey } = this.#options, thread = threadKey && node.metadata?.[threadKey], { source } = saidIn(node.metadata)
+      const node = this.#store.nodeFor(asked)
+      if (!node || (taskKey !== undefined && taskKey !== node.taskKey)) return []
+      const { id } = node, { threadKey } = this.#options, thread = threadKey && node.metadata?.[threadKey], { source } = saidIn(node.metadata)
       const places = [...(thread ? [{ keys: [threadKey], value: thread }] : []), ...(source ? [{ keys: sourceKeys, value: source }] : [])]
       // a source that holds nothing else is the message itself, and says nothing of what was around it
       let said = places.map((by) => this.#store.saidWhere(node.taskKey, by)).find((all) => all.some((e) => e.id !== id))
@@ -436,14 +442,13 @@ export class Memory {
     if (originals !== 'keep' && originals !== 'replace') throw new RangeError(`originals: '${originals}' is neither 'keep' nor 'replace'`)
     const now = this.#now()
     const { id, written, overruled, replaced } = this.#store.transaction(() => {
-      const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, derivedHeadline: '', now, tick: apart }
+      const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, standing: 'dreaming' as const, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
-      // over as soon as begun, so that a program that does not know what it is takes it for no entry that holds, on whatever day
-      const id = this.#store.keep({ ...record, standing: 'dreaming', validFrom: now, validTo: now }, undefined)
+      const id = this.#store.keep(record, undefined)
       const nodes = new Map(this.#store.some(found.flatMap((f) => [...f.from, ...(f.builtOn ?? []), ...(f.replaces === undefined ? [] : [f.replaces])])).map((n) => [n.id, n]))
       const holds = (entry: number) => {
         const node = nodes.get(entry)
-        return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && !node.metadata?.['dream.kept'] && admits('current', node.validity, now) ? node : undefined
+        return node?.taskKey === taskKey && !isDreamt(node.kind) && !node.metadata?.['dream.kept'] && admits('current', node.validity, now) ? node : undefined
       }
       const stands = (entry: number) => { const node = nodes.get(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
       const before = this.#dreamtBefore(taskKey, found)
@@ -519,13 +524,13 @@ export class Memory {
     if (!reason.trim()) throw new TypeError('reason is blank')
     const now = this.#now()
     return this.#store.transaction(() => {
-      const record = this.#store.node(id)
-      if (record?.standing !== 'dreaming' || record.taskKey !== taskKey) return false
+      const record = this.#store.dream(id, taskKey)
+      if (!record) return false
       // one that goes with what it was built on may be found wrong itself as well, and so may one that is only kept
       const written = this.#store.writtenBy(id).filter((e) => !only || (only.includes(e.id) && !e.gone && (e.metadata['dream.out'] === undefined || e.endedReason === retired || e.metadata['dream.kept'] !== undefined)))
       if (only && written.length === 0) return false
       // those somebody has deleted since as well: that nothing is missing where they had been bettered or merged
-      const ids = [...new Set([...(only ? [] : listIn(record.metadata?.['dream.wrote'])), ...written.map((e) => e.id)])]
+      const ids = [...new Set([...(only ? [] : listIn(record.metadata['dream.wrote'])), ...written.map((e) => e.id)])]
       const missing = deletedOf(this.#store, only ? ids.flatMap((entry) => this.#store.claims('entry', entry)) : this.#store.claims('dream', id))
       const { stay, kept } = settle(this.#store, now, only ? { wrong: { ids, reason: reason.trim() } } : { undone: ids })
       if (!only) {
@@ -573,9 +578,9 @@ export class Memory {
 
   /** States what one entry has to do with another. Stated again, the tie weighs more. */
   async link(from: number, to: number, how: { kind: string; weight?: number; symmetric?: boolean }): Promise<void> {
-    const node = this.#store.node(from)
-    if (!node || inside(node)) throw new RangeError(`there is no entry ${from}`)
-    this.#store.transaction(() => this.#link(node, to, { ...how, adds: true }))
+    const node = this.#store.nodeFor(from)
+    if (!node) throw new RangeError(`there is no entry ${from}`)
+    this.#store.transaction(() => this.#link({ ...node, id: from }, to, { ...how, adds: true }))
   }
 
   /** Ends an entry nothing replaces, such as a follow-up that is let go, now or at another time. It stays as history. False when it had been ended before. */
@@ -682,12 +687,12 @@ export class Memory {
     }
   }
 
-  #expand(id: number, options: ExpandOptions, learns: boolean): MemoryRecall {
+  #expand(asked: number, options: ExpandOptions, learns: boolean): MemoryRecall {
     const way = wayOf(options.lens)
     const { validity = 'current', kinds } = options
-    const node = this.#store.node(id)
-    if (!node || inside(node) || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { items: [], beside: [] }
-    const now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where), { held, since } = this.#heldOn(node.taskKey, validity, now)
+    const node = this.#store.nodeFor(asked)
+    if (!node || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { items: [], beside: [] }
+    const { id } = node, now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where), { held, since } = this.#heldOn(node.taskKey, validity, now)
     const nodes = [node].filter(wanted), items = nodes.map((n) => this.#item(n, { full: true, relevance: 1 }))
     // what a dream made opens with all it was made from, whether or not that still holds
     const madeOf = !kinds && (options.hops ?? 1) > 0 && node.metadata?.['dream.id'] !== undefined ? this.#store.sources([id]).get(id)?.map((s) => s.id) ?? [] : []
@@ -736,8 +741,10 @@ export class Memory {
       .sort((a, b) => (b.raised?.getTime() ?? 0) - (a.raised?.getTime() ?? 0) || b.id - a.id)
     if (occurrence !== undefined) return open.find((n) => n.occurrence === `open-matter/${occurrence}`)
     if (from.length === 0) return open[0]
-    const sources = Map.groupBy(this.#store.ties(open.map((n) => n.id), ['comes-from', 'left-open-by']), (t) => t.id)
-    return open.find((n) => from.every((id) => sources.get(n.id)?.some((t) => t.other === id))) ?? open.find((n) => !sources.has(n.id))
+    const ties = this.#store.ties(open.map((n) => n.id), ['comes-from', 'left-open-by']), sources = Map.groupBy(ties, (t) => t.id)
+    // by whatever number it is named, that of what is gone or that of what stands there
+    const tellers = this.#store.tellers([...from, ...ties.map((t) => t.other)]), told = (id: number) => tellers.get(id) ?? id
+    return open.find((n) => from.every((id) => sources.get(n.id)?.some((t) => told(t.other) === told(id)))) ?? open.find((n) => !sources.has(n.id))
   }
 
   /** Ties an entry to what it came from. `connects` is whether the tie helps to keep them remembered. */
@@ -772,15 +779,23 @@ export class Memory {
     settle(this.#store, start, { over: replaced })
   }
 
+  /** An entry of a task, whose number has to be its own: what is to be said of it is not to be said of others. */
   #own(id: number, taskKey: string): Node {
-    const node = this.#store.node(id)
-    if (node?.taskKey !== taskKey || inside(node)) throw new RangeError(`there is no entry ${id} in task '${taskKey}'`)
+    const node = this.#meant(id, taskKey)
+    if (node.id !== id) throw new RangeError(`entry ${id} was deleted, and entry ${node.id} stands in its place; name that one if you mean all it says`)
+    return node
+  }
+
+  /** The entry of a task that a number leads to: its own, or where that was deleted for being replaced, what stands in its place. */
+  #meant(id: number, taskKey: string): Node {
+    const node = this.#store.nodeFor(id)
+    if (node?.taskKey !== taskKey) throw new RangeError(`there is no entry ${id} in task '${taskKey}'`)
     return node
   }
 
   #link(from: Node, to: number, { kind, weight, symmetric, adds }: { kind: string; weight?: number; symmetric?: boolean; adds?: boolean }): void {
     if (ownKinds.includes(kind)) throw new RangeError(`ties of kind '${kind}' are written by the memory itself; name a kind of your own`)
-    if (this.#own(to, from.taskKey).id === from.id) throw new RangeError(`entry ${to} cannot be linked to itself`)
+    if (this.#meant(to, from.taskKey).id === this.#meant(from.id, from.taskKey).id) throw new RangeError(`entry ${to} cannot be linked to itself`)
     this.#store.tie({ from: from.id, to, kind, weight, adds })
     if (symmetric) this.#store.tie({ from: to, to: from.id, kind, weight, adds })
   }
@@ -791,11 +806,11 @@ export class Memory {
   }
 
   /**
-   * Ties an entry to the one somebody wrote before it, and to what a dream has put in the place of that. The order of writing says nothing of
+   * Ties an entry to what somebody wrote before it, and to what a dream has put in the place of that. The order of writing says nothing of
    * either, so it does not keep them remembered.
    */
-  #order(id: number, before: number | undefined, follows: string, precedes: string): void {
-    for (let at = before === undefined ? [] : [before]; at.length > 0; at = this.#store.inPlaceOf(at)) {
+  #order(id: number, before: number[], follows: string, precedes: string): void {
+    for (let at = before; at.length > 0; at = this.#store.inPlaceOf(at)) {
       for (const one of at) {
         this.#store.tie({ from: id, to: one, kind: follows, connects: false })
         this.#store.tie({ from: one, to: id, kind: precedes, connects: false })
@@ -854,7 +869,7 @@ export class Memory {
   #alike(vector: Float32Array, taskKey: string, scope: string | undefined, limit: number, kind: string | undefined): Seed[] {
     const near = this.#nearest(vector, taskKey, scope, limit, { kind }).map(({ id, score }) => ({ node: this.#store.node(id)!, score }))
     for (const { id, score } of this.#store.hasCues(taskKey, kind) ? this.#nearest(vector, taskKey, scope, limit, { kind, cues: true }) : []) {
-      const node = this.#store.node(ownerOf(this.#store.node(id)!))
+      const node = this.#store.ownerOf(id)
       if (node) near.push({ node, score })
     }
     const best = new Map(near.sort((a, b) => a.score - b.score).map((n) => [n.node.id, n]))
@@ -1002,15 +1017,8 @@ function heldBy(nodes: Node[]): Record<'dream.holds' | 'dream.through', string> 
 /** Neither moves the memory on, nor is held by its age. */
 const apart = { advance: 0, stability: 20 }
 
-/** Kept for the memory itself, and no entry to anybody else. */
-const inside = (node: Node): boolean => (node.standing ?? 'beside') !== 'beside'
-
 /** The entry a wording finds. */
 const ownerOf = (cue: Node): number => Number(cue.occurrence!.split('/')[1])
-
-/** Which sources had ended when an entry was written from them, and what had taken their place, so that this is no news to it. */
-const endedOf = (sources: Node[], held: Node | undefined, now: Date): Record<string, string> =>
-  overAs({ ...overIn(held?.metadata), ...Object.fromEntries(sources.filter((n) => n.validity?.end && n.validity.end <= now).map((n) => [n.id, n.validity!.supersededBy ?? null])) })
 
 /**
  * What the findings of a dream end: the entries that are overturned, by which other and `since` when for each correction that says so; and those that

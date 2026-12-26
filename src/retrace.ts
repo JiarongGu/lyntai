@@ -27,11 +27,18 @@ const inTime = (a: Node, b: Node): number => whenOf(a).getTime() - whenOf(b).get
 
 /** The stories a topic or an entry belongs to, the best match's first. `alike` finds entries by meaning where no word matches. */
 export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[]): Told[] {
-  const known = new Map<number, Node>(), wanted = wantedBy(where)
-  /** Those of these entries that can be part of a story: all but what dreams wrote of it. */
+  const known = new Map<number, Node>(), standing = new Map<number, number>(), wanted = wantedBy(where)
+  /**
+   * Those of these entries that can be part of a story: all but what dreams wrote of it. The way goes through what is gone as it did before, and a place
+   * is what stands in it, which is of the same story, by a number of its own.
+   */
   const load = (ids: Iterable<number>): Node[] => {
     const all = [...new Set(ids)], missing = all.filter((i) => !known.has(i))
-    if (missing.length > 0) for (const node of store.some(missing)) known.set(node.id, node)
+    if (missing.length > 0) {
+      const tellers = [...store.tellers(missing)].flatMap(([place, teller]) => (teller === undefined ? [] : [[place, teller] as const]))
+      for (const node of store.some([...missing, ...tellers.map(([, teller]) => teller)])) known.set(node.id, node)
+      for (const [place, teller] of tellers) known.set(place, { ...known.get(teller)!, id: place }), standing.set(place, teller)
+    }
     return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && !isDreamt(n.kind))
   }
   const tiesOf = (ids: number[]) => [...store.ties(ids, storyTies), ...store.versions(ids).map((v) => ({ ...v, kind: '' }))]
@@ -47,7 +54,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
       for (const at of frontier.keys()) found.add(at)
       const ties = tiesOf([...frontier.keys()]), next = new Map<number, boolean>()
       const nodes = new Map(load(ties.map((t) => t.other)).map((n) => [n.id, n]))
-      const sources = store.sources(ties.filter((t) => t.kind === 'led-to').map((t) => t.other))
+      const sources = Map.groupBy(store.ties(ties.filter((t) => t.kind === 'led-to').map((t) => t.other), ['comes-from']), (t) => t.id)
       for (const { id: at, other, kind } of ties) {
         const node = nodes.get(other), whole = frontier.get(at)!, story = node && storyOf(node)
         if (!node || found.has(other)) continue
@@ -56,7 +63,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
           if (name === undefined && whole && kind === 'comes-from') found.add(other)
           continue
         }
-        const alone = () => sources.get(other)?.every((s) => found.has(s.id))
+        const alone = () => sources.get(other)?.every((source) => found.has(source.other))
         if (kind === 'led-to' && story === undefined && (name !== undefined || !whole) && !alone()) continue
         next.set(other, next.get(other) || (kind === '' ? whole : kind !== 'comes-from'))
       }
@@ -110,7 +117,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 
   const hits = new Set(typeof matches === 'string' ? [] : matches)
   const told = [...stories.values()].map(({ name, ids, beyond }) => {
-    const nodes = [...ids].map((i) => known.get(i)!).filter(wanted).sort(inTime)
+    const nodes = [...new Set([...ids].map((i) => standing.get(i) ?? i))].map((i) => known.get(i)!).filter(wanted).sort(inTime)
     const ends = nodes.findLast((n) => name !== undefined && storyOf(n) === name)
     const places = nodes.flatMap((n, i) => (hits.has(n.id) ? [i] : []))
     // when there are too many: what matched, how it ended, the entries that name the story, and what lies nearest in time

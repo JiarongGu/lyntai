@@ -8,6 +8,12 @@ import { narrow, pairsIn } from './search-terms.ts'
  */
 export type Standing = 'beside' | 'cue' | 'beside-cue' | 'dreaming' | 'gone'
 
+/**
+ * Under which engine the file has what a memory keeps for itself: the other words, the records and the places. An engine sees nothing of another's, so no
+ * program that does not know of these can take one for an entry.
+ */
+export const ownOf = (engine: string): string => `${engine}/own`
+
 /** The words of some of the entries, and the triggers that keep them. A file of the .NET library has these triggers for every entry. */
 const index = (name: string, holds: (row: string) => string): string => `
 CREATE VIRTUAL TABLE IF NOT EXISTS ${name}_fts USING fts5(
@@ -184,11 +190,12 @@ export function indexPairs(database: DatabaseSync, id: number): void {
   const { headline, content, standing } = database.prepare('SELECT headline, content, standing FROM lyntai_memory_node WHERE id = ?').get(id)!
   if (standing === 'dreaming') return
   const index = standing === 'gone' ? undefined : indexOf(standing as Standing | null)
-  for (const other of [indexOf(null), indexOf('beside')].filter((name) => name !== index)) {
-    const elsewhere = database.prepare(`DELETE FROM ${other}_pairs WHERE rowid = ?`)
+  const run = (sql: string, ...values: (number | string)[]) => {
+    const statement = database.prepare(sql)
     // the index numbers rows of its own beyond what a number holds, and the last of them is reported
-    elsewhere.setReadBigInts(true)
-    elsewhere.run(id)
+    statement.setReadBigInts(true)
+    statement.run(...values)
   }
-  if (index) database.prepare(`INSERT OR REPLACE INTO ${index}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
+  for (const other of [indexOf(null), indexOf('beside')].filter((name) => name !== index)) run(`DELETE FROM ${other}_pairs WHERE rowid = ?`, id)
+  if (index) run(`INSERT OR REPLACE INTO ${index}_pairs (rowid, pairs) VALUES (?, ?)`, id, pairsIn(`${headline}\n${content}`).join(' '))
 }
