@@ -97,7 +97,7 @@ test('words that are to be forgotten are left in nothing a dream wrote, and take
 
 test('of what is deleted for having been replaced nothing is left that could tell a word of it', async (t) => {
   const path = fileIn(t), embedder = { model: 'one', embed: async (all: string[]) => all.map((s) => [1, s.length]) }
-  const memory = memoryOf(t, { embedder, ask: async () => '["qwxkey"]' }, path)
+  const memory = memoryOf(t, { embedder, ask: async () => '{"subjects":["qwxkey"]}' }, path)
   const key = await say(memory, 'The key, marked qwxkey, is under the stone.', { foundBy: ['where is qwxkey'], occurrence: 'qwxkey' }), code = await say(memory, 'The code is on the fridge.')
   const { replaced } = await memory.acceptDream(dreamt('one', entry('The key is under the stone, the code on the fridge.', [key, code])), replace)
   assert.deepEqual(replaced, [key, code])
