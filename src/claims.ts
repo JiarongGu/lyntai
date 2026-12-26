@@ -109,9 +109,9 @@ export function withoutDreams(store: Store, { id, validity }: { id: number; vali
 
 /**
  * Which entries of dreams may stand or fall when these fall and those may be over: what was built on them, and on what they speak of in turn. Each
- * comes after those it was built on.
+ * comes after those it was built on. And which others may be over with them, or no longer.
  */
-function touchedBy({ madeBy, resting, bases }: Book, fallen: Iterable<number>, over: Iterable<number>): number[] {
+function touchedBy({ madeBy, resting, bases }: Book, fallen: Iterable<number>, over: Iterable<number>): [touched: number[], along: Set<number>] {
   const touched = new Set<number>(), asked = new Set<number>(), falls = [...fallen], left = [...over]
   while (falls.length > 0 || left.length > 0) {
     if (falls.length > 0) {
@@ -125,8 +125,8 @@ function touchedBy({ madeBy, resting, bases }: Book, fallen: Iterable<number>, o
       if (asked.has(id)) continue
       asked.add(id)
       falls.push(...resting(id))
-      // over with what took its place, though not for having its place taken
-      left.push(...madeBy(id).filter((c) => c.what === 'placed').map((c) => c.about))
+      // over with what took its place or bettered it, though not for having its place taken
+      left.push(...madeBy(id).filter((c) => c.what === 'placed' || c.what === 'bettered').map((c) => c.about))
     }
   }
   const inTurn = new Set<number>(), open = [...touched].sort((a, b) => b - a)
@@ -135,7 +135,7 @@ function touchedBy({ madeBy, resting, bases }: Book, fallen: Iterable<number>, o
     if (before.length > 0) open.push(...before)
     else inTurn.add(open.pop()!)
   }
-  return [...inTurn]
+  return [[...inTurn], asked]
 }
 
 /**
@@ -224,7 +224,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
   const heirs = new Set([...strikes.values()].filter((c) => c.what === 'passed' && going.has(c.about) && !fallen.has(c.entry)).map((c) => c.entry))
   const doomed = new Set(deleted), merged = (id: number) => madeBy(id).filter((c) => c.what === 'placed')
   const alone = (id: number) => merged(id).some((c) => !strikes.has(c.id) && (!held(c.about) || doomed.has(c.about)))
-  const touched = touchedBy(book, [...fallen, ...heirs], [...over, ...[...strikes.values()].map((c) => c.about)])
+  const [touched, along] = touchedBy(book, [...fallen, ...heirs], [...over, ...[...strikes.values()].map((c) => c.about)])
   const { stands, only, why } = standingOf(book, touched, fallen, heirs, strikes, alone), counts = (c: Claim) => !strikes.has(c.id) && stands(c.entry)
   const claims = [...touched.filter((id) => stands(id) === (out(id) !== undefined)).flatMap(madeBy), ...strikes.values()], stays = (id: number) => !going.has(id) && held(id) !== undefined
 
@@ -236,13 +236,15 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
   for (const id of touched) if (!fallen.has(id) && (heirs.has(id) || bases(id).some((base) => fallen.has(base) || unbuilt.has(base)))) unbuilt.add(id)
   const lost = new Set([...fallen, ...touched.filter((id) => !stands(id) && (out(id) === 'for good' || unbuilt.has(id) || bases(id).some((base) => out(base) === 'for good')))])
   const rest = new Map<number, Required<Reason>>(), notes = touched.filter(stays).map(noteOf).filter(([id, metadata]) => !isDeepStrictEqual(metadata, held(id)!.metadata))
-  const ends = [...new Set([...over, ...placed, ...touched, ...claims.filter((c) => c.what !== 'linked').map((c) => c.about)])].filter(stays).map(endOf)
+  const ends = [...new Set([...along, ...placed, ...touched, ...claims.filter((c) => c.what !== 'linked').map((c) => c.about)])].filter(stays).map(endOf)
     .filter((is) => (['supersededBy', 'supersededAt', 'endedReason', 'validTo'] as const).some((part) => held(is.id)![part] !== is[part]))
   const linked = claims.filter((c) => c.what === 'linked' && stays(c.about) && stays(c.by))
     .map(({ about, by }) => ({ about, by, holds: store.claims('about', about).some((c) => c.what === 'linked' && c.by === by && counts(c)) }))
   // What people wrote from an entry that is never to stand again came from what that was made of, and what they tied it to is tied to what it stood
   // for. What dreams made of one that is to be deleted holds words of what that was made of: whoever has these forgotten does not want them there.
-  const from = under(sources), stoodFor = under((id) => merged(id).map((c) => c.about)), beneath: (id: number) => number[] = once((id) => [...new Set(sources(id).flatMap((next) => (stays(next) ? [next] : beneath(next))))])
+  // An entry holds words of what an earlier dream was made of as well where it was built on that and names no source of it.
+  const within = once((id): number[] => [...new Set([...sources(id), ...bases(id).filter((base) => !sources(id).includes(base)).flatMap((base) => within(base))])])
+  const from = under(within), stoodFor = under((id) => merged(id).map((c) => c.about)), beneath: (id: number) => number[] = once((id) => [...new Set(within(id).flatMap((next) => (stays(next) ? [next] : beneath(next))))])
   const passed = [...lost].filter((id) => fallen.has(id) || out(id) !== 'for good').map((id) => ({ id, from: from(id), stoodFor: stoodFor(id), beneath: going.has(id) ? beneath(id) : [] }))
 
   for (const { id, from, stoodFor, beneath } of passed) {
@@ -265,29 +267,31 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
     const { metadata: { 'dream.out': was, 'dream.again': again, 'dream.stays': _, ...metadata }, validTo } = held(id)!
     if (stands(id) && !only(id)) return [id, metadata]
     if (was === 'for good' && !stands(id)) return [id, held(id)!.metadata]
-    const reasons = [...bases(id).flatMap(restOf), ...why(id)].map((reason) => ({ ...reason, after: reason.after ?? againIn(again).after ?? last }))
-    const none = { at: was ? validTo! : time, after: againIn(again).after ?? last, instead: [] as number[] }, least = <T>(of: (reason: typeof none) => T) => (reasons.length > 0 ? reasons : [none]).map(of).reduce((a, b) => (b < a ? b : a))
+    const reasons = [...bases(id).flatMap(restOf), ...why(id), ...(heirs.has(id) ? [{ at: time, instead: [] }] : [])]
+    // where nothing names an entry it was after, it is the last there was when that was first seen
+    const { at: before = validTo!, seen = last } = againIn(again), unnamed = reasons.length === 0 || reasons.some((reason) => reason.after === undefined)
+    const least = <T>(all: T[], none: T): T => (all.length > 0 ? all.reduce((a, b) => (b < a ? b : a)) : none)
+    const at = least(reasons.map((reason) => reason.at), was && before < time ? before : time), after = least(reasons.map((reason) => reason.after ?? seen), seen)
     const read = [...new Set([...originals(id), ...reasons.flatMap((reason) => reason.instead)])].sort((a, b) => a - b)
-    const at = least((reason) => reason.at), after = least((reason) => reason.after)
     rest.set(id, { at, after, instead: read })
     if (stands(id)) return [id, { ...metadata, 'dream.stays': 'true' }]
-    return [id, { ...metadata, 'dream.out': lost.has(id) ? 'for good' : 'for now', ...(fallen.has(id) ? {} : { 'dream.again': JSON.stringify({ read, after }) }) }]
+    return [id, { ...metadata, 'dream.out': lost.has(id) ? 'for good' : 'for now', ...(fallen.has(id) ? {} : { 'dream.again': JSON.stringify({ read, after, at, ...(unnamed ? { seen } : {}) }) }) }]
   }
   /** Why an entry does not stand that others were built on: as worked out here, else as it is noted. */
   function restOf(id: number): Reason[] {
     if (stands(id) && !only(id)) return []
-    const { read = [], after } = againIn(held(id)!.metadata['dream.again'])
-    return [rest.get(id) ?? (fallen.has(id) || stands(id) ? { at: time, instead: [] } : { at: held(id)!.validTo!, after, instead: read })]
+    const { read = [], after, at = held(id)!.validTo! } = againIn(held(id)!.metadata['dream.again'])
+    return [rest.get(id) ?? (fallen.has(id) || stands(id) ? { at: time, instead: [] } : { at, after, instead: read })]
   }
-  /** How an entry stands now: by what people said of it, else by the first claim that counts, else by what people said of what stood in its place. */
+  /** How an entry stands now: by what people said of it, or of what stood in its place and does no longer; else by the first claim that counts. */
   function endOf(id: number): Pick<Held, 'id' | 'supersededBy' | 'supersededAt' | 'endedReason' | 'validTo'> {
     const { supersededBy, supersededAt, endedReason, validTo } = held(id)!, own = wordOn(id)
-    const first = about(id).find(counts), word = first ? undefined : about(id).map(saying).find(Boolean)
+    const word = about(id).filter((c) => !counts(c)).map(saying).find(Boolean), first = word ? undefined : about(id).find(counts)
     const replaced = own?.by !== undefined ? { supersededBy, supersededAt } : { supersededBy: first?.by ?? word?.by, supersededAt: first?.at ?? word?.at }
     const ended = own?.reason !== undefined ? { endedReason, validTo }
       : wrong.ids.includes(id) ? { endedReason: wrong.reason, validTo: time }
       : word?.end !== undefined ? { endedReason: word.reason, validTo: own?.end !== undefined && own.end < word.end ? own.end : word.end }
-      : !stands(id) ? { endedReason: retired, validTo: rest.get(id)?.at ?? validTo }
+      : !stands(id) ? { endedReason: retired, validTo: rest.get(id)?.at ?? againIn(held(id)!.metadata['dream.again']).at ?? validTo }
       : { endedReason: undefined, validTo: own?.end }
     return { id, ...replaced, ...ended }
   }
@@ -298,5 +302,5 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
   }
 }
 
-/** What an entry that was put to rest notes: what is to be read again, and after which entry that was. */
-const againIn = (note: string | undefined): { read?: number[]; after?: number } => (note ? JSON.parse(note) : {})
+/** What an entry that was put to rest notes: what is to be read again, after which entry that was, and when; and what the last one was when that was seen. */
+const againIn = (note: string | undefined): { read?: number[]; after?: number; at?: string; seen?: number } => (note ? JSON.parse(note) : {})
