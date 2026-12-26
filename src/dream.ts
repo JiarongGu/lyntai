@@ -313,10 +313,11 @@ function supportIn(support: unknown, statements: number, records: number): boole
 
 /**
  * Has each finding judged against the words it came from. One that contradicts them or takes one thing for another is left out, and so
- * is one without a verdict; an entry that says more than they do is a hunch. A link alone costs no call.
+ * is one without a verdict; an entry that says more than they do is a hunch. A link ends nothing and may be no more than an association, so it stays
+ * unless it is refused.
  */
 export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamFinding[], { rows }: Reading, characters: number): Promise<DreamFinding[]> {
-  if (!findings.some((f) => f.what !== 'link')) return findings
+  if (findings.length === 0) return findings
   const nodes = new Map(rows.map((r) => [r.node.id, r.node]))
   const lines = findings.map((finding, i) => {
     const { what, text, reason, from } = finding

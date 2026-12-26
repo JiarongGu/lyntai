@@ -306,6 +306,18 @@ test('the model is asked in the words that were measured, and what it calls an e
   await assert.rejects(memory.dream({ taskKey: 'me', ask, wording: 'long' as 'full' }), RangeError)
 })
 
+test('links are checked with or without anything else beside them, and stay unless they are refused', async (t) => {
+  for (const alone of [true, false]) {
+    const memory = memoryOf(t)
+    await write(memory, 'A cable is to be sent on Friday.', 'The pier shows a film on Friday.', 'The pier is painted.')
+    const between = (text: string) => ({ kind: 'link', text, evidence: [{ source: 1 }, { source: 2 }] })
+    const { ask, judged } = dreamer(() => ({ changes: [between('The cable is for the film.'), between('Both are on Friday.'), between('Nobody judged this.'), ...(alone ? [] : [{ kind: 'topic', text: 'The painted pier shows a film.', evidence: [{ source: 2 }, { source: 3 }] }])] }),
+      (text) => (text.startsWith('The cable') ? { ...fine, contradicts: true } : text.startsWith('Nobody') ? { contradicts: undefined } : { ...fine, supported: !text.startsWith('Both') }))
+    const { found } = await memory.dream({ taskKey: 'me', ask })
+    assert.deepEqual([found.filter((f) => f.what === 'link').map((f) => [f.text, f.hunch]), judged.length], [[['Both are on Friday.', undefined], ['Nobody judged this.', undefined]], alone ? 3 : 4])
+  }
+})
+
 test('a link is kept whether the two were only written one after the other or were linked before', async (t) => {
   const memory = memoryOf(t, { threadKey: 'chat' }), ids: number[] = []
   for (const content of ['A parcel broke, packed without corner guards.', 'It rained.', 'A print cracked, also without them.']) ids.push((await memory.remember({ ...home, content, metadata: { chat: 'one' } })).id)

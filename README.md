@@ -202,6 +202,8 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 - **`check: false`** saves the call and puts more together, and by `lookup` one dream made so read best of all. But a guess then looks like what was
   said, and a correction, being nobody's word but the dream's, comes as a `hunch`: accepted so it is noted beside both entries and ends neither. Look
   at the two, take the `hunch` off the finding, and it ends the older one.
+- **A link is checked too**, also where a dream has found nothing else. It ends nothing and may be no more than an association, so it is left out only
+  where the check speaks against it.
 - **`check: 'strict'`** goes statement by statement, and leaves out as well what puts several entries into one and loses what any of them said. Laid
   over a dream made without a check it left 2 of 15 such entries, and every reading fell, so it is not the default. It suits `originals: 'replace'`.
 
