@@ -245,6 +245,11 @@ export interface DreamMark {
   what: DreamFinding['what']
   /** Not all of it is said in what it came from. */
   hunch?: true
+  /**
+   * A part of it is over, or was taken back, and it is told all the same, for it is all that is left of another entry that was deleted. `changed`
+   * names that part where it is still there. No dream reads it.
+   */
+  stays?: true
   form?: DreamFinding['form']
   general?: true
   reason?: string
@@ -411,7 +416,12 @@ export interface DreamResult {
   id: number
   /** What was written. A finding is not when one of its entries was replaced, ended or forgotten since it was read. */
   entries: number[]
-  /** With `originals: 'replace'`, the entries whose place was taken. */
+  /**
+   * Those of them that do not count as it stands, since another finding of this dream overturned what they were made of, or they overturn one
+   * another. What they would have put away is there, and the next dream reads it again. Taking back what stands against them has them count.
+   */
+  resting: number[]
+  /** With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, and nothing with them. */
   replaced: number[]
 }
 
@@ -420,7 +430,10 @@ export interface UndoResult {
   whole: boolean
   /** Entries that were deleted since, and cannot come back. */
   missing: number[]
-  /** Entries of the dream that stay, being all that is left of what they took the place of. `only` takes them back all the same. */
+  /**
+   * Entries that stay, being all that is left of what they took the place of: of this dream, or of a later one that was built on it. By the
+   * `dream` each carries, `only` takes it back all the same.
+   */
   kept: number[]
 }
 

@@ -1,7 +1,7 @@
 // An entry as it is told to the application.
 
 import { dayOf, followUpIn, overIn, saidIn, statedIn, theirsIn } from './notes.ts'
-import type { Node, Store } from './store.ts'
+import type { Node, Source, Store } from './store.ts'
 import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
 const headlineLength = 120
@@ -26,6 +26,7 @@ export function entryOf(node: Node): MemoryEntry {
     followUp: followUp && { ...followUp, raised: node.raised },
     dream: dreamt === undefined ? undefined
       : { id: Number(dreamt), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['what'], hunch: metadata['dream.hunch'] === undefined ? undefined : true,
+        ...(metadata['dream.stays'] ? { stays: true as const } : {}),
         ...(metadata['dream.form'] ? { form: metadata['dream.form'] as DreamFinding['form'] } : {}), ...(metadata['dream.general'] ? { general: true as const } : {}),
         ...(metadata['dream.reason'] ? { reason: metadata['dream.reason'] } : {}) },
     validity,
@@ -105,10 +106,14 @@ export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, N
   })
 }
 
-/** The sources that ended after an entry was written. How one had ended before then is known to it, and so is whose place it took itself. */
-export const changedOf = (sources: { id: number; end?: Date; by?: number }[], node: Node | undefined, now: Date): number[] => {
-  const known = overIn(node?.metadata)
-  return sources.filter((s) => s.end && s.end <= now && s.by !== node?.id && known[s.id] !== null && !(s.by !== undefined && known[s.id] === s.by)).map((s) => s.id)
+/**
+ * The sources that ended after an entry was written. How one had ended before then is known to it. What a dream wrote was made of what held then, so
+ * there one counts as well that is now said to hold from some later time on.
+ */
+export const changedOf = (sources: Source[], node: Node | undefined, now: Date): number[] => {
+  const known = overIn(node?.metadata), dreamt = node?.metadata?.['dream.id'] !== undefined
+  return sources.filter((s) => (dreamt && s.from && s.from > now)
+    || (s.end && s.end <= now && known[s.id] !== null && !(s.by !== undefined && known[s.id] === s.by))).map((s) => s.id)
 }
 
 /** Leaves out what does not fit, though never the first or an authoritative one. A later, shorter one may still fit. */

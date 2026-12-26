@@ -125,10 +125,21 @@ export interface Held {
   id: number
   kind?: string
   metadata: Record<string, string>
+  written: string
+  validFrom?: string
   supersededBy?: number
   supersededAt?: string
   endedReason?: string
   validTo?: string
+}
+
+/** Something an entry came from, and how that ended. */
+export interface Source {
+  id: number
+  from?: Date
+  end?: Date
+  by?: number
+  reason?: string
 }
 
 /** As much of an entry as is needed to choose among many. */
@@ -391,12 +402,23 @@ export class Store {
     { ids: JSON.stringify(ids), without: JSON.stringify(without) }) as { from: number; to: number; kind: string }[]
   }
 
-  /** What each of these entries came from, and when that ended and by what, if it did. */
-  sources(ids: number[]): Map<number, { id: number; end?: Date; by?: number }[]> {
-    const rows = this.#all(`SELECT e.from_id, e.to_id, n.valid_from, n.valid_to, n.superseded_by, n.superseded_at, n.ended_reason
-      FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.to_id
+  /**
+   * What each of these entries came from, when that began to hold and when it ended, and by what or why, if it did. That a dream put another in its
+   * place, which says the same, is no end of it before that one ends.
+   */
+  sources(ids: number[]): Map<number, Source[]> {
+    const merged = `EXISTS (SELECT 1 FROM lyntai_memory_claim c WHERE c.about = n.id AND c.successor = n.superseded_by AND c.at = n.superseded_at AND c.what = 'placed') AS merged`
+    const parts = `n.valid_from, n.valid_to, n.superseded_by, n.superseded_at, n.ended_reason, ${merged}`
+    const rows = this.#all(`SELECT e.from_id, e.to_id, ${parts} FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.to_id
       WHERE e.kind = 'comes-from' AND e.from_id IN (SELECT value FROM json_each(@ids)) ORDER BY e.to_id`, { ids: JSON.stringify(ids) })
-    return Map.groupBy(rows.map((row) => ({ of: row.from_id as number, id: row.to_id as number, end: validityOf(row)?.end, by: row.superseded_by as number ?? undefined })), (s) => s.of)
+    const endOf = (row: Row, seenFrom: number): Pick<Source, 'end' | 'by' | 'reason'> => {
+      if (row.merged && row.ended_reason === null && row.valid_to === null) {
+        const other = row.superseded_by === seenFrom ? undefined : this.#get(`SELECT ${parts} FROM lyntai_memory_node n WHERE n.id = @id`, { id: row.superseded_by })
+        if (other || row.superseded_by === seenFrom) return other ? endOf(other, seenFrom) : {}
+      }
+      return { end: validityOf(row)?.end, by: row.superseded_by ?? undefined, reason: row.ended_reason ?? undefined }
+    }
+    return Map.groupBy(rows.map((row) => ({ of: row.from_id as number, id: row.to_id as number, from: timeOf(row.valid_from), ...endOf(row, row.from_id) })), (one) => one.of)
   }
 
   /** The other end of every tie of these kinds, with its kind read from the entry. A tie stated from one end alone counts from both. */
@@ -514,6 +536,39 @@ export class Store {
       { dream, entry, what, about, by, at: timeText(at) })
   }
 
+  /** Has a claim be of another entry, or of another dream; and what it hides be hidden by whatever it names now. */
+  moveClaim({ id, about, by: was, at }: Claim, { dream, entry, by, what }: Partial<Pick<Claim, 'dream' | 'entry' | 'by' | 'what'>>): void {
+    this.#run(`UPDATE lyntai_memory_claim SET dream = COALESCE(@dream, dream), entry = COALESCE(@entry, entry), successor = COALESCE(@by, successor), what = COALESCE(@what, what)
+      WHERE id = @id`, { id, dream, entry, by, what })
+    if (by !== undefined) this.#run(`UPDATE lyntai_memory_node SET superseded_by = @by, revision = revision + 1
+      WHERE id = @about AND engine = @engine AND superseded_by = @was AND superseded_at = @at`, { about, by, was, at })
+  }
+
+  /** What an entry replaced, whoever said so. */
+  replacedBy(id: number): number[] {
+    return this.#all('SELECT id FROM lyntai_memory_node WHERE superseded_by = @id AND engine = @engine', { id }).map((row) => row.id)
+  }
+
+  /** Has what an entry replaced be replaced by another. */
+  handHistory(id: number, on: number): void {
+    this.#run('UPDATE lyntai_memory_node SET superseded_by = @on, revision = revision + 1 WHERE superseded_by = @id AND engine = @engine', { id, on })
+  }
+
+  /** What was made of an entry. */
+  madeOf = (id: number): number[] =>
+    this.#all(`SELECT DISTINCT from_id AS id FROM lyntai_memory_edge WHERE to_id = @id AND kind IN ('comes-from', 'builds-on')`, { id }).map((row) => row.id)
+
+  /** Has one that was made of an entry come from `sources` instead, and be built on `bases` if it was on that. */
+  moveTies(id: number, made: number, sources: number[], bases: number[]): void {
+    for (const [one, other, kind, on] of [['from_id', 'to_id', 'comes-from', sources], ['to_id', 'from_id', 'led-to', sources], ['from_id', 'to_id', 'builds-on', bases]] as const) {
+      const values = { id, made, on: JSON.stringify(on) }
+      this.#run(`INSERT OR IGNORE INTO lyntai_memory_edge (${one}, ${other}, kind, weight, strengthened_position, connects)
+        SELECT e.${one}, s.value, e.kind, e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e, json_each(@on) s
+        WHERE e.${other} = @id AND e.kind = '${kind}' AND e.${one} = @made AND s.value <> @made`, values)
+      this.#run(`DELETE FROM lyntai_memory_edge WHERE ${other} = @id AND kind = '${kind}' AND ${one} = @made`, values)
+    }
+  }
+
   strike(claims: Iterable<number>): void {
     this.#run('DELETE FROM lyntai_memory_claim WHERE id IN (SELECT value FROM json_each(@claims))', { claims: JSON.stringify([...claims]) })
   }
@@ -523,15 +578,15 @@ export class Store {
   }
 
   held(id: number): Held | undefined {
-    const row = this.#get(`SELECT id, entry_kind, metadata, superseded_by, superseded_at, ended_reason, valid_to FROM lyntai_memory_node WHERE id = @id AND engine = @engine`, { id })
+    const row = this.#get(`SELECT id, entry_kind, metadata, created_at, valid_from, superseded_by, superseded_at, ended_reason, valid_to FROM lyntai_memory_node WHERE id = @id AND engine = @engine`, { id })
     return row && {
-      id, kind: row.entry_kind ?? undefined, metadata: row.metadata ? JSON.parse(row.metadata) : {}, supersededBy: row.superseded_by ?? undefined,
+      id, kind: row.entry_kind ?? undefined, metadata: row.metadata ? JSON.parse(row.metadata) : {}, written: row.created_at, validFrom: row.valid_from ?? undefined, supersededBy: row.superseded_by ?? undefined,
       supersededAt: row.superseded_at ?? undefined, endedReason: row.ended_reason ?? undefined, validTo: row.valid_to ?? undefined,
     }
   }
 
   /** Writes whether an entry holds, and what stands in its place. */
-  keepHeld({ id, supersededBy, supersededAt, endedReason, validTo }: Omit<Held, 'metadata'>): void {
+  keepHeld({ id, supersededBy, supersededAt, endedReason, validTo }: Pick<Held, 'id' | 'supersededBy' | 'supersededAt' | 'endedReason' | 'validTo'>): void {
     this.#run(`UPDATE lyntai_memory_node SET superseded_by = @supersededBy, superseded_at = @supersededAt, ended_reason = @endedReason, valid_to = @validTo,
       revision = revision + 1 WHERE id = @id AND engine = @engine`, { id, supersededBy, supersededAt, endedReason, validTo })
   }
@@ -577,14 +632,20 @@ export class Store {
 
   /** What stands in the place of these entries because a dream put it there. */
   inPlaceOf(ids: number[]): number[] {
-    return this.#all(`SELECT DISTINCT n.superseded_by AS id FROM lyntai_memory_claim c CROSS JOIN lyntai_memory_node n ON n.id = c.about AND n.superseded_by = c.successor
+    return this.#all(`SELECT DISTINCT s.id FROM lyntai_memory_claim c CROSS JOIN lyntai_memory_node n ON n.id = c.about AND n.superseded_by = c.successor
+      CROSS JOIN lyntai_memory_node s ON s.id = c.successor
       WHERE c.about IN (SELECT value FROM json_each(@ids)) AND c.what = 'placed'`, { ids: JSON.stringify(ids) }).map((row) => row.id)
   }
 
-  /** What dreams wrote of these entries. */
+  /**
+   * What dreams wrote of these entries, and so holds words of theirs. Not what was handed on to one of them, having been made of an entry that is
+   * behind it now: that is older, or of the same dream.
+   */
   dreamtOf(ids: number[]): number[] {
     return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id
-      WHERE e.kind IN ('comes-from', 'builds-on') AND e.to_id IN (SELECT value FROM json_each(@ids)) AND ${dreamt}`, { ids: JSON.stringify(ids) }).map((row) => row.id)
+      WHERE e.kind IN ('comes-from', 'builds-on') AND e.to_id IN (SELECT value FROM json_each(@ids)) AND e.from_id > e.to_id AND ${dreamt}
+        AND NOT EXISTS (SELECT 1 FROM lyntai_memory_node_meta a JOIN lyntai_memory_node_meta b ON b.key = a.key AND b.value = a.value
+          WHERE a.key = 'dream.id' AND a.node_id = e.from_id AND b.node_id = e.to_id)`, { ids: JSON.stringify(ids) }).map((row) => row.id)
   }
 
   /** The other words these entries are found by. */
@@ -638,14 +699,20 @@ export class Store {
     }
   }
 
-  /** Has what came from an entry come from these, and ties to those what people tied it to. */
-  pass(id: number, from: number[], those: number[]): void {
-    const values = { id, sources: JSON.stringify(from), those: JSON.stringify(those), own: JSON.stringify(ownKinds) }
-    for (const [one, other, kind] of [['from_id', 'to_id', 'comes-from'], ['to_id', 'from_id', 'led-to']]) {
+  /** Has what people wrote from an entry, or what dreams wrote of it and holds its words, come from these as well. */
+  passFrom(id: number, sources: number[], dreams: boolean): void {
+    const holding = dreams ? JSON.stringify(this.dreamtOf([id])) : undefined
+    if (sources.length > 0) for (const [one, other, kind] of [['from_id', 'to_id', 'comes-from'], ['to_id', 'from_id', 'led-to']]) {
       this.#run(`INSERT OR IGNORE INTO lyntai_memory_edge (${one}, ${other}, kind, weight, strengthened_position, connects)
-        SELECT e.${one}, s.value, e.kind, e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e, json_each(@sources) s
-        WHERE e.${other} = @id AND e.kind = '${kind}' AND e.${one} <> s.value`, values)
+        SELECT n.id, s.value, '${kind}', e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id, json_each(@sources) s
+        WHERE e.to_id = @id AND e.kind IN ('comes-from', 'builds-on') AND n.id <> s.value
+          AND ${dreams ? 'n.id IN (SELECT value FROM json_each(@holding))' : `NOT ${dreamt}`} ORDER BY e.kind DESC`, { id, sources: JSON.stringify(sources), ...(dreams ? { holding } : {}) })
     }
+  }
+
+  /** Ties these as well to what people tied an entry to. */
+  passTies(id: number, those: number[]): void {
+    const values = { id, those: JSON.stringify(those), own: JSON.stringify(ownKinds) }
     if (those.length > 0) for (const [one, other] of [['from_id', 'to_id'], ['to_id', 'from_id']]) {
       this.#run(`INSERT OR IGNORE INTO lyntai_memory_edge (${one}, ${other}, kind, weight, strengthened_position, connects)
         SELECT s.value, e.${other}, e.kind, e.weight, e.strengthened_position, e.connects FROM lyntai_memory_edge e, json_each(@those) s

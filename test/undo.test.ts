@@ -267,6 +267,179 @@ test('nothing is told after its day for having been put together with something 
   assert.equal((await memory.expand(entries[0]!)).items[0]?.validity?.endedReason, 'what it was built on was taken back')
 })
 
+/** As the README has it: accepted in the place of the originals, which are deleted then. */
+const fold = async (memory: Memory, dream: Dream) => {
+  const answer = await memory.acceptDream(dream, replace), before = await texts(memory)
+  assert.equal(await memory.forget('me', answer.replaced), answer.replaced.length, 'and nothing with them')
+  assert.deepEqual(await texts(memory), before, 'which changes nothing that is told')
+  return answer
+}
+const away = ['The spare key is under the stone.', 'The alarm code is on the fridge.'], cat = 'Otto feeds the cat.', whole = 'The key is under the stone, the alarm code on the fridge, and Otto feeds the cat.'
+
+test('what is all that is left of what was deleted for it stays, whatever becomes of its other parts, and says so', async (t) => {
+  for (const how of ['corrected', 'ended', 'corrected by a dream', 'given an end'] as const) {
+    const memory = memoryOf(t), [key, code] = await write(memory, ...away), x = (await memory.remember({ ...home, content: cat, by: 'Otto' })).id
+    const { entries: [made] } = await fold(memory, dreamt('d', [{ what: 'entry', text: whole, from: [key, code, x] }]))
+    const later = await memory.acceptDream(dreamt('later', [{ what: 'entry', text: 'All is seen to.', from: [made!, (await write(memory, 'The plants are watered.'))[0]] }]))
+    if (how === 'corrected') await memory.remember({ ...home, content: 'Lin feeds the cat.', supersedes: [x] })
+    else if (how === 'ended') await memory.end(x, { taskKey: 'me', reason: 'The cat moved.' })
+    else if (how === 'given an end') await memory.remember({ ...home, content: cat, by: 'Otto', validTo: new Date(Date.UTC(2026, 5, 1, 1)) })
+    else await memory.acceptDream(dreamt('e', [{ what: 'correction', text: 'Lin now.', from: [x, (await memory.remember({ ...home, content: 'Lin feeds the cat.', by: 'Otto' })).id] }]))
+    const { items: [told] } = await memory.expand(made!)
+    assert.deepEqual([told?.validity?.end, told?.dream?.stays, (await texts(memory)).includes(whole)], [undefined, true, true], how)
+    if (how !== 'given an end') assert.deepEqual(told?.changed, [x], how)
+    assert.equal((await memory.expand(later.entries[0]!)).items[0]?.validity?.endedReason, 'what it was built on was taken back', 'what was built on it goes all the same')
+    // and no dream takes it for something that is so
+    assert.ok(!(await memory.dream({ taskKey: 'me', direction: 'other', ask: nothing })).read.includes(made!))
+    assert.deepEqual((await memory.acceptDream(dreamt('more', [{ what: 'entry', text: 'More.', from: [made!, x] }]))).entries, [])
+  }
+})
+
+test('taking back what it was built on leaves it as well, and names it, and it is taken back by its own dream', async (t) => {
+  const memory = memoryOf(t), [tea, strong, tin] = await write(memory, 'Mei likes tea.', 'Mei likes it strong.', 'The tea is in the blue tin.')
+  const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Mei likes strong tea.', from: [tea, strong] }]), replace)
+  const two = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: 'Mei likes strong tea, from the blue tin.', from: [one.entries[0]!, tin] }], [], 'other'), replace), kept = two.entries[0]!
+  await memory.forget('me', [tin])
+  assert.deepEqual(await memory.undoDream(one.id, { taskKey: 'me' }), { whole: false, missing: [tin], kept: [kept] })
+  assert.deepEqual(await texts(memory), ['Mei likes it strong.', 'Mei likes strong tea, from the blue tin.', 'Mei likes tea.'])
+  const { items: [item] } = await memory.expand(kept)
+  assert.deepEqual([item?.dream?.stays, item?.from], [true, [tea, strong]])
+  assert.deepEqual(await memory.undoDream(item!.dream!.id, { taskKey: 'me', only: [kept] }), { whole: false, missing: [tin], kept: [] })
+  assert.deepEqual(await texts(memory), ['Mei likes it strong.', 'Mei likes tea.'])
+})
+
+test('one merged entry may take the place of another, which is deleted, and all that hung on it hangs on the other', async (t) => {
+  const memory = memoryOf(t), [lamp, cat, dog, old, now] = await write(memory, 'The lamp was on.', 'The cat slept.', 'The dog barked.', 'The gate closes at five.', 'It closes at six.')
+  const lin = (await memory.remember({ ...home, content: 'Lin was out.', by: 'Lin' })).id
+  const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Lamp on, cat asleep, gate at six, Lin out.', from: [lamp, cat, now, lin] }, { what: 'correction', text: 'Six now.', from: [old, now] },
+    { what: 'link', text: 'Both at night.', from: [now, dog] }]), replace), first = one.entries[0]!
+  const written = (await memory.remember({ ...home, content: 'A quiet night.', from: [first] })).id
+  await memory.forget('me', one.replaced)
+  const two = await fold(memory, dreamt('two', [{ what: 'entry', text: 'Lamp on, cat asleep, dog awake, gate at six, Lin out.', from: [first, dog] }], [], 'other')), last = two.entries[0]!
+  assert.deepEqual((await memory.expand(old)).items[0]?.validity?.supersededBy, last, 'what the one had corrected is not told again')
+  assert.deepEqual((await memory.recall({ taskKey: 'me', kind: 'dream-note', limit: 9 })).items.map((i) => i.dream?.what).toSorted(), ['correction', 'link'], 'nor is the note of it gone')
+  assert.deepEqual((await memory.expand(written)).items[0]?.from, [lin])
+  // it rests on what the first had not taken the place of
+  await memory.end(lin, { taskKey: 'me', reason: 'She was in.' })
+  assert.deepEqual([(await memory.expand(last)).items[0]?.changed, (await memory.expand(last)).items[0]?.dream?.stays], [[lin], true])
+  // and somebody may go on writing after what is gone
+  assert.ok((await memory.remember({ ...home, content: 'Morning.' })).id > last)
+})
+
+test('what an entry had put away is back when the one that took its place goes, though the entry itself was deleted', async (t) => {
+  const memory = memoryOf(t), [a, b, c] = await write(memory, 'The lantern fell.', 'Otto glued it.', 'It rained.')
+  const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Otto glued the lantern.', from: [a, b] }]), replace)
+  const two = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: 'Otto glued the lantern in the rain.', from: [one.entries[0]!, c] }], [], 'other'), replace)
+  await memory.forget('me', one.entries)
+  assert.deepEqual((await memory.recall({ taskKey: 'me', lens: 'lookup' })).items[0]?.earlier?.map((e) => e.id), [c, b, a], 'told as what it took the place of, though the one between is gone')
+  await memory.undoDream(two.id, { taskKey: 'me', only: two.entries, reason: 'It was dry.' })
+  assert.deepEqual(await texts(memory), ['It rained.', 'Otto glued it.', 'The lantern fell.'])
+})
+
+test('forgetting a word takes what holds it, and not what only shares a dream or an entry with it', async (t) => {
+  const memory = memoryOf(t), [a, b, c] = await write(memory, 'One.', 'Two.', 'Three.'), secret = (await memory.remember({ ...home, content: 'Lin has zyrtecdrops.', by: 'Lin' })).id
+  const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'One, and Lin has zyrtecdrops.', from: [a, secret] }, { what: 'entry', text: 'One and two.', from: [a, b] }]), replace)
+  assert.deepEqual(one.replaced, [a, b])
+  await memory.forget('me', one.replaced)
+  await fold(memory, dreamt('two', [{ what: 'entry', text: 'One, three, and Lin has zyrtecdrops.', from: [one.entries[0]!, c] }], [], 'other'))
+  await memory.forget('me', [secret])
+  assert.deepEqual(await texts(memory), ['One and two.'])
+
+  const history = (m: Memory) => texts(m, { kind: 'dream', validity: 'history' }), drops = { ...home, content: 'Lin has zyrtecdrops.', by: 'Lin' }
+  // one that was made of nothing but another that held it, which is gone since
+  const after = memoryOf(t), [tea, cup] = await write(after, 'Tea.', 'A cup.'), told = (await after.remember(drops)).id
+  const held = await after.acceptDream(dreamt('one', [{ what: 'entry', text: 'Tea, and zyrtecdrops.', from: [tea, told] }]))
+  await after.acceptDream(dreamt('two', [{ what: 'entry', text: 'Tea in a cup, with zyrtecdrops.', from: [tea, cup], builtOn: held.entries }], [], 'other'))
+  await after.undoDream(held.id, { taskKey: 'me' })
+  await after.forget('me', [told])
+  assert.deepEqual(await history(after), [])
+  // and one that never did, whose sources had gone into another that held it: it stays as history whatever else of that is forgotten
+  const beside = memoryOf(t), [x, y] = await write(beside, 'Tea.', 'A cup.'), other = (await beside.remember(drops)).id, third = (await beside.remember({ ...home, content: 'Lin was out.', by: 'Lin' })).id
+  await beside.acceptDream(dreamt('one', [{ what: 'entry', text: 'Tea in a cup.', from: [x, y] }]))
+  await fold(beside, dreamt('two', [{ what: 'entry', text: 'Tea in a cup, Lin out, with zyrtecdrops.', from: [x, y, other, third] }], [], 'other'))
+  await beside.forget('me', [other])
+  await beside.forget('me', [third])
+  assert.deepEqual(await history(beside), ['Tea in a cup.'])
+})
+
+test('that something gave way to a second entry stays news where one takes the place of both', async (t) => {
+  const at = { seven: 'The front gate closes at seven.', six: 'One gate closes at six now.' }
+  for (const order of [['six', 'seven'], ['seven', 'six']] as const) {
+    const memory = memoryOf(t), [front, back] = await write(memory, 'The front gate closes at five.', 'The back gate closes at five.'), id = { six: 0, seven: 0 }
+    for (const which of order) id[which] = (await write(memory, at[which]))[0]!
+    const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Both gates close at five.', from: [front, back] }, { what: 'correction', text: 'The front one at six.', from: [front, id.six] }, { what: 'correction', text: 'The back one at six.', from: [back, id.six] }]))
+    const changed = async () => (await memory.expand(one.entries[0]!)).items[0]?.changed
+    assert.equal(await changed(), undefined, 'that they are at six was said in the same breath')
+    await memory.undoDream(one.id, { taskKey: 'me', only: [one.entries[1]!], reason: 'It is the back gate alone.' })
+    await memory.remember({ ...home, content: at.seven, supersedes: [front] })
+    assert.deepEqual(await changed(), [front])
+    await fold(memory, dreamt('two', [{ what: 'entry', text: 'The back gate closes at six, the front gate at seven.', from: [id.six, id.seven] }], [], 'other'))
+    assert.deepEqual(await changed(), [front], `${order}`)
+  }
+})
+
+test('that a source was merged is no change of what was made of it, and that the merged entry is over is one', async (t) => {
+  const memory = memoryOf(t), [a, b, c] = await write(memory, 'The gate closes at six.', 'The gate is green.', 'Otto has the key.')
+  const plan = (await memory.remember({ ...home, content: 'Leave by five.', from: [a] })).id
+  await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Otto locks the gate at six.', from: [a, c] }]))
+  const { entries: [gate] } = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: 'The green gate closes at six.', from: [a, b] }]), replace)
+  const changed = async () => [(await memory.expand(plan)).items[0]?.changed, await texts(memory, { kind: 'dream', validity: 'current' }), (await texts(memory)).includes('Otto locks the gate at six.')]
+  assert.deepEqual(await changed(), [undefined, ['Otto locks the gate at six.'], true])
+  await memory.remember({ ...home, content: 'The gate is gone.', supersedes: [gate!] })
+  assert.deepEqual(await changed(), [[a], ['Otto locks the gate at six.'], false])
+})
+
+test('what is told to hold only from some later day on is told by no dream before that', async (t) => {
+  for (const how of ['keep', 'replace'] as const) {
+    const memory = memoryOf(t), [fee, key] = await write(memory, 'The fee is ten.', 'Otto takes the fee.')
+    await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Otto takes the fee of ten.', from: [fee, key] }]), { originals: how })
+    await memory.remember({ ...home, content: 'The fee is ten.', validFrom: new Date(Date.UTC(2027, 0, 1)) })
+    assert.deepEqual(await texts(memory), ['Otto takes the fee.'], how)
+  }
+})
+
+test('what was written and does not count is named, and only what was replaced is called so', async (t) => {
+  const memory = memoryOf(t), [shed, red, oars, open] = await write(memory, 'The boat is in the shed.', 'The boat is red.', 'The oars hang behind the door.', 'The shed is open now.'), locked = (await memory.remember({ ...home, content: 'The shed is locked.', by: 'Otto' })).id
+  const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'The red boat is in the locked shed.', from: [shed, red, locked] }]), replace)
+  const two = await memory.acceptDream(dreamt('two', [{ what: 'correction', text: 'Open now.', from: [locked, open] }, { what: 'entry', text: 'The boat is in the locked shed, its oars behind the door.', from: [one.entries[0]!, oars] }]), replace)
+  assert.deepEqual([one.resting, two.entries.length, two.resting, two.replaced], [[], 2, two.entries.slice(1), []])
+  await memory.forget('me', two.replaced)
+  assert.deepEqual(await texts(memory), ['The boat is in the shed.', 'The boat is red.', 'The oars hang behind the door.', 'The shed is open now.'])
+
+  // two that overturn one another
+  const ring = memoryOf(t), [a, c] = await write(ring, 'a', 'c'), b = (await ring.remember({ ...home, content: 'b', by: 'Otto' })).id, d = (await ring.remember({ ...home, content: 'd', by: 'Otto' })).id
+  const { entries: [first, second] } = await ring.acceptDream(dreamt('one', [{ what: 'entry', text: 'a and b', from: [a, b] }, { what: 'entry', text: 'c and d', from: [c, d] }]), replace)
+  const both = await ring.acceptDream(dreamt('two', [{ what: 'correction', text: 'no b', from: [b, second!] }, { what: 'correction', text: 'no d', from: [d, first!] }]))
+  assert.deepEqual([both.resting, await texts(ring)], [both.entries, ['a', 'b', 'c', 'd']])
+  // what is made since of an entry that the ring speaks of counts, and goes on to, whatever has the ring looked at again
+  const [e, f] = await write(ring, 'e', 'f'), since = await ring.acceptDream(dreamt('three', [{ what: 'entry', text: 'b and e', from: [b, e] }]), replace)
+  const told = () => texts(ring), before = await told()
+  assert.deepEqual([since.resting, before], [[], ['a', 'b', 'b and e', 'c', 'd', 'f']])
+  const passing = await ring.acceptDream(dreamt('four', [{ what: 'correction', text: 'no a', from: [a, f] }, { what: 'correction', text: 'nor b', from: [b, f] }]))
+  assert.ok(!(await told()).includes('b and e'))
+  await ring.undoDream(passing.id, { taskKey: 'me' })
+  assert.deepEqual(await told(), before)
+  await ring.undoDream(since.id, { taskKey: 'me' })
+  await ring.undoDream(both.id, { taskKey: 'me' })
+  assert.deepEqual(await texts(ring), ['a and b', 'b', 'c and d', 'd', 'e', 'f'])
+})
+
+test('what a person says of an entry a dream has bettered twice is said of all three, in whatever order the dreams go', async (t) => {
+  for (const order of [[1, 2], [2, 1]]) {
+    const memory = memoryOf(t), [tea, black, evening, cup] = await write(memory, 'Mei likes tea.', 'It is black tea.', 'She drinks it in the evening.', 'The cup is blue.')
+    const { entries: [likes] } = await memory.acceptDream(dreamt('before', [{ what: 'entry', text: 'Mei likes black tea.', from: [tea, black] }]), replace)
+    const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'Tea.', from: [likes!, evening] }]))
+    const two = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: 'Tea in the evening.', from: [likes!, evening], replaces: one.entries[0]! }]))
+    const [morning] = await write(memory, 'She likes green tea, in the morning.')
+    // the second, which was built on the merged entry, is put to rest by what the third says of that
+    const three = await memory.acceptDream(dreamt('three', [{ what: 'correction', text: 'Green now.', from: [likes!, morning] }, { what: 'entry', text: 'Tea in the morning, from the blue cup.', from: [morning, cup], replaces: two.entries[0]! }]))
+    await memory.remember({ ...home, content: 'Mei has given up tea.', supersedes: [three.entries[1]!] })
+    for (const n of order) await memory.undoDream([one, two, three][n]!.id, { taskKey: 'me' })
+    assert.ok(!(await texts(memory)).includes('Tea.'), `${order}`)
+    assert.ok((await texts(memory, { validity: 'history' })).includes('Tea.'))
+  }
+})
+
 test('what stands in the place of others says what any of them alone had to say, and where they differ each says its own', async (t) => {
   const memory = memoryOf(t), write = async (content: string, more = {}) => (await memory.remember({ ...home, content, ...more })).id
   const school = await write('The letter from the school.')
