@@ -286,7 +286,7 @@ test('what is all that is left of what was deleted for it stays, whatever become
     else if (how === 'given an end') await memory.remember({ ...home, content: cat, by: 'Otto', validTo: new Date(Date.UTC(2026, 5, 1, 1)) })
     else await memory.acceptDream(dreamt('e', [{ what: 'correction', text: 'Lin now.', from: [x, (await memory.remember({ ...home, content: 'Lin feeds the cat.', by: 'Otto' })).id] }]))
     const { items: [told] } = await memory.expand(made!)
-    assert.deepEqual([told?.validity?.end, told?.dream?.stays, (await texts(memory)).includes(whole)], [undefined, true, true], how)
+    assert.deepEqual([told?.validity?.end, told?.dream?.kept, (await texts(memory)).includes(whole)], [undefined, true, true], how)
     if (how !== 'given an end') assert.deepEqual(told?.changed, [x], how)
     assert.equal((await memory.expand(later.entries[0]!)).items[0]?.validity?.endedReason, 'what it was built on was taken back', 'what was built on it goes all the same')
     // and no dream takes it for something that is so
@@ -303,7 +303,7 @@ test('taking back what it was built on leaves it as well, and names it, and it i
   assert.deepEqual(await memory.undoDream(one.id, { taskKey: 'me' }), { whole: false, missing: [tin], kept: [kept] })
   assert.deepEqual(await texts(memory), ['Mei likes it strong.', 'Mei likes strong tea, from the blue tin.', 'Mei likes tea.'])
   const { items: [item] } = await memory.expand(kept)
-  assert.deepEqual([item?.dream?.stays, item?.from], [true, [tea, strong]])
+  assert.deepEqual([item?.dream?.kept, item?.from], [true, [tea, strong]])
   assert.deepEqual(await memory.undoDream(item!.dream!.id, { taskKey: 'me', only: [kept] }), { whole: false, missing: [tin], kept: [] })
   assert.deepEqual(await texts(memory), ['Mei likes it strong.', 'Mei likes tea.'])
 })
@@ -321,7 +321,7 @@ test('one merged entry may take the place of another, which is deleted, and all 
   assert.deepEqual((await memory.expand(written)).items[0]?.from, [lin])
   // it rests on what the first had not taken the place of
   await memory.end(lin, { taskKey: 'me', reason: 'She was in.' })
-  assert.deepEqual([(await memory.expand(last)).items[0]?.changed, (await memory.expand(last)).items[0]?.dream?.stays], [[lin], true])
+  assert.deepEqual([(await memory.expand(last)).items[0]?.changed, (await memory.expand(last)).items[0]?.dream?.kept], [[lin], true])
   // and somebody may go on writing after what is gone
   assert.ok((await memory.remember({ ...home, content: 'Morning.' })).id > last)
 })
@@ -412,7 +412,7 @@ test('what was written and does not count is named, and only what was replaced i
   const memory = memoryOf(t), [shed, red, oars, open] = await write(memory, 'The boat is in the shed.', 'The boat is red.', 'The oars hang behind the door.', 'The shed is open now.'), locked = (await memory.remember({ ...home, content: 'The shed is locked.', by: 'Otto' })).id
   const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'The red boat is in the locked shed.', from: [shed, red, locked] }]), replace)
   const two = await memory.acceptDream(dreamt('two', [{ what: 'correction', text: 'Open now.', from: [locked, open] }, { what: 'entry', text: 'The boat is in the locked shed, its oars behind the door.', from: [one.entries[0]!, oars] }]), replace)
-  assert.deepEqual([one.resting, two.entries.length, two.resting, two.replaced], [[], 2, two.entries.slice(1), []])
+  assert.deepEqual([one.overruled, two.entries.length, two.overruled, two.replaced], [[], 2, two.entries.slice(1), []])
   await memory.forget('me', two.replaced)
   assert.deepEqual(await texts(memory), ['The boat is in the shed.', 'The boat is red.', 'The oars hang behind the door.', 'The shed is open now.'])
 
@@ -420,11 +420,11 @@ test('what was written and does not count is named, and only what was replaced i
   const ring = memoryOf(t), [a, c] = await write(ring, 'a', 'c'), b = (await ring.remember({ ...home, content: 'b', by: 'Otto' })).id, d = (await ring.remember({ ...home, content: 'd', by: 'Otto' })).id
   const { entries: [first, second] } = await ring.acceptDream(dreamt('one', [{ what: 'entry', text: 'a and b', from: [a, b] }, { what: 'entry', text: 'c and d', from: [c, d] }]), replace)
   const both = await ring.acceptDream(dreamt('two', [{ what: 'correction', text: 'no b', from: [b, second!] }, { what: 'correction', text: 'no d', from: [d, first!] }]))
-  assert.deepEqual([both.resting, await texts(ring)], [both.entries, ['a', 'b', 'c', 'd']])
+  assert.deepEqual([both.overruled, await texts(ring)], [both.entries, ['a', 'b', 'c', 'd']])
   // what is made since of an entry that the ring speaks of counts, and goes on to, whatever has the ring looked at again
   const [e, f] = await write(ring, 'e', 'f'), since = await ring.acceptDream(dreamt('three', [{ what: 'entry', text: 'b and e', from: [b, e] }]), replace)
   const told = () => texts(ring), before = await told()
-  assert.deepEqual([since.resting, before], [[], ['a', 'b', 'b and e', 'c', 'd', 'f']])
+  assert.deepEqual([since.overruled, before], [[], ['a', 'b', 'b and e', 'c', 'd', 'f']])
   const passing = await ring.acceptDream(dreamt('four', [{ what: 'correction', text: 'no a', from: [a, f] }, { what: 'correction', text: 'nor b', from: [b, f] }]))
   assert.ok(!(await told()).includes('b and e'))
   await ring.undoDream(passing.id, { taskKey: 'me' })

@@ -126,7 +126,7 @@ async function folded(seed: number): Promise<{ deleted: number; stays: number }>
     }
     for (const i of left.filter((x) => x.dream)) {
       const over = [...made.get(i.id) ?? []].filter((w) => words.includes(w) && !right.has(w.control))
-      if (i.dream!.stays) counted.stays++
+      if (i.dream!.kept) counted.stays++
       else if (over.length > 0) assert.ok(i.from?.some((s) => left.find((x) => x.id === s)?.dream) || i.from!.every((s) => !over.some((w) => w.test === s)), `seed ${seed}, step ${step}: ${i.headline} tells ${over.map((w) => w.content)}, which is over`)
     }
   }

@@ -264,7 +264,7 @@ export interface DreamMark {
    * A part of it is over, or was taken back, and it is told all the same, for it is all that is left of another entry that was deleted. `changed`
    * names that part where it is still there. No dream reads it.
    */
-  stays?: true
+  kept?: true
   form?: DreamFinding['form']
   general?: true
   reason?: string
@@ -435,7 +435,7 @@ export interface DreamResult {
    * Those of them that do not count as it stands, since another finding of this dream overturned what they were made of, or they overturn one
    * another. What they would have put away is there, and the next dream reads it again. Taking back what stands against them has them count.
    */
-  resting: number[]
+  overruled: number[]
   /** With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, and nothing with them. */
   replaced: number[]
 }

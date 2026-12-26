@@ -31,7 +31,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   const again = store.readAgain(taskKey, direction).map(({ read, after }) => read.filter((id) => !before.some((b) => b.id > after && b.read.includes(id))))
   for (const id of again.flat()) known.delete(id)
   const newest = (options.end ?? (before.length % 2 === 0 ? 'newest' : 'oldest')) === 'newest'
-  const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters && !e.metadata?.['dream.stays'])
+  const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters && !e.metadata?.['dream.kept'])
   const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
   const order = held.filter((e) => !wanted || wanted.has(e.id))
     .map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id)

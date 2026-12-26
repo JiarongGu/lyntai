@@ -76,7 +76,7 @@ function bookOf(store: Store) {
   /** What an entry of a dream has noted of its standing: nothing where it stands. What somebody deleted by itself leaves what it said as it was. */
   const out = (id: number): string | undefined => held(id)?.metadata['dream.out']
   /** Whether it stands by what it was made of, and not for being all that is left of something. */
-  const firm = (id: number): boolean => !out(id) && held(id)?.metadata['dream.stays'] === undefined
+  const firm = (id: number): boolean => !out(id) && held(id)?.metadata['dream.kept'] === undefined
   /**
    * What people said of an entry in saying it of the one that stood in its place; or of one that bettered that in turn, be the one between told or not,
    * for these are all one entry, each time in better words.
@@ -264,7 +264,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
    * again: by what put it to rest, and not by when that was seen, which goes by the order things were taken back in.
    */
   function noteOf(id: number): [number, Record<string, string>] {
-    const { metadata: { 'dream.out': was, 'dream.again': again, 'dream.stays': _, ...metadata }, validTo } = held(id)!
+    const { metadata: { 'dream.out': was, 'dream.again': again, 'dream.kept': _, ...metadata }, validTo } = held(id)!
     if (stands(id) && !only(id)) return [id, metadata]
     if (was === 'for good' && !stands(id)) return [id, held(id)!.metadata]
     const reasons = [...bases(id).flatMap(restOf), ...why(id), ...(heirs.has(id) ? [{ at: time, instead: [] }] : [])]
@@ -274,7 +274,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
     const at = least(reasons.map((reason) => reason.at), was && before < time ? before : time), after = least(reasons.map((reason) => reason.after ?? seen), seen)
     const read = [...new Set([...originals(id), ...reasons.flatMap((reason) => reason.instead)])].sort((a, b) => a - b)
     rest.set(id, { at, after, instead: read })
-    if (stands(id)) return [id, { ...metadata, 'dream.stays': 'true' }]
+    if (stands(id)) return [id, { ...metadata, 'dream.kept': 'true' }]
     return [id, { ...metadata, 'dream.out': lost.has(id) ? 'for good' : 'for now', ...(fallen.has(id) ? {} : { 'dream.again': JSON.stringify({ read, after, at, ...(unnamed ? { seen } : {}) }) }) }]
   }
   /** Why an entry does not stand that others were built on: as worked out here, else as it is noted. */

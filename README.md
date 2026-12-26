@@ -251,7 +251,7 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
 - **Once a part of it is over**, such as one it could not take the place of, it is told no longer, and the others are back.
 - **Once you have deleted the others, it is all that is left of them, and stays**, whatever becomes of its other parts or of the dream it was built on.
-  `dream.stays` says so then, `changed` names the part that is over, and no further dream is made of it. What hung on those you deleted hangs on it. So to
+  `dream.kept` says so then, `changed` names the part that is over, and no further dream is made of it. What hung on those you deleted hangs on it. So to
   have somebody's words gone, name it as well when you `forget`.
 - **What you say of it you say of them**: replaced or ended, it takes them with it, also when the dream is taken back.
 - **Said again, one of them is itself again.** Whoever writes the words of an entry that a dream has put away, by a merge or a correction, has the last word: it
@@ -271,7 +271,7 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   left of it is `kept`, be it of this dream or of a later one that was built on it.
 - **Findings that overturn one another in a ring count for nothing**, none of them, for as long as all are there: nothing says which is right. What they had put
   away is told again, and the next dream reads it anew; what that makes of it counts. Take one of the ring back, and the others count. What `acceptDream` wrote and does not count as things
-  stand, for this or because another finding overturned what it was made of, it names as `resting`.
+  stand, for this or because another finding overturned what it was made of, it names as `overruled`.
 - **It may guess wrong, and can be corrected.** One entry is taken back alone, by the `dream` it carries:
   `undoDream(entry.dream.id, { taskKey: 'home', only: [entry.id], reason: 'It is Otto who likes it.' })`. It stays as history with the reason and
   does not come back in the same words. What a later dream built on it goes as well, and the next one makes that anew from the originals. What you wrote

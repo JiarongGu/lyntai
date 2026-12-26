@@ -424,7 +424,7 @@ export class Memory {
   async acceptDream({ id: key, taskKey, scope, direction, found, read }: Dream, { originals = 'keep' }: AcceptOptions = {}): Promise<DreamResult> {
     if (originals !== 'keep' && originals !== 'replace') throw new RangeError(`originals: '${originals}' is neither 'keep' nor 'replace'`)
     const now = this.#now()
-    const { id, written, resting, replaced } = this.#store.transaction(() => {
+    const { id, written, overruled, replaced } = this.#store.transaction(() => {
       const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
       // over as soon as begun, so that a program that does not know what it is takes it for no entry that holds, on whatever day
@@ -432,7 +432,7 @@ export class Memory {
       const nodes = new Map(this.#store.some(found.flatMap((f) => [...f.from, ...(f.builtOn ?? []), ...(f.replaces === undefined ? [] : [f.replaces])])).map((n) => [n.id, n]))
       const holds = (entry: number) => {
         const node = nodes.get(entry)
-        return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && !node.metadata?.['dream.stays'] && admits('current', node.validity, now) ? node : undefined
+        return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && !node.metadata?.['dream.kept'] && admits('current', node.validity, now) ? node : undefined
       }
       const stands = (entry: number) => { const node = nodes.get(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
       const before = this.#dreamtBefore(taskKey, found)
@@ -487,12 +487,12 @@ export class Memory {
       this.#store.keepMetadata(id, { 'dream.read': JSON.stringify(read), 'dream.wrote': JSON.stringify(written.map((w) => w.id)) })
       settle(this.#store, now, { over: [...overturned.keys(), ...bettered], placed: placed.keys() })
       // by how they stand now: what one finding overturns may take from another what that was made of
-      const resting = written.filter((w) => this.#store.held(w.id)!.metadata['dream.out'] !== undefined).map((w) => w.id)
-      return { id, written, resting, replaced: [...placed].filter(([entry, finding]) => this.#store.held(entry)!.supersededBy === entries.get(finding)).map(([entry]) => entry) }
+      const overruled = written.filter((w) => this.#store.held(w.id)!.metadata['dream.out'] !== undefined).map((w) => w.id)
+      return { id, written, overruled, replaced: [...placed].filter(([entry, finding]) => this.#store.held(entry)!.supersededBy === entries.get(finding)).map(([entry]) => entry) }
     })
     const vectors = written.length > 0 ? await this.#vectors(written.map((w) => w.text), 'document') : undefined
     if (vectors) this.#store.attempt(() => vectors.forEach((v, i) => this.#add(written[i]!.id, v)))
-    return { id, entries: written.map((w) => w.id), resting, replaced }
+    return { id, entries: written.map((w) => w.id), overruled, replaced }
   }
 
   /**
