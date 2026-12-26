@@ -70,6 +70,15 @@ test('wandering from an entry reaches what was written around it, though they sh
   assert.deepEqual((await memory.expand(rain.id, { kinds: ['threatens'] })).items.map((i) => i.id), [rain.id, trip.id])
 })
 
+test('wandering by a question starts at what answers it best, however old, and goes on from what is fresh', async (t) => {
+  const memory = memoryOf(t)
+  const best = await memory.remember({ ...people, content: 'The harbour ferry.' })
+  for (let i = 0; i < 9; i++) await memory.remember({ ...people, content: `The ferry was late again on day ${i}, and nobody at the harbour could say why it was.` })
+  const first = async (lens?: 'lookup' | 'wander') => (await memory.recall({ taskKey: 'me', query: 'harbour ferry', lens })).items.map((i) => i.id)
+  const [lookup, wander] = [await first('lookup'), await first('wander')]
+  assert.deepEqual([lookup[0], wander[0], wander[1], wander.length], [best.id, best.id, best.id + 9, 10])
+})
+
 test('entries found together are tied, and a later recall of one brings the other', async (t) => {
   const memory = memoryOf(t)
   await memory.remember({ ...people, content: 'The boiler was serviced by Anna.' })

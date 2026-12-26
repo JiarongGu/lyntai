@@ -337,6 +337,8 @@ export interface DreamFinding {
   from: number[]
   /** Not all of it is said there. */
   hunch?: true
+  /** Entries of earlier dreams that it was built on. When one of them is taken back, it goes as well, and is dreamt anew. */
+  builtOn?: number[]
   /** An entry of an earlier dream that this one replaces. */
   replaces?: number
 }
@@ -361,6 +363,14 @@ export interface AcceptOptions {
    * one, which read best when that was measured. `replace`: they end as if the new one had superseded them. Neither deletes; `forget` does.
    */
   originals?: 'keep' | 'replace'
+}
+
+export interface UndoOptions {
+  taskKey: string
+  /** Takes back these entries of the dream alone, such as a hunch that was wrong. They stay as history, and do not come back in the same words. */
+  only?: number[]
+  /** Why, to be read in that history. */
+  reason?: string
 }
 
 export interface DreamResult {

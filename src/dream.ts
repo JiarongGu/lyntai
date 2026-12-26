@@ -25,7 +25,10 @@ export interface Reading {
 /** What to read next: from the newest end of what is unread and from the oldest in turn, so that neither waits for the other. */
 export function nextReading(store: Store, options: DreamOptions, now: Date): Reading {
   const { taskKey, scope, direction = 'default', where, entries = 40, characters = 32_000 } = options
-  const before = store.readBy(taskKey, direction), known = new Set([...before.flat(), ...store.writtenFor(taskKey, direction)])
+  const before = store.readBy(taskKey, direction), known = new Set([...before.flatMap((b) => b.read), ...store.writtenFor(taskKey, direction)])
+  // what is to be dreamt anew is unread until a later dream has read it
+  const again = store.readAgain(taskKey, direction).map(({ read, after }) => read.filter((id) => !before.some((b) => b.id > after && b.read.includes(id))))
+  for (const id of again.flat()) known.delete(id)
   const newest = (options.end ?? (before.length % 2 === 0 ? 'newest' : 'oldest')) === 'newest'
   const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters)
   const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
@@ -72,9 +75,10 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
     }
   }
 
+  for (const group of again) take(...group.filter((id) => readable.has(id)))
   let related: number[] = [], first = true
   const fresh = (ids: number[]) => ids.find((id) => !known.has(id) && !rows.has(id))
-  for (let next = unread[0]; next !== undefined && take(next); next = (newest ? undefined : fresh(related)) ?? fresh(unread)) {
+  for (let next = fresh(unread); next !== undefined && take(next); next = (newest ? undefined : fresh(related)) ?? fresh(unread)) {
     if (first) {
       related = newest ? [] : near(next)
       if (known.size > 0) reopen(next)
@@ -159,10 +163,12 @@ export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
     const replaced = raw.replaces === undefined || raw.replaces === null ? undefined : row(raw.replaces)
     if (!words || from.includes(undefined) || (raw.replaces && !replaced?.from)) continue
     const ids = [...new Set([...from, replaced].flatMap((r) => (r ? r.from ?? [r.node.id] : [])))]
+    const builtOn = [...new Set(from.flatMap((r) => (r?.from && r !== replaced ? [r.node.id] : [])))]
     if (new Set(ids.map((id) => rows.find((r) => r.node.id === id)?.node.content)).size > 1) {
-      found.push({ what: 'entry', text: words, from: ids, ...(replaced ? { replaces: replaced.node.id } : {}) })
+      found.push({ what: 'entry', text: words, from: ids, ...(builtOn.length > 0 ? { builtOn } : {}), ...(replaced ? { replaces: replaced.node.id } : {}) })
     }
   }
+  const gone = new Set(found.map((f) => f.replaces))
   for (const { text: said, older, newer } of corrections) {
     const words = text(said), two = pair(older, newer)
     if (words && two && whenOf(two[0].node) <= whenOf(two[1].node) && correctable(two[0].node)) {
@@ -175,7 +181,7 @@ export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
       found.push({ what: 'link', text: `${words}\n→ ${advice}`, from: two.map((r) => r.node.id) })
     }
   }
-  return found.filter((f, i) => found.findIndex((other) => other.text === f.text) === i)
+  return found.filter((f, i) => found.findIndex((other) => other.text === f.text) === i && !f.builtOn?.some((id) => gone.has(id)))
 }
 
 type Raw = Record<string, unknown>

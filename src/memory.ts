@@ -11,7 +11,7 @@ import { Store, type About, type Neighbour, type Node, type Seed } from './store
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
   AcceptOptions, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
-  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, RetraceQuery, Story, StoryName, UpdateCandidate, Validity, WalkOptions, WalkStep, WriteResult,
+  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, RetraceQuery, Story, StoryName, UndoOptions, UpdateCandidate, Validity, WalkOptions, WalkStep, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
 
@@ -49,7 +49,7 @@ const day = 24 * 60 * 60 * 1000
 
 /** The kinds of tie written here. Only `wander` follows the order of writing, and what a dream connected. */
 const wanderedOnly = ['precedes', 'follows', 'precedes-in-thread', 'follows-in-thread', 'dreamt']
-const ownKinds = [...wanderedOnly, 'recalled-with', 'resembles', 'shares-subject', 'comes-from', 'led-to']
+const ownKinds = [...wanderedOnly, 'recalled-with', 'resembles', 'shares-subject', 'comes-from', 'led-to', 'builds-on']
 
 interface Way {
   /** How many ties away a recall itself goes, and an expansion may go. */
@@ -215,6 +215,11 @@ export class Memory {
     const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
     const ranked = this.#dreamsFirst(this.#ranked(found, way.ages))
+    if (way === lenses.wander && said.trim()) {
+      // a way that starts at what answers best led further, with dreams and without, in all that was measured
+      const [first] = this.#dreamsFirst(this.#ranked(found, false))
+      if (first) ranked.unshift(...ranked.splice(ranked.indexOf(first), 1))
+    }
     // authoritative entries have places kept for them, after the others, and leave room for what else was found
     const [authoritative, others] = [true, false].map((exact) => ranked.filter((c) => (c.node.grade === 'authoritative') === exact)) as [Found[], Found[]]
     const reserved = placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, authoritative.some((c) => c.places.length > 0))
@@ -385,7 +390,7 @@ export class Memory {
     if (options.entries !== undefined && !(options.entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const reading = this.#store.reading(() => nextReading(this.#store, options, this.#now()))
     const prompt = dreamPrompt(reading, wants)
-    const proposed = prompt ? findingsIn(await ask(prompt), reading) : []
+    const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f) => !this.#dreamtBefore(taskKey, f.text)) : []
     const found = check ? await checked(check, proposed, reading, characters) : proposed
     return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread }
   }
@@ -406,7 +411,9 @@ export class Memory {
         const node = this.#store.node(entry)
         return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && admits('current', node.validity, now) ? node : undefined
       }
-      const sound = found.filter((f) => f.from.length > 1 && f.from.every(holds) && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)))
+      const stands = (entry: number) => { const node = this.#store.node(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
+      const sound = found.filter((f) => f.from.length > 1 && f.from.every(holds) && (f.builtOn ?? []).every(stands)
+        && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)))
       // first, so that what else rests on an entry that is overturned here is known to rest on it
       const overturned = sound.filter((f) => f.what === 'correction')
         .sort((a, b) => whenOf(holds(a.from[1]!)!).getTime() - whenOf(holds(b.from[1]!)!).getTime())
@@ -415,7 +422,7 @@ export class Memory {
       const ends = (finding: DreamFinding) => (originals === 'replace' && finding.what === 'entry' ? finding.from.filter((from) => correctable(this.#store.node(from)!)) : [])
       const ending = new Set(sound.flatMap(ends))
       const written = sound.filter((f) => f.what !== 'correction' || overturned.includes(f)).map((finding, i) => {
-        const { what, text, from, hunch, replaces } = finding
+        const { what, text, from, hunch, builtOn = [], replaces } = finding
         const sources = this.#store.some(from), replacing = originals === 'replace' && what === 'entry', kind = what === 'entry' ? 'dream' : 'dream-note'
         const entry = this.#store.keep({
           taskKey, scope: this.#store.node(from[0]!)!.scope, content: text, occurrence: `dream/${key}/${i}`,
@@ -431,8 +438,11 @@ export class Memory {
         }, undefined)
         this.#derive(entry, from, false)
         if (what === 'link') this.#tieBothWays(from[0]!, from[1]!, 'dreamt', { connects: false })
-        const earlier = replaces === undefined ? undefined : this.#store.node(replaces)
-        if (earlier?.taskKey === taskKey && earlier.kind === 'dream' && !earlier.validity?.end) this.#store.supersede(earlier.id, entry, now)
+        for (const parent of builtOn) this.#store.tie({ from: entry, to: parent, kind: 'builds-on', connects: false })
+        if (replaces !== undefined && stands(replaces)) {
+          this.#store.supersede(replaces, entry, now)
+          this.#retire([replaces], from, now)
+        }
         for (const from of ends(finding)) if (!this.#store.node(from)!.validity?.end) this.#store.supersede(from, entry, now)
         return { id: entry, text }
       })
@@ -443,21 +453,49 @@ export class Memory {
     return { id, entries: written.map((w) => w.id) }
   }
 
-  /** Takes back all that accepting a dream did, what it read included, so that this is read again. False when there is no such dream. */
-  async undoDream(id: number, { taskKey }: { taskKey: string }): Promise<boolean> {
+  /**
+   * Takes back all that accepting a dream did, what it read included, so that this is read again; or `only` some of its entries, which end
+   * with the `reason`. What a later dream built on them goes as well, and the next one makes it anew from the originals. False when there is
+   * no such dream or entry.
+   */
+  async undoDream(id: number, { taskKey, only, reason = 'taken back' }: UndoOptions): Promise<boolean> {
+    if (!reason.trim()) throw new TypeError('reason is blank')
+    const now = this.#now()
     return this.#store.transaction(() => {
       const record = this.#store.node(id)
       if (record?.standing !== 'dreaming' || record.taskKey !== taskKey) return false
-      const written = this.#store.writtenBy(id), sources = this.#store.sources(written.map((n) => n.id))
+      const all = this.#store.writtenBy(id), written = only ? all.filter((n) => only.includes(n.id) && !n.validity?.end) : all
+      if (only && written.length === 0) return false
+      const ids = written.map((n) => n.id), sources = this.#store.sources(ids)
       for (const node of written) {
         const from = sources.get(node.id)?.map((s) => s.id) ?? [], what = node.metadata!['dream.what'] as DreamFinding['what']
         if (from.length === 2 && what === 'correction') for (const [a, b] of [from, from.toReversed()]) this.#store.restore(a!, b!)
         if (from.length === 2 && what === 'link' && !this.#linked(from[0]!, from[1]!, node.id)) this.#store.untie(from[0]!, from[1]!, 'dreamt')
-        for (const { other } of this.#store.versions([node.id])) this.#store.restore(other, node.id)
+        // the originals come back; an earlier dream that this one had bettered does so only with the whole of it
+        for (const { other } of this.#store.versions([node.id])) if (!only || !isDreamt(this.#store.node(other)?.kind)) this.#store.restore(other, node.id)
       }
-      this.#store.remove([...written.map((n) => n.id), id])
+      this.#retire(ids, [], now)
+      if (only) for (const entry of ids) this.#store.end(entry, reason.trim(), now)
+      else this.#store.remove([...ids, id])
       return true
     })
+  }
+
+  /** Whether a dream wrote these words, and they are told still or were taken back. */
+  #dreamtBefore(taskKey: string, text: string): boolean {
+    const before = this.#store.dreamtAs(taskKey, text), stale = this.#stale(before, this.#now())
+    return before.some((n) => n.validity?.endedReason !== undefined || !stale.has(n.id))
+  }
+
+  /** Ends what dreams built on these entries, and what was built on that, and has it made anew from what it came from and what came `instead`. */
+  #retire(ids: number[], instead: number[], now: Date): void {
+    for (let built = this.#store.builtOn(ids); built.length > 0; built = this.#store.builtOn(built)) {
+      const sources = this.#store.sources(built)
+      for (const id of built) {
+        this.#store.end(id, 'what it was built on was taken back', now)
+        this.#store.noteAgain(id, [...new Set([...(sources.get(id) ?? []).map((s) => s.id), ...instead])])
+      }
+    }
   }
 
   /** Whether another dream connected these two as well. */
@@ -498,7 +536,11 @@ export class Memory {
     if (!reason.trim()) throw new TypeError('reason is blank')
     const { validity } = this.#own(id, taskKey)
     if (validity?.from && at < validity.from) throw new RangeError(`entry ${id} had not begun by then`)
-    return this.#store.end(id, reason.trim(), at)
+    return this.#store.transaction(() => {
+      const ended = this.#store.end(id, reason.trim(), at)
+      if (ended) this.#retire([id], [], at)
+      return ended
+    })
   }
 
   /** The entries that hold now and may be what this write is a new version of, the likeliest first. Changes nothing. */
@@ -648,6 +690,7 @@ export class Memory {
       }
       if (held?.from && start < held.from) throw new RangeError(`entry ${id} began after the entry that would replace it`)
       this.#store.supersede(id, by, start)
+      this.#retire([id], [by], start)
       // so that what left it open still leads to how it ended
       if (followUpIn(recheck)) this.#tieBothWays(by, id, 'settles')
     }

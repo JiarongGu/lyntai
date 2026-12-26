@@ -146,6 +146,63 @@ test('some of what a dream found can be kept, and accepting it can be undone', a
   assert.equal((await memory.dream({ taskKey: 'me', ask })).read.length, 5, 'what it had read is read again')
 })
 
+test('a wrong guess is taken back alone, and what was built on it is made anew from the originals', async (t) => {
+  const memory = memoryOf(t)
+  const said = await write(memory, 'Otto: I still enjoy soda and candy.', 'Mei: Have you thought of something else than candy?')
+  const wrong = 'Mei wants to give up candy.', right = 'Mei may have advice for Otto about candy.'
+  const guess = dreamer(() => ({ entries: [{ text: right, from: [1, 2] }, { text: wrong, from: [1, 2] }] }), () => ({ ...fine, supported: false }))
+  const { entries: [held, guessed] } = await memory.acceptDream(await memory.dream({ taskKey: 'me', ask: guess.ask }))
+  const [sunday] = await write(memory, 'Mei took no candy on Sunday.')
+  const built = 'Mei is giving up candy, and kept to it on Sunday.'
+  const more = dreamer((n, rows) => ({ entries: [{ text: built, from: [n('Mei took'), rows.findIndex((r) => r.dream && r.text === wrong) + 1] }] }))
+  const second = await memory.dream({ taskKey: 'me', ask: more.ask })
+  assert.deepEqual(second.found, [{ what: 'entry', text: built, from: [...said, sunday].toSorted((a, b) => (a === sunday ? -1 : b === sunday ? 1 : 0)), builtOn: [guessed] }])
+  await memory.acceptDream(second)
+  const told = async () => words((await memory.recall({ taskKey: 'me', query: 'candy', detail: 'full' })).items.filter((i) => i.dream)).toSorted()
+  assert.deepEqual(await told(), [built, right, wrong].toSorted())
+
+  const { items: [bad] } = await memory.expand(guessed!)
+  assert.equal(bad?.dream?.hunch, true)
+  const take = () => memory.undoDream(bad!.dream!.id, { taskKey: 'me', only: [guessed!], reason: 'It is Otto who likes it.' })
+  assert.deepEqual([await take(), await take()], [true, false])
+  assert.deepEqual(await told(), [right], 'what stands by itself stays')
+  assert.equal((await memory.expand(guessed!)).items[0]?.validity?.endedReason, 'It is Otto who likes it.')
+  assert.equal((await memory.expand(held!)).items[0]?.validity, undefined)
+
+  await live(memory, 1, 9)
+  const anew = 'Otto likes candy; Mei took none on Sunday.'
+  const next = dreamer((n) => ({ entries: [{ text: wrong, from: [n('Otto'), n('Mei: Have')] }, { text: anew, from: [n('Otto'), n('Mei took')] }] }))
+  const third = await memory.dream({ taskKey: 'me', ask: next.ask, entries: 4 })
+  assert.deepEqual([third.read.slice(-3).toSorted(), third.found.map((f) => f.text)], [[...said, sunday], [anew]], 'read before anything new, and the wrong words do not come back')
+  await memory.acceptDream(third)
+  assert.deepEqual(await told(), [anew, right].toSorted())
+  assert.ok((await memory.dream({ taskKey: 'me', ask: dreamer().ask })).read.every((id) => id > sunday!), 'once is enough')
+})
+
+test('taking back one entry of a dream undoes what that entry did, and nothing else', async (t) => {
+  const memory = memoryOf(t)
+  const [five, six, key, lamp] = await write(memory, 'The gate closes at five.', 'From May on the gate closes at six.', 'Otto has the gate key.', 'The gate lamp is out.')
+  const { ask } = dreamer((n) => ({
+    corrections: [{ text: 'Six now.', older: n('The gate closes'), newer: n('From May') }],
+    entries: [{ text: 'Otto sees to the gate, whose lamp is out.', from: [n('Otto'), n('The gate lamp')] }],
+    links: [{ text: 'Both are about the evening.', use: 'Check the lamp at six.', between: [n('From May'), n('The gate lamp')] }],
+  }))
+  const { id, entries } = await memory.acceptDream(await memory.dream({ taskKey: 'me', ask }), { originals: 'replace' })
+  const kinds = new Map(await Promise.all(entries.map(async (e) => [(await memory.expand(e)).items[0]!.dream!.what, e] as const)))
+  const ended = async (entry: number) => (await memory.expand(entry)).items[0]?.validity?.end !== undefined
+  assert.deepEqual(await Promise.all([five!, key!, lamp!].map(ended)), [true, true, true])
+  await memory.undoDream(id, { taskKey: 'me', only: [kinds.get('correction')!] })
+  assert.deepEqual(await Promise.all([five!, key!, lamp!].map(ended)), [false, true, true])
+  await memory.undoDream(id, { taskKey: 'me', only: [kinds.get('entry')!] })
+  assert.deepEqual(await Promise.all([five!, key!, lamp!].map(ended)), [false, false, false])
+  const follows = async () => (await memory.expand(six!, { lens: 'wander' })).items.some((i) => i.reach?.kind === 'dreamt')
+  assert.equal(await follows(), true)
+  await memory.undoDream(id, { taskKey: 'me', only: [kinds.get('link')!] })
+  assert.equal(await follows(), false)
+  assert.equal(await memory.undoDream(id, { taskKey: 'me', only: [five!] }), false)
+  await assert.rejects(memory.undoDream(id, { taskKey: 'me', only: [five!], reason: ' ' }), /blank/)
+})
+
 test('the check refuses what the records do not bear, and what they only hint at is kept as a hunch', async (t) => {
   const memory = memoryOf(t)
   await write(memory, 'Mei asked for a QR check at the harbour club, to be confirmed.', 'The harbour club: no QR codes after all.', 'A cable is to be sent on Friday.', 'The pier shows a film on Friday.')

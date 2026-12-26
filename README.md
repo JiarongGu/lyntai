@@ -193,8 +193,13 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 
 - **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
   `found` only notes what was read.
-- **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it. It is no longer told once one of those has
-  changed. An accepted correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
+- **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it, and with `hunch` where it is a guess: show that
+  wherever you show the entry. It is no longer told once one of those has changed. An accepted correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
+
+- **It may guess wrong, and can be corrected.** One entry is taken back alone, by the `dream` it carries:
+  `undoDream(entry.dream.id, { taskKey: 'home', only: [entry.id], reason: 'It is Otto who likes it.' })`. It stays as history with the reason and
+  does not come back in the same words. What a later dream built on it goes as well, and the next one makes that anew from the originals.
+- **`wander` follows the links it saw**, from either end.
 
 ### Does it answer better?
 
@@ -202,8 +207,9 @@ Often, and not always. These are the readings of the .NET library in December 20
 
 | who dreamt, who read, and what was counted | from the originals | with dreams |
 |---|---|---|
-| gpt-6.3-astra dreamt over two long conversations; a small model (Qwen2.5 7B) read a page of five and could open two more. Right, of 900 answers, in three trials | 204, 213, 190 | 271, 280, 263 |
-| the last of these: a full answer lay within its reach, of 810, by `wander` and by `lookup` | 169, 282 | 356, 347 |
+| gpt-6.3-astra dreamt over two long conversations; a small model (Qwen2.5 7B) read a page of five and could open two more. Right, of 900 answers, in two trials | 204, 190 | 271, 263 |
+| the same: statements the originals bear out, for each 1,000 tokens read | 0.88, 0.39 | 1.29, 0.59 |
+| the second of them: a full answer lay within its reach, of 810, by `wander` and by `lookup` | 169, 282 | 356, 347 |
 | Claude Opus 5.6 dreamt; two strong models took over somebody's work with a brief and one fixed reading. Right, of 84, for three dreams | 47 and 55 (without the brief 41 and 42) | 80 to 83 |
 | gpt-6.3-astra dreamt over a private memory; Claude Sonnet 5.5 read. Right answers for each 1,000 tokens read, by `lookup` and by `wander` | 1.96, 1.36 | 1.89 to 2.13, 1.45 to 1.76 |
 | the same memory as it grew, dreamt over by Claude Sonnet 5.5 and Opus 5.5 | 1.88 to 1.95 | 1.58 to 1.85 |
@@ -211,12 +217,13 @@ Often, and not always. These are the readings of the .NET library in December 20
 | a strong model that searched for itself, over a small memory. Right and shown, of 36, and tokens read for each question | 35, 1,864 | 36, 2,391 |
 | the fault behind a symptom, found in the notes of 48 past ones | 39 | 30 to 39 |
 
-- **How it is read decides as much as what was dreamt.** The three trials that gained had dreams and originals on one page, a dream before what it
-  was made from. With places kept for the originals it was 202 without and 191 with dreams; put in the place of the originals, 201 and 211.
+- **How it is read decides as much as what was dreamt.** The trials that gained had dreams and originals on one page, a dream before what it was
+  made from, as here. With the dreams set apart, and places kept for the originals, there were 191 right where the originals alone had 202, and 0.72
+  statements borne out where they had 0.96; with dreams put in the place of the originals, 211 and 201.
 - **The great gains were with a reader that is handed one page or one reading.** The one that searched on by itself had 35
   of 36 from the originals already, and read 28% more with dreams.
-- **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258, 245 and 133 to 360, 320 and 187, though
-  they were a smaller share of all that was said.
+- **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258 and 133 to 360 and 187, though they were a
+  smaller share of all that was said.
 - **The test memories were few**: two conversations, one private memory, invented histories. In the first rows a model of the dreamer's family was
   the judge. The dreams were those of the .NET library; the wording here asks for shorter entries, and has not been measured.
 
@@ -232,7 +239,8 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
 - **`grade: 'authoritative'`** is for what would be wrong to forget. It never fades and comes back whole. Such entries have
   places kept on a page, up to half of it when that much else was found.
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
-  dream connected included. With `threadKey`, the metadata key that names a conversation, it follows one as far as its messages still
+  dream connected included. It starts at what `lookup` puts first: so started, the pages read by `wander` gave more right answers for the same
+  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). With `threadKey`, the metadata key that names a conversation, it follows one as far as its messages still
   hold, and from end to end with `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
   rather than with both at once. What was said a moment ago is found as well.

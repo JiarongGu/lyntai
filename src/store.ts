@@ -474,10 +474,35 @@ export class Store {
       .map((row) => ({ scope: row.scope, source: row.source ?? undefined, entries: row.entries, latest: new Date(Math.round((row.latest - 2440587.5) * 86_400_000)) }))
   }
 
-  /** What the dreams of a direction have read, a list for each. */
-  readBy(taskKey: string, direction: string): number[][] {
-    return this.#all(`SELECT json_extract(metadata, '$."dream.read"') AS read FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey
-      AND standing = 'dreaming' AND content = @direction`, { taskKey, direction }).map((row) => listIn(row.read))
+  /** What the dreams of a direction have read, one after the other. */
+  readBy(taskKey: string, direction: string): { id: number; read: number[] }[] {
+    return this.#all(`SELECT id, json_extract(metadata, '$."dream.read"') AS read FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey
+      AND standing = 'dreaming' AND content = @direction ORDER BY id`, { taskKey, direction }).map((row) => ({ id: row.id, read: listIn(row.read) }))
+  }
+
+  /** What a direction has to read again, since what it had made of it was built on something that was taken back; and after which entry that was. */
+  readAgain(taskKey: string, direction: string): { read: number[]; after: number }[] {
+    return this.#all(`SELECT m.value FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
+      JOIN lyntai_memory_node_meta d ON d.node_id = n.id AND d.key = 'dream.direction' AND d.value = @direction
+      WHERE m.key = 'dream.again' AND n.engine = @engine AND n.task_key = @taskKey ORDER BY n.id`, { taskKey, direction }).map((row) => JSON.parse(row.value))
+  }
+
+  /** What dreams built on these entries, as long as it stands. */
+  builtOn(ids: number[]): number[] {
+    return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id
+      WHERE e.kind = 'builds-on' AND e.to_id IN (SELECT value FROM json_each(@ids)) AND n.superseded_by IS NULL AND n.ended_reason IS NULL`,
+    { ids: JSON.stringify(ids) }).map((row) => row.id)
+  }
+
+  /** Has a direction read these entries again. */
+  noteAgain(id: number, read: number[]): void {
+    this.#run(`UPDATE lyntai_memory_node SET metadata = json_set(metadata, '$."dream.again"',
+      json_object('read', json(@read), 'after', (SELECT MAX(id) FROM lyntai_memory_node))) WHERE id = @id AND engine = @engine`, { id, read: JSON.stringify(read) })
+  }
+
+  /** What dreams wrote in these words, and nothing has replaced. */
+  dreamtAs(taskKey: string, text: string): Node[] {
+    return this.#all(`${select()} WHERE n.engine = @engine AND n.task_key = @taskKey AND n.content = @text AND ${dreamt} AND n.superseded_by IS NULL`, { taskKey, text }).map(nodeOf)
   }
 
   /** What the dreams of a direction wrote, which is nothing new to the next of them. */
