@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { openMemory, type Embedder, type MemoryItem, type MemoryOptions, type Story } from '../src/index.ts'
+import { openMemory, type Embedder, type FollowUpQuery, type MemoryItem, type MemoryOptions, type Story } from '../src/index.ts'
 
 /** A memory whose clock moves a minute with every reading, so that no two writes are a burst. */
 function memoryOf(t: TestContext, options: MemoryOptions = {}, path = ':memory:') {
@@ -25,6 +25,7 @@ function fileIn(t: TestContext): string {
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const chat = { taskKey: 'me', scope: 'chat' }
 const on = (day: number, hour = 13) => new Date(Date.UTC(2026, 2, day, hour))
+const noon = (day: number, hour = 12) => new Date(2026, 2, day, hour)
 const words = (items: MemoryItem[] | undefined) => items?.map((i) => i.content)
 const ids = (items: MemoryItem[] | undefined) => items?.map((i) => i.id)
 const told = (stories: Story[]) => stories.map((s) => [s.name, words(s.items), s.more])
@@ -80,7 +81,7 @@ test('an experience brings what both sides said that it came from, and what beca
   await memory.remember({ ...chat, content: 'Lunch was good.', by: 'mei', at: on(2, 14), source: 'chat/2' })
   const answered = await memory.remember({ ...chat, content: 'Yes, until ten.', by: 'otto', at: on(2, 15), source: 'chat/3' })
   const settled = await memory.remember({
-    taskKey: 'me', scope: 'events', content: 'We settled that the gate stays open until ten.', story: 'open evening', at: on(2, 16), from: [asked.id, answered.id], felt: 'relieved',
+    taskKey: 'me', scope: 'events', content: 'We settled that the gate stays open until ten.', story: 'open evening', at: on(2, 16), from: [asked.id, answered.id], note: 'relieved',
   })
   const later = await memory.remember({ ...chat, content: 'Until eleven after all.', by: 'otto', at: on(3), supersedes: [answered.id] })
 
@@ -91,7 +92,7 @@ test('an experience brings what both sides said that it came from, and what beca
   }
   const [{ items }] = await memory.retrace({ taskKey: 'me', id: settled.id }) as [Story]
   assert.deepEqual(items.map((i) => i.by), ['mei', 'otto', undefined, 'otto'])
-  assert.deepEqual([items[1]!.validity?.supersededBy, items[2]!.from, items[2]!.changed, items[2]!.felt], [later.id, [asked.id, answered.id], [answered.id], 'relieved'])
+  assert.deepEqual([items[1]!.validity?.supersededBy, items[2]!.from, items[2]!.changed, items[2]!.note], [later.id, [asked.id, answered.id], [answered.id], 'relieved'])
 })
 
 test('one entry two stories came from belongs to both, and neither brings the other, nor a summary of both', async (t) => {
@@ -116,11 +117,11 @@ test('the same words are a scene for each time, speaker and story, and told agai
   ]
   const first = [], again = []
   for (const s of said) first.push((await memory.remember({ ...chat, content: '我好高兴。', ...s })).id)
-  for (const s of said) again.push((await memory.remember({ ...chat, content: '我好高兴。', ...s, felt: '笑出声' })).id)
+  for (const s of said) again.push((await memory.remember({ ...chat, content: '我好高兴。', ...s, note: '笑出声' })).id)
   assert.equal(new Set(first).size, 4)
   assert.deepEqual(again, first)
   const kept = (await memory.expand(first[1]!)).items[0]!
-  assert.deepEqual([kept.story, kept.at, kept.felt, kept.metadata], ['trip', on(3), '笑出声', undefined])
+  assert.deepEqual([kept.story, kept.at, kept.note, kept.metadata], ['trip', on(3), '笑出声', undefined])
 })
 
 test('of a story too long to show, what matched stays, then how it ended, then what is nearest', async (t) => {
@@ -158,7 +159,7 @@ test('what a scene brought back is another story, which comes after when its tie
   const memory = memoryOf(t)
   const school = await memory.remember({ ...chat, content: '小学汇报卡住了，台下都笑了', story: 'school', at: new Date('2019-06-01') })
   const fear = await memory.remember({ ...chat, content: '下周末演出，我怕忘词', story: 'play', at: on(2), links: [{ to: school.id, kind: 'reminds-of' }] })
-  const opened = async (kinds?: string[]) => (await memory.retrace({ taskKey: 'me', id: fear.id, kinds })).map((s) => s.name)
+  const opened = async (links?: string[]) => (await memory.retrace({ taskKey: 'me', id: fear.id, links })).map((s) => s.name)
   assert.deepEqual([await opened(), await opened(['reminds-of'])], [['play'], ['play', 'school']])
 })
 
@@ -171,10 +172,10 @@ test('looking back changes nothing', async (t) => {
   assert.deepEqual(await state(), before)
 })
 
-test('a feeling stands beside the facts that caused it and moves none of them, and how it changed can be seen', async (t) => {
+test('a kind the application puts beside the items moves none of them, and how it changed can be seen', async (t) => {
   const facts = ['The play is on Friday.', 'The play costs ten euros.', 'Friday is the last day of the play.', 'Mei plays the ghost.']
   const memoryWith = async (feels: boolean) => {
-    const memory = memoryOf(t)
+    const memory = memoryOf(t, { beside: { feeling: 3 } })
     const known = []
     for (const [i, content] of facts.entries()) {
       known.push((await memory.remember({ ...chat, content })).id)
@@ -191,41 +192,39 @@ test('a feeling stands beside the facts that caused it and moves none of them, a
   }
 
   const { memory, known } = felt
-  const { items, feelings } = await memory.recall({ taskKey: 'me', query: 'ghost', detail: 'full' })
-  assert.deepEqual([items[0]?.content, words(feelings)?.[0]], ['Mei plays the ghost.', 'Now I look forward to it.'], 'the latest, though it shares no word with the question')
-  assert.deepEqual([feelings[0]?.kind, feelings[0]?.by, feelings[0]?.from], ['feeling', 'mei', [known[3]]])
-  assert.deepEqual(words((await memory.expand(known[3]!, { detail: 'full' })).feelings), ['Now I look forward to it.'])
+  const { items, beside } = await memory.recall({ taskKey: 'me', query: 'ghost', detail: 'full' })
+  assert.deepEqual([items[0]?.content, words(beside)?.[0]], ['Mei plays the ghost.', 'Now I look forward to it.'], 'the latest, though it shares no word with the question')
+  assert.deepEqual([beside[0]?.kind, beside[0]?.by, beside[0]?.from], ['feeling', 'mei', [known[3]]])
+  assert.deepEqual(words((await memory.expand(known[3]!, { detail: 'full' })).beside), ['Now I look forward to it.'])
   const [story] = await memory.retrace({ taskKey: 'me', id: known[3]! })
   assert.deepEqual(words(story?.items)?.toSorted(), ['I dread the play on Friday, 3.', 'Mei plays the ghost.', 'Now I look forward to it.'])
   assert.equal((await memory.recall({ taskKey: 'me', kind: 'feeling', query: 'dread' })).items.length, 3)
-  await assert.rejects(memory.remember({ ...chat, content: 'I dread it.', kind: 'feeling', followUp: true }), /nothing to follow up/)
 })
 
-test('what somebody finds themselves to be counts once it showed on three days, and gives way to a new wording without being lost', async (t) => {
-  const memory = memoryOf(t)
-  const me = { taskKey: 'me', scope: 'self', kind: 'self' } as const
-  const hurry = await memory.remember({ ...me, content: '我一着急就自己动手', at: on(1) })
-  const own = async () => (await memory.recall({ taskKey: 'me', kind: 'self', detail: 'full' })).items.map((i) => [i.content, i.seen?.length, i.candidate])
-  assert.deepEqual(await own(), [['我一着急就自己动手', 1, true]])
-  await memory.remember({ ...me, content: '我一着急就自己动手', at: on(1, 14) })
-  assert.deepEqual((await own())[0]?.[1], 1, 'twice on one day is one day')
-  const event = await memory.remember({ ...chat, content: '没等人就改了配置', at: on(5) })
+test('an entry tells the days it came up, so that the application can say when something said of oneself counts', async (t) => {
+  const memory = memoryOf(t, { beside: { self: 0 } })
+  const me = { taskKey: 'me', scope: 'self', kind: 'self', occurrence: 'hurry' }
+  const hurry = await memory.remember({ ...me, content: '我一着急就自己动手', at: noon(1) })
+  await memory.remember({ ...me, content: '我一着急就自己动手', at: noon(1, 15) })
+  const event = await memory.remember({ ...chat, content: '没等人就改了配置', at: noon(5) })
   await memory.remember({ ...me, content: '我一着急就自己动手', from: [event.id] })
-  assert.equal((await memory.remember({ ...me, content: '我一着急就自己动手', at: on(9) })).id, hurry.id)
-  await memory.remember({ ...me, content: '我怕问人', at: on(10) })
-  assert.deepEqual(await own(), [['我一着急就自己动手', 3, undefined], ['我怕问人', 1, true]], 'what counts comes first')
-  assert.deepEqual((await memory.recall({ taskKey: 'me', query: '自己动手' })).items, [], 'and none of it is a fact')
+  const own = async (least: number) => (await memory.recall({ taskKey: 'me', kind: 'self', detail: 'full', where: (e) => e.days.length >= least })).items.map((i) => [i.content, i.days])
+  assert.deepEqual([await own(3), await own(2)], [[], [['我一着急就自己动手', ['2026-03-01', '2026-03-05']]]], 'twice on one day is one day')
+  assert.equal((await memory.remember({ ...me, content: '我一着急就自己动手', at: noon(9) })).id, hurry.id)
+  assert.deepEqual((await own(3)).length, 1)
+  const { items, beside } = await memory.recall({ taskKey: 'me', query: '自己动手' })
+  assert.deepEqual([items, beside], [[], []], 'told only when it is asked for')
 
-  const calmer = await memory.remember({ ...me, content: '我着急时会先停一停', at: on(20), supersedes: [hurry.id] })
-  assert.deepEqual((await own()).toSorted(), [['我怕问人', 1, true], ['我着急时会先停一停', 1, true]], 'the new wording has to show itself')
+  const calmer = await memory.remember({ ...me, content: '我着急时会先停一停', at: noon(20), supersedes: [hurry.id] })
+  assert.deepEqual(await own(1), [['我着急时会先停一停', ['2026-03-20']]], 'the new wording has days of its own')
   const before = (await memory.recall({ taskKey: 'me', kind: 'self', validity: 'history', query: '自己动手' })).items[0]
-  assert.deepEqual([before?.id, before?.validity?.supersededBy, before?.seen?.length], [hurry.id, calmer.id, 3])
+  assert.deepEqual([before?.id, before?.validity?.supersededBy, before?.days.length], [hurry.id, calmer.id, 3])
 })
 
 test('a calm promise comes back by itself in a new session, and a strong feeling that is over does not', async (t) => {
   const path = fileIn(t)
   const first = memoryOf(t, {}, path)
-  await first.remember({ ...chat, content: 'The concert had me in tears all evening.', felt: 'overwhelmed' })
+  await first.remember({ ...chat, content: 'The concert had me in tears all evening.', note: 'overwhelmed' })
   await first.remember({ ...chat, content: 'Send Lin the reading list.', followUp: true })
   for (let i = 0; i < 40; i++) await first.remember({ ...chat, content: `Small talk number ${i}.` })
   first.close()
@@ -239,14 +238,16 @@ test('a follow-up waits for its day, is quiet for a while once it was brought up
   const quarrel = await memory.remember({ ...chat, content: 'Shouted at the landlord on the phone.' })
   const deposit = await memory.remember({ ...chat, content: 'The landlord still owes the deposit.', followUp: true, from: [quarrel.id] })
   const interview = await memory.remember({ ...chat, content: 'How did the interview go?', followUp: new Date(Date.UTC(2026, 5, 5)) })
-  const due = async (more = {}) => ids(await memory.followUps({ taskKey: 'me', ...more }))
+  const due = async (more: Omit<FollowUpQuery, 'taskKey'> = {}) => ids(await memory.followUps({ taskKey: 'me', ...more }))
   assert.deepEqual([await due(), await due({ all: true })], [[deposit.id], [interview.id, deposit.id]])
+  assert.deepEqual(await due({ all: true, where: (e) => e.content.includes('landlord') }), [deposit.id])
   assert.equal((await memory.recall({ taskKey: 'me', query: 'interview' })).items[0]?.id, interview.id, 'asked about, it is there before')
 
   memory.pass(4)
   assert.deepEqual(await due(), [interview.id, deposit.id], 'the one with a day comes first')
   assert.equal(await memory.raised(deposit.id, { taskKey: 'me' }), true)
   assert.deepEqual([await due(), await due({ quietDays: 0 })], [[interview.id], [interview.id, deposit.id]])
+  assert.deepEqual(await due({ quietDays: (e) => (e.content.includes('landlord') ? 0 : 30) }), [interview.id, deposit.id], 'or each for as long as the application says')
   memory.pass(4)
   assert.deepEqual(await due(), [interview.id, deposit.id], 'what was never brought up goes first')
 
@@ -257,6 +258,18 @@ test('a follow-up waits for its day, is quiet for a while once it was brought up
   assert.deepEqual([past?.validity?.endedReason, past?.followUp], ['The post is gone.', undefined])
   assert.deepEqual(ids((await memory.recall({ taskKey: 'me', query: 'shouted' })).items), [quarrel.id, paid.id], 'what left it open leads to how it ended')
   assert.deepEqual(ids((await memory.retrace({ taskKey: 'me', id: quarrel.id }))[0]?.items), [quarrel.id, deposit.id, paid.id])
+})
+
+test('a follow-up can wait for a day by the clock of the computer', async (t) => {
+  let now = new Date(2026, 2, 8, 23, 59)
+  const memory = openMemory(':memory:', { now: () => now })
+  t.after(() => memory.close())
+  await memory.remember({ ...chat, content: 'Dentist at nine.', followUp: '2026-03-09' })
+  assert.equal((await memory.followUps({ taskKey: 'me' })).length, 0)
+  now = new Date(2026, 2, 9)
+  assert.equal((await memory.followUps({ taskKey: 'me' })).length, 1)
+  for (const followUp of ['next week', '2026-02-31', '']) await assert.rejects(memory.remember({ ...chat, content: 'Dentist.', followUp }), RangeError)
+  assert.equal((await memory.count('me')).entries, 1)
 })
 
 test('said again while it is open a follow-up is one, for two reasons it is two, and over it opens anew', async (t) => {
@@ -383,10 +396,10 @@ test('experiences, feelings and open matters that the .NET library wrote are kno
   }
   file.close()
 
-  const memory = memoryOf(t, { engine: 'mind' }, path)
+  const memory = memoryOf(t, { engine: 'mind', beside: { feeling: 3 } }, path)
   const play = (await memory.retrace({ taskKey: 'me', query: '忘词' }))[0]!
   assert.deepEqual([play.name, words(play.items)], ['话剧', ['怕忘词', '今天很顺', '还没和好']])
-  assert.deepEqual([play.items[0]!.felt, play.items[0]!.source, play.items[0]!.at], ['声音有点抖', 'chat/2', new Date(said('02'))])
+  assert.deepEqual([play.items[0]!.note, play.items[0]!.source, play.items[0]!.at], ['声音有点抖', 'chat/2', new Date(said('02'))])
   assert.deepEqual(told(await memory.retrace({ taskKey: 'me', id: 4 })), [['入口', ['那我们就用新的入口', '定了入口'], 0]])
   assert.deepEqual((await memory.stories('me')).map((s) => s.name), ['入口', '话剧'])
   assert.deepEqual(ids(await memory.followUps({ taskKey: 'me' })), [7], 'the other was brought up yesterday')
@@ -397,7 +410,7 @@ test('experiences, feelings and open matters that the .NET library wrote are kno
 
   // what is no fact is kept apart in such a file as well, and what is forgotten leaves it
   await memory.remember({ ...chat, content: '心里踏实多了', kind: 'feeling', from: [2] })
-  assert.deepEqual([(await memory.recall({ taskKey: 'me', query: '踏实多了', lens: 'lookup' })).items, words((await memory.recall({ taskKey: 'me', query: '踏实多了', detail: 'full' })).feelings)], [[], ['心里踏实多了']])
+  assert.deepEqual([(await memory.recall({ taskKey: 'me', query: '踏实多了', lens: 'lookup' })).items, words((await memory.recall({ taskKey: 'me', query: '踏实多了', detail: 'full' })).beside)], [[], ['心里踏实多了']])
   assert.equal(await memory.forget('me'), 9)
   memory.close()
   const left = readFileSync(path)

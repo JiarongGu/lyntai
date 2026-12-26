@@ -2,22 +2,25 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
 import { listIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
-import { indexOf, indexPairs, openDatabase } from './schema.ts'
+import { indexOf, indexPairs, openDatabase, type Standing } from './schema.ts'
 import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
 import type { Grade, Validity } from './types.ts'
 
 const ties = 'FROM lyntai_memory_edge e WHERE e.from_id = n.id AND e.connects = 1'
 const columns = `n.id, n.task_key, n.scope, n.headline, n.content, n.occurrence, n.grade, n.metadata, n.stability, n.salience,
   n.valid_from, n.valid_to, n.superseded_by, n.superseded_at, n.ended_reason, n.revision,
-  n.entry_kind, n.recheck, n.confirmed_at, n.created_at,
+  n.entry_kind, n.standing, n.days, n.recheck, n.confirmed_at, n.created_at,
   p.position - n.last_recalled_position AS age,
   (SELECT COUNT(*) ${ties}) AS degree,
   (SELECT COALESCE(SUM(e.weight), 0) ${ties}) AS strength,
   (SELECT COALESCE(p.position - MAX(e.strengthened_position), 0) ${ties}) AS strength_age`
 const inTask = 'n.engine = @engine AND n.task_key = @taskKey AND (@scope IS NULL OR n.scope = @scope)'
-const ofKind = 'n.entry_kind IS @entryKind'
+/** What one reading is about: the entries among the items, or those of one kind; or the other words these are found by. */
+const inQuestion = 'n.standing IS @standing AND (@kind IS NULL OR n.entry_kind = @kind)'
 /** Kept for the memory itself: words an entry is found by, and what a dream read. */
-const inside = `COALESCE(n.entry_kind, '') IN ('cue', 'dreaming')`
+const inside = `COALESCE(n.standing, 'beside') <> 'beside'`
+/** Written by a dream, wherever it stands. */
+const dreamt = `EXISTS (SELECT 1 FROM lyntai_memory_node_meta m WHERE m.node_id = n.id AND m.key = 'dream.id')`
 const latest = 'n.salience DESC, n.last_recalled_position DESC, n.id DESC'
 const position = '(SELECT position FROM lyntai_memory_position WHERE engine = @engine)'
 
@@ -40,8 +43,11 @@ export interface Node {
   strengthAge: number
   validity?: Validity
   revision: number
-  /** Nothing for an ordinary entry. */
-  entryKind?: string
+  /** The word its writer has for it. */
+  kind?: string
+  /** Nothing for one that stands among the items. */
+  standing?: Standing
+  days?: string[]
   recheck?: string
   raised?: Date
   written: Date
@@ -57,9 +63,16 @@ export interface Seed extends Node {
 
 export interface Neighbour extends Node {
   from: number
-  kind: string
+  /** What ties it. */
+  tie: string
   weight: number
   tieAge: number
+}
+
+/** What a reading is about: the entries among the items, or those of a kind; or the other words these are found by. */
+export interface About {
+  kind?: string
+  cues?: boolean
 }
 
 /** What makes two writes one entry, as long as they speak of the same time. */
@@ -68,10 +81,12 @@ export interface Identity {
   scope: string
   content: string
   occurrence?: string
+  kind?: string
 }
 
 export interface NodeWrite extends Identity {
-  entryKind?: string
+  standing?: Standing
+  days?: string[]
   recheck?: string
   headline?: string
   derivedHeadline: string
@@ -110,10 +125,14 @@ export class Store {
   readonly #db: DatabaseSync
   readonly #engine: string
   readonly #statements = new Map<string, StatementSync>()
+  readonly #beside: Map<string, boolean>
 
-  constructor(path: string, engine: string) {
+  /** `beside` says of some kinds whether they stand beside the items. */
+  constructor(path: string, engine: string, beside: Map<string, boolean>) {
     this.#db = openDatabase(path)
     this.#engine = engine
+    this.#beside = beside
+    for (const kind of beside.keys()) this.#arrange(kind)
   }
 
   close(): void {
@@ -152,6 +171,48 @@ export class Store {
     }
   }
 
+  /**
+   * Where the entries of a kind stand: where the application says, else where those in the file do, so that a tool that opens the file
+   * without saying anything does not mix them up. Else among the items, but for what dreams write.
+   */
+  standingOf(kind: string | undefined): 'beside' | undefined {
+    if (kind === undefined) return undefined
+    const said = this.#beside.get(kind)
+    if (said !== undefined) return said ? 'beside' : undefined
+    const held = this.#get(`SELECT n.standing FROM lyntai_memory_node n WHERE n.engine = @engine AND n.entry_kind = @kind AND NOT ${inside} LIMIT 1`, { kind })
+    return held ? held.standing ?? undefined : kind === 'dream' ? 'beside' : undefined
+  }
+
+  /** Moves the entries of a kind to where the application now says they stand. */
+  #arrange(kind: string): void {
+    const standing = this.standingOf(kind), values = { kind, standing, cue: cueOf(standing) }
+    const strays = `n.engine = @engine AND n.entry_kind = @kind AND CASE WHEN ${inside} THEN n.standing <> @cue ELSE n.standing IS NOT @standing END`
+    if (!this.#get(`SELECT 1 FROM lyntai_memory_node n WHERE ${strays} LIMIT 1`, values)) return
+    this.transaction(() => {
+      const moved = this.#all(`UPDATE lyntai_memory_node AS n SET standing = CASE WHEN ${inside} THEN @cue ELSE @standing END WHERE ${strays} RETURNING id`, values)
+      for (const { id } of moved) indexPairs(this.#db, id)
+    })
+  }
+
+  /** The kinds of a task that stand beside the items. */
+  besideKinds(taskKey: string): string[] {
+    const next = (after: string) => `SELECT MIN(entry_kind) FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey AND standing = 'beside'${after}`
+    return this.#all(`WITH RECURSIVE k(kind) AS (${next('')} UNION ALL SELECT (${next(' AND entry_kind > k.kind')}) FROM k WHERE k.kind IS NOT NULL)
+      SELECT kind FROM k WHERE kind IS NOT NULL`, { taskKey }).map((row) => row.kind)
+  }
+
+  /** Whether a task has other words to find these entries by. */
+  hasCues(taskKey: string, kind: string | undefined): boolean {
+    return this.#get(`SELECT 1 FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey AND standing = @cue LIMIT 1`,
+      { taskKey, cue: cueOf(this.standingOf(kind)) }) !== undefined
+  }
+
+  /** The values that `inQuestion` goes by. */
+  #about({ kind, cues }: About): { kind?: string; standing?: Standing } {
+    const standing = this.standingOf(kind)
+    return { kind, standing: cues ? cueOf(standing) : standing }
+  }
+
   /** Stores an entry, or refreshes the one held: what the write states replaces, what it leaves out stays. */
   keep(write: NodeWrite, held: number | undefined): number {
     const id = this.#keep(write, held)
@@ -175,7 +236,9 @@ export class Store {
       metadata: metadataText(write.metadata),
       now: timeText(write.now),
       stability: write.tick.stability,
-      entryKind: write.entryKind,
+      kind: write.kind,
+      standing: write.standing,
+      days: write.days?.join(' '),
       recheck: write.recheck,
       validFrom: timeText(write.validFrom),
       validFromIfUnset: timeText(write.validFromIfUnset),
@@ -186,9 +249,9 @@ export class Store {
       this.#run(`UPDATE lyntai_memory_node SET content_hash = content_hash || '#' || id
         WHERE engine = @engine AND task_key = @taskKey AND scope = @scope AND content_hash = @hash`, values)
       return this.#get(`INSERT INTO lyntai_memory_node (engine, task_key, scope, headline, content, content_hash, occurrence, grade,
-          metadata, created_at, written_at, last_recalled_position, stability, valid_from, valid_to, entry_kind, recheck)
+          metadata, created_at, written_at, last_recalled_position, stability, valid_from, valid_to, entry_kind, standing, days, recheck)
         VALUES (@engine, @taskKey, @scope, COALESCE(@headline, @derivedHeadline), @content, @hash, @occurrence, COALESCE(@grade, 1),
-          @metadata, @now, @now, ${position}, @stability, COALESCE(@validFrom, @validFromIfUnset), @validTo, @entryKind, @recheck)
+          @metadata, @now, @now, ${position}, @stability, COALESCE(@validFrom, @validFromIfUnset), @validTo, @kind, @standing, @days, @recheck)
         RETURNING id`, values)!.id
     }
     // an entry that was ended keeps the time it held
@@ -200,6 +263,7 @@ export class Store {
         grade = COALESCE(@grade, grade),
         metadata = COALESCE(@metadata, metadata),
         written_at = @now,
+        days = COALESCE(@days, days),
         valid_from = ${validFrom},
         valid_to = ${validTo},
         recheck = COALESCE(@recheck, recheck),
@@ -231,21 +295,15 @@ export class Store {
     return this.#all(`${select()} WHERE ${inTask} AND NOT ${inside}`, { taskKey, scope }).map(nodeOf)
   }
 
-  /** Which kinds of entry the task holds beside ordinary ones. */
-  kinds(taskKey: string): Set<string> {
-    return new Set(this.#all(`SELECT k.value AS kind FROM json_each('["feeling","self","dream","cue"]') k WHERE EXISTS (
-      SELECT 1 FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey AND entry_kind = k.value)`, { taskKey }).map((row) => row.kind))
-  }
-
   /** What the query matches, best first, with authoritative entries ahead; what was used last when there is no query. */
-  seed(taskKey: string, scope: string | undefined, query: string | undefined, limit: number, entryKind?: string): Seed[] {
-    const where = { taskKey, scope, limit, entryKind }
+  seed(taskKey: string, scope: string | undefined, query: string | undefined, limit: number, about: About = {}): Seed[] {
+    const where = { taskKey, scope, limit, ...this.#about(about) }
     const said = query?.trim()
     const hits = said ? this.#matching(said, where) : this.#best(undefined, latest, where)
     const found = new Set(hits.map((h) => h.id))
     const authoritative = [
       ...hits.filter((h) => h.grade === 2),
-      ...this.#all(`${select()} WHERE ${inTask} AND ${ofKind} AND n.grade = 2 ORDER BY ${latest} LIMIT @limit`, where)
+      ...this.#all(`${select()} WHERE ${inTask} AND ${inQuestion} AND n.grade = 2 ORDER BY ${latest} LIMIT @limit`, where)
         .filter((row) => !found.has(row.id))
         .map((row) => ({ ...row, matched: 0 })),
     ]
@@ -256,7 +314,7 @@ export class Store {
 
   #matching(said: string, where: Row): Row[] {
     const words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256)
-    const index = indexOf(where.entryKind)
+    const index = indexOf(where.standing)
     const any = (terms: string[]) => terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(' OR ')
     const matches = [...(words.length > 0 ? ['fts'] : []), ...(pairs.length > 0 ? ['pairs'] : [])]
       .map((part) => `SELECT rowid AS id, rank AS score FROM ${index}_${part} WHERE ${index}_${part} MATCH @${part}`)
@@ -276,19 +334,19 @@ export class Store {
   #best(found: string | undefined, order: string, values: Row): Row[] {
     const from = found ? 'f.score FROM found f CROSS JOIN lyntai_memory_node n ON n.id = f.id' : '0 AS score FROM lyntai_memory_node n'
     // first which, and only then what is told of them, since that takes a look at every tie
-    const of = (grade: string) => `SELECT * FROM (SELECT n.id, ${from} WHERE ${inTask} AND ${ofKind} AND n.grade ${grade} 2 ORDER BY score, ${order} LIMIT @limit)`
+    const of = (grade: string) => `SELECT * FROM (SELECT n.id, ${from} WHERE ${inTask} AND ${inQuestion} AND n.grade ${grade} 2 ORDER BY score, ${order} LIMIT @limit)`
     return this.#all(`WITH ${found ? `found AS MATERIALIZED (${found}), ` : ''}page AS (${of('=')} UNION ALL ${of('<>')})
       ${select('page JOIN lyntai_memory_node n ON n.id = page.id', ', page.score')} ORDER BY page.score, ${order}`, values)
   }
 
-  /** What entries of a kind the entries are tied to in their task, one tie of each kind to each neighbour, the strongest first. */
-  neighbours(ids: number[], taskKey: string, limits: { kinds?: string[]; without?: string[]; perKind: number; total: number; entryKind?: string }): Neighbour[] {
+  /** The entries among the items, or `of` one kind, that these are tied to in their task, one tie of each kind to each, the strongest first. */
+  neighbours(ids: number[], taskKey: string, limits: { kinds?: string[]; without?: string[]; perKind: number; total: number; of?: string }): Neighbour[] {
     return this.#all(`SELECT ${columns}, x.from_id, x.kind, x.weight, p.position - x.strengthened_position AS tie_age
       FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY weight DESC, to_id DESC) AS kind_place
             FROM (SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.to_id, e.kind ORDER BY e.weight DESC, e.from_id DESC) AS pair_place
                   FROM lyntai_memory_edge e CROSS JOIN lyntai_memory_node t ON t.id = e.to_id
                   WHERE e.from_id IN (SELECT value FROM json_each(@ids)) AND e.to_id NOT IN (SELECT value FROM json_each(@ids))
-                    AND t.engine = @engine AND t.task_key = @taskKey AND t.entry_kind IS @entryKind
+                    AND t.engine = @engine AND t.task_key = @taskKey AND CASE WHEN @of IS NULL THEN t.standing IS NULL ELSE t.entry_kind = @of END
                     AND (@kinds IS NULL OR e.kind IN (SELECT value FROM json_each(@kinds)))
                     AND e.kind NOT IN (SELECT value FROM json_each(@without)))
             WHERE pair_place = 1) x
@@ -300,8 +358,8 @@ export class Store {
       without: JSON.stringify(limits.without ?? []),
       perKind: limits.perKind,
       total: limits.total,
-      entryKind: limits.entryKind,
-    }).map((row) => ({ ...nodeOf(row), from: row.from_id, kind: row.kind, weight: row.weight, tieAge: row.tie_age }))
+      of: limits.of,
+    }).map((row) => ({ ...nodeOf(row), from: row.from_id, tie: row.kind, weight: row.weight, tieAge: row.tie_age }))
   }
 
   /** The ties among these entries, but for the kinds left out. */
@@ -344,14 +402,14 @@ export class Store {
 
   /** The entries that belong to something: those that name a story, and those tied by these kinds. */
   belonging(taskKey: string, kinds: string[]): Outline[] {
-    return this.#outlines(`COALESCE(n.entry_kind, 'feeling') = 'feeling' AND n.id IN (
+    return this.#outlines(`NOT ${inside} AND n.entry_kind IS NOT 'dream' AND n.id IN (
       SELECT node_id FROM lyntai_memory_node_meta WHERE key IN ('said.story', 'story', 'moment.at')
       UNION SELECT from_id FROM lyntai_memory_edge WHERE kind IN (SELECT value FROM json_each(@kinds)))`, { taskKey, kinds: JSON.stringify(kinds) })
   }
 
-  /** The ordinary entries that hold at a time. */
-  holding(taskKey: string, scope: string | undefined, at: Date): Outline[] {
-    return this.#outlines(`n.entry_kind IS NULL AND (n.valid_from IS NULL OR n.valid_from <= @at) AND (n.valid_to IS NULL OR n.valid_to > @at)
+  /** The entries that hold at a time, but those dreams wrote: those among the items, or `all`. */
+  holding(taskKey: string, scope: string | undefined, at: Date, all: boolean): Outline[] {
+    return this.#outlines(`${all ? `NOT ${inside}` : 'n.standing IS NULL'} AND n.entry_kind IS NOT 'dream' AND (n.valid_from IS NULL OR n.valid_from <= @at) AND (n.valid_to IS NULL OR n.valid_to > @at)
       AND (n.superseded_at IS NULL OR n.superseded_at > @at)`, { taskKey, scope, at: timeText(at) })
   }
 
@@ -371,15 +429,15 @@ export class Store {
   }
 
   /** Replaces the other wordings an entry is found by. Gives the new ones, or nothing when they are the same as before. */
-  keepCues(entry: Identity & { id: number }, wordings: string[], now: Date): { id: number; content: string }[] {
-    const { id, taskKey, scope } = entry
-    const held = this.#all(`SELECT n.id, n.content FROM lyntai_memory_node n WHERE ${inTask} AND n.entry_kind = 'cue' AND n.occurrence GLOB @of ORDER BY n.id`,
-      { taskKey, scope, of: `cue/${id}/*` })
+  keepCues(entry: Identity & { id: number; standing?: Standing }, wordings: string[], now: Date): { id: number; content: string }[] {
+    const { id, taskKey, scope, kind } = entry, standing = cueOf(entry.standing)
+    const held = this.#all(`SELECT n.id, n.content FROM lyntai_memory_node n WHERE ${inTask} AND n.standing = @standing AND n.occurrence GLOB @of ORDER BY n.id`,
+      { taskKey, scope, standing, of: `cue/${id}/*` })
     if (held.map((h) => h.content).join('\0') === wordings.join('\0')) return []
     this.remove(held.map((h) => h.id))
     return wordings.map((content, i) => ({
       content,
-      id: this.keep({ taskKey, scope, content, entryKind: 'cue', occurrence: `cue/${id}/${i}`, derivedHeadline: '', now, tick: { advance: 0, stability: 1 } }, undefined),
+      id: this.keep({ taskKey, scope, content, kind, standing, occurrence: `cue/${id}/${i}`, derivedHeadline: '', now, tick: { advance: 0, stability: 1 } }, undefined),
     }))
   }
 
@@ -389,7 +447,7 @@ export class Store {
       `COALESCE(json_extract(n.metadata, '$."said.${name}"'), json_extract(n.metadata, '$."moment.${name}"'), json_extract(n.metadata, '$.${plain}'))`
     return this.#all(`SELECT n.scope, ${said('source', 'source')} AS source, COUNT(*) AS entries,
         MAX(COALESCE(julianday(${said('at', 'at')}), julianday(n.created_at))) AS latest
-      FROM lyntai_memory_node n WHERE ${inTask} AND n.entry_kind IS NULL AND (n.valid_to IS NULL OR n.valid_to > @now)
+      FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NULL AND (n.valid_to IS NULL OR n.valid_to > @now)
         AND (n.superseded_at IS NULL OR n.superseded_at > @now) GROUP BY 1, 2 ORDER BY 4 DESC`, { taskKey, scope, now: timeText(now) })
       .map((row) => ({ scope: row.scope, source: row.source ?? undefined, entries: row.entries, latest: new Date(Math.round((row.latest - 2440587.5) * 86_400_000)) }))
   }
@@ -397,13 +455,19 @@ export class Store {
   /** What the dreams of a direction have read, a list for each. */
   readBy(taskKey: string, direction: string): number[][] {
     return this.#all(`SELECT json_extract(metadata, '$."dream.read"') AS read FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey
-      AND entry_kind = 'dreaming' AND content = @direction`, { taskKey, direction }).map((row) => listIn(row.read))
+      AND standing = 'dreaming' AND content = @direction`, { taskKey, direction }).map((row) => listIn(row.read))
+  }
+
+  /** What the dreams of a direction wrote among the items, which is nothing new to the next of them. */
+  writtenFor(taskKey: string, direction: string): number[] {
+    return this.#all(`SELECT n.id FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
+      WHERE m.key = 'dream.direction' AND m.value = @direction AND n.engine = @engine AND n.task_key = @taskKey AND n.standing IS NULL`, { taskKey, direction }).map((row) => row.id)
   }
 
   /** What one dream wrote. */
   writtenBy(dream: number): Node[] {
     return this.#all(`${select()} JOIN lyntai_memory_node_meta m ON m.node_id = n.id AND m.key = 'dream.id' AND m.value = @dream
-      WHERE n.engine = @engine AND n.entry_kind = 'dream'`, { dream: String(dream) }).map(nodeOf)
+      WHERE n.engine = @engine`, { dream: String(dream) }).map(nodeOf)
   }
 
   /** Lets an entry hold again that another had replaced. */
@@ -420,13 +484,13 @@ export class Store {
     this.#run('DELETE FROM lyntai_memory_edge WHERE kind = @kind AND ((from_id = @a AND to_id = @b) OR (from_id = @b AND to_id = @a))', { a, b, kind })
   }
 
-  /** The ordinary entry written before this one: in the same scope, or anywhere in the task with the same value under a metadata key. */
+  /** The entry among the items that was written before this one: in the same scope, or anywhere in the task with the same value under a metadata key. */
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined {
     // every write asks this, so each form ends in the index it goes by
     const latest = 'scope' in by
       ? 'FROM lyntai_memory_node n WHERE n.scope = @scope AND n.id < @id'
       : 'FROM lyntai_memory_node_meta m CROSS JOIN lyntai_memory_node n ON n.id = m.node_id WHERE m.key = @key AND m.value = @value AND m.node_id < @id'
-    return this.#get(`SELECT n.id ${latest} AND n.engine = @engine AND n.task_key = @taskKey AND n.entry_kind IS NULL
+    return this.#get(`SELECT n.id ${latest} AND n.engine = @engine AND n.task_key = @taskKey AND n.standing IS NULL
       ORDER BY ${'scope' in by ? 'n.id' : 'm.node_id'} DESC LIMIT 1`, { id, taskKey, ...by })?.id
   }
 
@@ -455,32 +519,41 @@ export class Store {
       WHERE id = @id AND engine = @engine AND ended_reason IS NULL`, { id, reason, at: timeText(at) }) > 0
   }
 
-  /** Deletes a scope, or a whole task, and takes the words out of the index as well. */
-  forget(taskKey: string, scope: string | undefined): number {
-    // what a dream wrote of it, in whatever scope, holds its words as well
-    const which = `((${inTask}) OR (n.entry_kind = 'dream' AND n.id IN (SELECT e.from_id FROM lyntai_memory_edge e WHERE e.kind = 'comes-from'
-      AND e.to_id IN (SELECT n.id FROM lyntai_memory_node n WHERE ${inTask}))))`
-    const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND NOT ${inside}`, { taskKey, scope })!
-    const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, { taskKey, scope })
+  /** Deletes some entries, a scope, or a whole task, and takes the words out of the index as well. */
+  forget(taskKey: string, scope: string | undefined, ids?: number[]): number {
+    const values = { taskKey, scope, ids: ids && JSON.stringify(ids) }
+    const named = `(${inTask} AND (@ids IS NULL OR (NOT ${inside} AND n.id IN (SELECT value FROM json_each(@ids)))))`
+    // what a dream wrote of it, in whatever scope, holds its words as well; but what was put in the place of an entry stays without it
+    const which = `(${named} OR (${dreamt} AND n.id IN (SELECT e.from_id FROM lyntai_memory_edge e WHERE e.kind = 'comes-from'
+      AND e.to_id IN (SELECT n.id FROM lyntai_memory_node n WHERE ${named}))
+      AND (@ids IS NULL OR NOT EXISTS (SELECT 1 FROM lyntai_memory_node o WHERE o.superseded_by = n.id AND o.id IN (SELECT value FROM json_each(@ids))))))`
+    const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND NOT ${inside}`, values)!
+    const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
+    if (ids) this.#dropCues(taskKey)
     for (const index of removed > 0 ? ['node_fts', 'node_pairs', 'beside_fts', 'beside_pairs'].map((name) => `lyntai_memory_${name}`) : []) {
       this.#run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`, {})
     }
     return entries
   }
 
-  /** Deletes what is older than so many of its own stabilities, or was last written before a date. */
-  prune(taskKey: string, scope: string | undefined, pastAge: number, before: Date | undefined): number {
-    const pruned = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${inTask} AND n.grade <> 2 AND n.entry_kind IS NULL
-        AND (n.recheck IS NULL OR n.recheck NOT LIKE 'open-matter%')
+  /** Deletes what has faded, or was last written before a date. */
+  prune(taskKey: string, scope: string | undefined, hasFaded: (node: Node) => boolean, before: Date | undefined): number {
+    const pruned = this.#all(`${select(undefined, ', COALESCE(n.written_at, n.created_at) < @before AS old')}
+        WHERE ${inTask} AND n.grade <> 2 AND n.standing IS NULL AND (n.recheck IS NULL OR n.recheck NOT LIKE 'open-matter%')
         AND NOT EXISTS (SELECT 1 FROM lyntai_memory_edge s WHERE s.to_id = n.id AND s.kind = 'comes-from')
-        AND n.superseded_at IS NULL AND n.valid_to IS NULL AND n.ended_reason IS NULL
-        AND ((${position} - n.last_recalled_position) / n.stability > @pastAge OR COALESCE(n.written_at, n.created_at) < @before)`,
-    { taskKey, scope, pastAge, before: timeText(before) })
-    if (pruned > 0) {
-      this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${inTask} AND n.entry_kind = 'cue'
-        AND NOT EXISTS (SELECT 1 FROM lyntai_memory_node o WHERE o.id = CAST(substr(n.occurrence, 5) AS INTEGER))`, { taskKey, scope })
+        AND n.superseded_at IS NULL AND n.valid_to IS NULL AND n.ended_reason IS NULL`, { taskKey, scope, before: timeText(before) })
+      .filter((row) => row.old === 1 || hasFaded(nodeOf(row))).map((row) => row.id)
+    if (pruned.length > 0) {
+      this.remove(pruned)
+      this.#dropCues(taskKey)
     }
-    return pruned
+    return pruned.length
+  }
+
+  /** Deletes the other words of entries that are gone. */
+  #dropCues(taskKey: string): void {
+    this.#run(`DELETE FROM lyntai_memory_node AS n WHERE n.engine = @engine AND n.task_key = @taskKey AND n.standing IN ('cue', 'beside-cue')
+      AND NOT EXISTS (SELECT 1 FROM lyntai_memory_node o WHERE o.id = CAST(substr(n.occurrence, 5) AS INTEGER))`, { taskKey })
   }
 
   counts(taskKey: string, scope: string | undefined): { links: number; subjects: number } {
@@ -497,10 +570,10 @@ export class Store {
   }
 
   /** The entries nearest in meaning, the nearest first, each with its cosine. */
-  nearest(vector: Float32Array, model: string, taskKey: string, scope: string | undefined, limit: number, entryKind?: string): { id: number; score: number }[] {
+  nearest(vector: Float32Array, model: string, taskKey: string, scope: string | undefined, limit: number, about: About = {}): { id: number; score: number }[] {
     const cosine = cosineTo(vector)
     const rows = this.#prepare(`SELECT v.node_id AS id, v.vector FROM lyntai_memory_vector v JOIN lyntai_memory_node n ON n.id = v.node_id
-      WHERE ${inTask} AND ${ofKind} AND v.model = @model`).iterate(this.#bound({ taskKey, scope, model, entryKind }))
+      WHERE ${inTask} AND ${inQuestion} AND v.model = @model`).iterate(this.#bound({ taskKey, scope, model, ...this.#about(about) }))
     return Array.from(rows, (row) => ({ id: row.id as number, score: cosine(row.vector as Uint8Array) }))
       .sort((a, b) => b.score - a.score || b.id - a.id)
       .slice(0, limit)
@@ -510,7 +583,7 @@ export class Store {
   unembedded(model: string, taskKey: string | undefined, after: number, limit: number): { id: number; content: string }[] {
     return this.#all(`SELECT n.id, n.content FROM lyntai_memory_node n LEFT JOIN lyntai_memory_vector v ON v.node_id = n.id AND v.model = @model
       WHERE n.engine = @engine AND (@taskKey IS NULL OR n.task_key = @taskKey) AND v.node_id IS NULL AND n.id > @after
-        AND n.entry_kind IS NOT 'dreaming'
+        AND n.standing IS NOT 'dreaming'
       ORDER BY n.id LIMIT @limit`, { model, taskKey, after, limit }) as { id: number; content: string }[]
   }
 
@@ -563,8 +636,12 @@ export class Store {
 const select = (from = 'lyntai_memory_node n', more = ''): string =>
   `SELECT ${columns}${more} FROM ${from} JOIN lyntai_memory_position p ON p.engine = n.engine`
 
-const hashOf = ({ content, occurrence }: Identity): string =>
-  occurrence === undefined ? sha256(content) : `${sha256(content)}:${sha256(occurrence)}`
+/** The .NET library's key of an entry, and one more part for the kind it does not know. */
+const hashOf = ({ content, occurrence, kind }: Identity): string =>
+  [sha256(content), ...(occurrence === undefined && kind === undefined ? [] : [occurrence === undefined ? '' : sha256(occurrence)]),
+    ...(kind === undefined ? [] : [sha256(kind)])].join(':')
+
+const cueOf = (standing: Standing | undefined): Standing => (standing === 'beside' ? 'beside-cue' : 'cue')
 
 function cosineTo(query: Float32Array): (stored: Uint8Array) => number {
   const length = Math.sqrt(query.reduce((sum, x) => sum + x * x, 0))
@@ -610,7 +687,9 @@ function nodeOf(row: Row): Node {
     strengthAge: row.strength_age,
     validity: validityOf(row),
     revision: row.revision,
-    entryKind: row.entry_kind ?? undefined,
+    kind: row.entry_kind ?? undefined,
+    standing: row.standing ?? undefined,
+    days: row.days?.split(' '),
     recheck: row.recheck ?? undefined,
     raised: timeOf(row.confirmed_at),
     written: timeOf(row.created_at)!,

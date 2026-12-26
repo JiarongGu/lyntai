@@ -2,9 +2,8 @@
 // what makes the memory better. What it hands back is checked by a call of its own against the words it came from. The recipe is that of
 // the .NET library's dreaming sample, by its defaults, and so is most of the wording.
 
-import { changedOf } from './items.ts'
+import { changedOf, wantedBy, whenOf } from './items.ts'
 import { dayOf, followUpIn, saidIn } from './notes.ts'
-import { whenOf } from './retrace.ts'
 import type { Node, Store } from './store.ts'
 import type { Ask, DreamFinding, DreamOptions } from './types.ts'
 
@@ -25,10 +24,12 @@ export interface Reading {
 
 /** What to read next: from the newest end of what is unread and from the oldest in turn, so that neither waits for the other. */
 export function nextReading(store: Store, options: DreamOptions, now: Date): Reading {
-  const { taskKey, scope, direction = 'default', entries = 40, characters = 32_000 } = options
-  const before = store.readBy(taskKey, direction), known = new Set(before.flat())
+  const { taskKey, scope, direction = 'default', where, entries = 40, characters = 32_000 } = options
+  const before = store.readBy(taskKey, direction), known = new Set([...before.flat(), ...store.writtenFor(taskKey, direction)])
   const newest = (options.end ?? (before.length % 2 === 0 ? 'newest' : 'oldest')) === 'newest'
-  const order = store.holding(taskKey, scope, now).filter((e) => e.text.length + overhead <= characters)
+  const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters)
+  const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
+  const order = held.filter((e) => !wanted || wanted.has(e.id))
     .map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id)
   const readable = new Set(order), unread = order.filter((id) => !known.has(id))
   if (newest) unread.reverse()
@@ -53,7 +54,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   function around(id: number): number[] {
     const found = new Map<number, number>(), add = (other: number, weight: number) => found.set(other, (found.get(other) ?? 0) + weight)
     for (const s of store.seed(taskKey, scope, rows.get(id)!.content, 50)) if (s.matched) add(s.id, s.relevance)
-    for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, ties[t.kind] ?? 1)
+    for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, ties[t.tie] ?? 1)
     return [...found].filter(([other]) => readable.has(other) && other !== id).sort((a, b) => b[1] - a[1]).map(([other]) => other)
   }
 
@@ -61,8 +62,8 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   const dreams: Reading['rows'] = []
   function reopen(id: number): void {
     const beside = [id, ...near(id).filter((other) => known.has(other)).slice(0, nearestToEach)]
-    const candidates = [...store.neighbours(beside, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, entryKind: 'dream' }),
-      ...store.seed(taskKey, scope, rows.get(id)!.content, 10, 'dream').filter((s) => s.matched)]
+    const candidates = [...store.neighbours(beside, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, of: 'dream' }),
+      ...store.seed(taskKey, scope, rows.get(id)!.content, 10, { kind: 'dream' }).filter((s) => s.matched)]
     for (const dream of new Map(candidates.map((d) => [d.id, d])).values()) {
       if (dreams.length >= Math.max(1, Math.floor(entries / entriesPerDream))) return
       const sources = store.sources([dream.id]).get(dream.id) ?? [], from = sources.map((s) => s.id)
@@ -135,8 +136,8 @@ export function dreamPrompt({ rows }: Reading, wants: string | undefined): { sys
 }
 
 const told = (node: Node) => {
-  const { by, story, felt } = saidIn(node.metadata)
-  return { date: dayOf(whenOf(node)), by, story, felt, text: node.content }
+  const { by, story, note } = saidIn(node.metadata)
+  return { date: dayOf(whenOf(node)), by, kind: node.kind, story, note, text: node.content }
 }
 
 /** The findings in an answer, each resting on entries that were read. What does not hold together is left out. */
@@ -159,19 +160,19 @@ export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
     if (!words || from.includes(undefined) || (raw.replaces && !replaced?.from)) continue
     const ids = [...new Set([...from, replaced].flatMap((r) => (r ? r.from ?? [r.node.id] : [])))]
     if (new Set(ids.map((id) => rows.find((r) => r.node.id === id)?.node.content)).size > 1) {
-      found.push({ kind: 'entry', text: words, from: ids, ...(replaced ? { replaces: replaced.node.id } : {}) })
+      found.push({ what: 'entry', text: words, from: ids, ...(replaced ? { replaces: replaced.node.id } : {}) })
     }
   }
   for (const { text: said, older, newer } of corrections) {
     const words = text(said), two = pair(older, newer)
     if (words && two && whenOf(two[0].node) <= whenOf(two[1].node) && correctable(two[0].node)) {
-      found.push({ kind: 'correction', text: words, from: two.map((r) => r.node.id) })
+      found.push({ what: 'correction', text: words, from: two.map((r) => r.node.id) })
     }
   }
   for (const { text: said, use, between } of links) {
     const words = text(said), advice = text(use), two = Array.isArray(between) && between.length === 2 ? pair(between[0], between[1]) : undefined
     if (words && advice && two && !two[0].linked.includes(two[1].node.id)) {
-      found.push({ kind: 'link', text: `${words}\n→ ${advice}`, from: two.map((r) => r.node.id) })
+      found.push({ what: 'link', text: `${words}\n→ ${advice}`, from: two.map((r) => r.node.id) })
     }
   }
   return found.filter((f, i) => found.findIndex((other) => other.text === f.text) === i)
@@ -190,9 +191,9 @@ Use only the records of that id, and never trust the proposed text.
   occasions, what a record asked, approved or decided for one, and treating two mentions as one event, place, person or item when no
   record says they are. A lesson from what happened or was asked on separate occasions is not that, nor is advice to find out.
 - supported: true only if the records together say or plainly show every statement of the text. Leaving details out is no fault.
-kind "link": what follows "→" is advice, not a claim. Judge only what it takes for granted. Lack of support for advice or for a possible
+what "link": what follows "→" is advice, not a claim. Judge only what it takes for granted. Lack of support for advice or for a possible
 connection is no fault.
-kind "correction": the first record is set aside whole for the second. supported is true only if both are about the very same thing, the
+what "correction": the first record is set aside whole for the second. supported is true only if both are about the very same thing, the
 first no longer holds after the second, and it says nothing that may still hold and is missing from the second.`
 
 /**
@@ -200,9 +201,9 @@ first no longer holds after the second, and it says nothing that may still hold 
  * is one without a verdict; an entry that says more than they do is a hunch. A link alone costs no call.
  */
 export async function checked(ask: Ask, findings: DreamFinding[], { rows }: Reading, characters: number): Promise<DreamFinding[]> {
-  if (!findings.some((f) => f.kind !== 'link')) return findings
+  if (!findings.some((f) => f.what !== 'link')) return findings
   const nodes = new Map(rows.map((r) => [r.node.id, r.node]))
-  const lines = findings.map(({ kind, text, from }, i) => JSON.stringify({ id: i + 1, kind, text, records: from.map((id) => told(nodes.get(id)!)) }))
+  const lines = findings.map(({ what, text, from }, i) => JSON.stringify({ id: i + 1, what, text, records: from.map((id) => told(nodes.get(id)!)) }))
   const batches: string[][] = [[]]
   for (const line of lines) {
     if (batches.at(-1)!.length > 0 && batches.at(-1)!.join('\n').length + line.length > characters) batches.push([])
@@ -216,8 +217,8 @@ export async function checked(ask: Ask, findings: DreamFinding[], { rows }: Read
   }
   return findings.flatMap((finding, i) => {
     const { contradicts, misattributed, supported } = verdicts.get(i + 1) ?? {}
-    if (finding.kind === 'link') return contradicts === true || misattributed === true ? [] : [finding]
-    if (contradicts !== false || misattributed !== false || (finding.kind === 'correction' && supported !== true)) return []
+    if (finding.what === 'link') return contradicts === true || misattributed === true ? [] : [finding]
+    if (contradicts !== false || misattributed !== false || (finding.what === 'correction' && supported !== true)) return []
     return [supported === true ? finding : { ...finding, hunch: true as const }]
   })
 }

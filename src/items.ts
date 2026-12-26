@@ -1,43 +1,64 @@
 // An entry as it is told to the application.
 
-import { retrievability } from './decay.ts'
-import { followUpIn, listIn, saidIn, statedIn, theirsIn } from './notes.ts'
+import { dayOf, followUpIn, listIn, saidIn, statedIn, theirsIn } from './notes.ts'
 import type { Node, Store } from './store.ts'
-import type { DreamFinding, MemoryItem, Reach, Reading, Validity } from './types.ts'
+import type { DreamFinding, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
 const headlineLength = 120
-/** On how many separate days somebody has to have found something of themselves before it counts. The number is Ombre-Brain's. */
-const daysToCount = 3
 
-export const isCandidate = (node: Node): boolean => daysSeen(node).length < daysToCount
-const daysSeen = (node: Node): string[] => node.metadata?.['self.seen']?.split(' ') ?? []
-
-export const remembered = (node: Node): number => (node.grade === 'authoritative' ? 1 : retrievability(node))
-
-export function itemOf(node: Node, { full, relevance = 0, reach }: { full: boolean; relevance?: number; reach?: Reach }): MemoryItem {
+/** What is known of an entry, for the application to go by. */
+export function entryOf(node: Node): MemoryEntry {
   const { metadata = {}, validity } = node
   const followUp = validity?.supersededBy === undefined && validity?.endedReason === undefined ? followUpIn(node.recheck) : undefined
+  const dreamt = metadata['dream.id']
   return {
     id: node.id,
     headline: node.headline,
-    content: full || node.grade === 'authoritative' ? node.content : undefined,
+    content: node.content,
     grade: node.grade,
-    relevance,
-    retrievability: remembered(node),
-    degree: node.degree,
+    kind: node.kind,
     metadata: theirsIn(node.metadata),
-    occurrence: node.entryKind === 'dream' ? undefined : statedIn(node.occurrence),
+    occurrence: dreamt === undefined ? statedIn(node.occurrence) : undefined,
     scope: node.scope,
     written: node.written,
+    days: daysOf(node),
     ...saidIn(node.metadata),
-    kind: node.entryKind as MemoryItem['kind'],
     followUp: followUp && { ...followUp, raised: node.raised },
-    ...(node.entryKind === 'self' ? { seen: daysSeen(node), candidate: isCandidate(node) || undefined } : {}),
-    dream: metadata['dream.id'] === undefined ? undefined
-      : { id: Number(metadata['dream.id']), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['kind'], hunch: metadata['dream.hunch'] === undefined ? undefined : true },
+    dream: dreamt === undefined ? undefined
+      : { id: Number(dreamt), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['what'], hunch: metadata['dream.hunch'] === undefined ? undefined : true },
     validity,
     revision: node.revision,
-    reach,
+  }
+}
+
+export interface Telling {
+  full: boolean
+  relevance?: number
+  reach?: Reach
+}
+
+export const itemOf = (node: Node, retrievability: number, { full, relevance = 0, reach }: Telling): MemoryItem => ({
+  ...entryOf(node),
+  content: full || node.grade === 'authoritative' ? node.content : undefined,
+  relevance,
+  retrievability,
+  degree: node.degree,
+  reach,
+})
+
+/** When it was said, or written where nobody says. */
+export const whenOf = (node: Pick<Node, 'metadata' | 'written'>): Date => saidIn(node.metadata).at ?? node.written
+
+/** The days it came up. An entry of the .NET library has none noted, and then it is the one it was said. */
+export const daysOf = (node: Node): string[] => node.days ?? [dayOf(whenOf(node))]
+
+/** Whether an entry is one the application wants, asked once of each. */
+export function wantedBy(where: Where | undefined): (node: Node) => boolean {
+  const known = new Map<number, boolean>()
+  return (node) => {
+    if (!where) return true
+    if (!known.has(node.id)) known.set(node.id, where(entryOf(node)))
+    return known.get(node.id)!
   }
 }
 

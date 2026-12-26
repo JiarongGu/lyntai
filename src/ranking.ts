@@ -12,8 +12,8 @@ export interface Candidate {
   places: number[]
 }
 
-/** Best first. `ages` is whether being fresh, and being close to what matched, count too. */
-export function rank<T extends Candidate>(candidates: T[], ages: boolean): T[] {
+/** Best first. `ages` is whether being fresh, and being close to what matched, count too; `weight` multiplies what all of it comes to. */
+export function rank<T extends Candidate>(candidates: T[], ages: boolean, weight: (candidate: T) => number): T[] {
   const matched = candidates.some((c) => c.places.length > 0)
   const relevance = placesOf(candidates.map((c) => -c.relevance))
   const fresh = placesOf(candidates.map((c) => -c.retrievability))
@@ -22,7 +22,7 @@ export function rank<T extends Candidate>(candidates: T[], ages: boolean): T[] {
   return candidates
     .map((candidate, i) => {
       const found = matched ? candidate.places.reduce((sum, place) => sum + vote(place), 0) : vote(relevance[i]!)
-      return { candidate, score: ages ? found + vote(fresh[i]!) + vote(near[i]!) : found }
+      return { candidate, score: (ages ? found + vote(fresh[i]!) + vote(near[i]!) : found) * weight(candidate) }
     })
     .sort((a, b) => b.score - a.score || b.candidate.id - a.candidate.id)
     .map((scored) => scored.candidate)
@@ -37,6 +37,7 @@ export const placesReserved = (authoritative: number, others: number, most: numb
 
 /** The place of each value, the lowest first. Equal values share a place, and the ones it would have filled stay empty. */
 export function placesOf(values: number[]): number[] {
-  const order = [...values].sort((a, b) => a - b)
-  return values.map((value) => order.indexOf(value) + 1)
+  const first = new Map<number, number>()
+  for (const [i, value] of [...values].sort((a, b) => a - b).entries()) if (!first.has(value)) first.set(value, i + 1)
+  return values.map((value) => first.get(value)!)
 }

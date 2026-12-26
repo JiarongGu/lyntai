@@ -1,12 +1,16 @@
 // Looking back on one thing that went on. Only what somebody stated makes a story: the name an entry gives, what it came from, what
 // replaced it, what was left open by it. What was merely written next to an entry, or found together with it, does not.
 
-import { followUpIn, saidIn } from './notes.ts'
+import { wantedBy, whenOf } from './items.ts'
+import { saidIn } from './notes.ts'
 import { narrow } from './search-terms.ts'
 import type { Node, Store } from './store.ts'
 import type { RetraceQuery, StoryName } from './types.ts'
 
-/** The first two are written for `from`, the last for what settles a follow-up. The others are in files of the .NET library's samples. */
+/**
+ * What holds a story together. The first two are written for `from`, the last for what settles a follow-up; `same-story` is for the
+ * application to state of two entries, and stands in files of the .NET library's samples, as the fourth does.
+ */
 const storyTies = ['comes-from', 'led-to', 'same-story', 'left-open-by', 'settles']
 /** From how many of the entries that match a topic it looks further. */
 const mostMatches = 20
@@ -19,26 +23,23 @@ export interface Told {
 
 const storyOf = (node: Pick<Node, 'metadata'>): string | undefined => saidIn(node.metadata).story
 
-/** When it was said, or written where nobody says. */
-export const whenOf = (node: Pick<Node, 'metadata' | 'written'>): Date => saidIn(node.metadata).at ?? node.written
-
 const inTime = (a: Node, b: Node): number => whenOf(a).getTime() - whenOf(b).getTime() || a.id - b.id
 
 /** The stories a topic or an entry belongs to, the best match's first. `alike` finds entries by meaning where no word matches. */
-export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, kinds = [] }: RetraceQuery, alike: () => number[]): Told[] {
-  const known = new Map<number, Node>()
-  /** Those of these entries that can be part of a story. */
+export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[]): Told[] {
+  const known = new Map<number, Node>(), wanted = wantedBy(where)
+  /** Those of these entries that can be part of a story: all but what dreams wrote beside it, and what the application does not want. */
   const load = (ids: Iterable<number>): Node[] => {
-    const wanted = [...new Set(ids)], missing = wanted.filter((i) => !known.has(i))
+    const all = [...new Set(ids)], missing = all.filter((i) => !known.has(i))
     if (missing.length > 0) for (const node of store.some(missing)) known.set(node.id, node)
-    return wanted.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.entryKind ?? 'feeling') === 'feeling')
+    return all.flatMap((i) => known.get(i) ?? []).filter((n) => n.taskKey === taskKey && (n.standing ?? 'beside') === 'beside' && n.kind !== 'dream' && wanted(n))
   }
   const tiesOf = (ids: number[]) => [...store.ties(ids, storyTies), ...store.versions(ids).map((v) => ({ ...v, kind: '' }))]
 
   /**
-   * All that belongs with these entries and to no other story: what they came from, what replaced any of it, the feelings and the
-   * follow-ups it led to. What else was made of it belongs only where it names the story, since it may be a summary of many; from an
-   * entry in no story, what was made of that very entry is all there is to go by.
+   * All that belongs with these entries and to no other story: what they came from, what replaced any of it, and what was made of it
+   * alone. What was made of other things as well may be a summary of many, and belongs only where it names the story; from an entry in no
+   * story, what was made of that very entry is all there is to go by.
    */
   function gather(start: Node[], name: string | undefined): Set<number> {
     const found = new Set<number>()
@@ -46,6 +47,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
       for (const at of frontier.keys()) found.add(at)
       const ties = tiesOf([...frontier.keys()]), next = new Map<number, boolean>()
       const nodes = new Map(load(ties.map((t) => t.other)).map((n) => [n.id, n]))
+      const sources = store.sources(ties.filter((t) => t.kind === 'led-to').map((t) => t.other))
       for (const { id: at, other, kind } of ties) {
         const node = nodes.get(other), whole = frontier.get(at)!, story = node && storyOf(node)
         if (!node || found.has(other)) continue
@@ -54,7 +56,8 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
           if (name === undefined && whole && kind === 'comes-from') found.add(other)
           continue
         }
-        if (kind === 'led-to' && (name !== undefined || !whole) && node.entryKind !== 'feeling' && !followUpIn(node.recheck)) continue
+        const alone = () => sources.get(other)?.every((s) => found.has(s.id))
+        if (kind === 'led-to' && story === undefined && (name !== undefined || !whole) && !alone()) continue
         next.set(other, next.get(other) || (kind === '' ? whole : kind !== 'comes-from'))
       }
       frontier = next
@@ -83,7 +86,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 
   const stories = new Map<string, { name?: string; ids: Set<number>; beyond: boolean }>()
   function open(at: number, beyond = false): void {
-    const node = load([at])[0] ?? store.some([at]).find((n) => n.taskKey === taskKey)
+    const node = load([at])[0] ?? store.some([at]).find((n) => n.taskKey === taskKey && wanted(n))
     if (!node) return
     const own = storyOf(node)
     const found = (own === undefined ? namesNear(node) : [own])
@@ -95,10 +98,10 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
   }
 
   const said = query.trim()
-  const matches = id !== undefined ? [id] : said && named(said).size > 0 ? said : matching(store, taskKey, said, alike)
+  const matches = id !== undefined ? [id] : said && named(said).size > 0 ? said : matching(store, taskKey, said, alike, (ids) => (where ? load(ids).map((n) => n.id) : ids))
   if (typeof matches === 'string') stories.set(`=${matches}`, { name: matches, ids: named(matches), beyond: false })
   else for (const at of matches) open(at)
-  if (kinds.length > 0) for (const { ids } of [...stories.values()]) for (const { other } of store.ties(ids, kinds)) open(other, true)
+  if (links.length > 0) for (const { ids } of [...stories.values()]) for (const { other } of store.ties(ids, links)) open(other, true)
 
   const hits = new Set(typeof matches === 'string' ? [] : matches)
   const told = [...stories.values()].map(({ name, ids, beyond }) => {
@@ -121,7 +124,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 }
 
 /** The entries a topic is about, the best match first, or the name of the story it names. */
-function matching(store: Store, taskKey: string, query: string, alike: () => number[]): number[] | string {
+function matching(store: Store, taskKey: string, query: string, alike: () => number[], wanted: (ids: number[]) => number[]): number[] | string {
   const topic = folded(query)
   if (topic === '') return []
   const entries = store.belonging(taskKey, storyTies).map((e) => ({ ...e, story: storyOf(e) }))
@@ -131,11 +134,11 @@ function matching(store: Store, taskKey: string, query: string, alike: () => num
   const found = entries.map((e) => ({ id: e.id, share: shareHeld(words, folded(`${e.story ?? ''}\n${e.text}`)) })).filter((e) => e.share > 0)
   if (found.length === 0) {
     const among = new Set(entries.map((e) => e.id))
-    return alike().filter((id) => among.has(id)).slice(0, 3)
+    return wanted(alike().filter((id) => among.has(id))).slice(0, 3)
   }
   // what holds one word of a topic is about something else where another entry holds the topic
   const least = found.reduce((most, f) => Math.max(most, f.share), 0) * 2 / 3
-  return found.filter((f) => f.share >= least).sort((a, b) => b.share - a.share || b.id - a.id).slice(0, mostMatches).map((f) => f.id)
+  return wanted(found.filter((f) => f.share >= least).sort((a, b) => b.share - a.share || b.id - a.id).map((f) => f.id)).slice(0, mostMatches)
 }
 
 const folded = (text: string): string => narrow(text).toLowerCase()

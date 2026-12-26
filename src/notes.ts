@@ -9,33 +9,36 @@ export const sha256 = (text: string): string => createHash('sha256').update(text
 type Metadata = Record<string, string>
 
 /** Keys of ours; those of the samples begin with `moment.`. */
-const ours = /^(?:said|moment|from|self|dream)\./
+const ours = /^(?:said|moment|from|dream)\./
 
 export interface Said {
   by?: string
   at?: Date
   source?: string
   story?: string
-  felt?: string
+  note?: string
 }
 
-/** Who said it, when, where, in what story. A sample named the story `story`, or `thread` when it had no other name for it. */
+/**
+ * Who said it, when, where, in what story. A sample named the story `story`, or `thread` when it had no other name for it, and what was
+ * felt was the one note it had.
+ */
 export function saidIn(metadata: Metadata = {}): Said {
-  const note = (name: string) => metadata[`said.${name}`] ?? metadata[`moment.${name}`]
+  const stated = (name: string) => metadata[`said.${name}`] ?? metadata[`moment.${name}`]
   return {
-    by: note('by'),
-    at: dateIn(note('at') ?? metadata.at),
-    source: note('source') ?? metadata.source,
-    story: note('story') ?? metadata.story ?? (metadata['moment.at'] === undefined ? undefined : metadata.thread),
-    felt: note('felt'),
+    by: stated('by'),
+    at: dateIn(stated('at') ?? metadata.at),
+    source: stated('source') ?? metadata.source,
+    story: stated('story') ?? metadata.story ?? (metadata['moment.at'] === undefined ? undefined : metadata.thread),
+    note: metadata['said.note'] ?? metadata['moment.felt'],
   }
 }
 
 /** The metadata to keep: what the write states replaces what is held, and what it leaves out stays. Nothing when it states none. */
 export function metadataOf(write: MemoryWrite, held: Metadata = {}, more: Metadata = {}): Metadata | undefined {
-  const { by, at, source, story, felt } = write
+  const { by, at, source, story, note } = write
   const stated = Object.fromEntries(Object.entries({
-    'said.by': by, 'said.at': at && exact(at), 'said.source': source, 'said.story': story, 'said.felt': felt, ...more,
+    'said.by': by, 'said.at': at && exact(at), 'said.source': source, 'said.story': story, 'said.note': note, ...more,
   }).filter(([, value]) => value !== undefined)) as Metadata
   if (!write.metadata && Object.keys(stated).length === 0) return undefined
   const kept = Object.entries(held).filter(([key]) => !write.metadata || ours.test(key))
@@ -52,25 +55,28 @@ const matter = 'open-matter'
 
 /**
  * Which happening a write is, where it does not say so itself. The same words by somebody else, at another time or in another story
- * are another one; what somebody finds themselves to be is one however often it is said.
+ * are another one.
  */
-export function occurrenceOf(write: MemoryWrite): string | undefined {
-  const { occurrence, kind, followUp, by, at, story, source = '' } = write
+export function occurrenceOf({ occurrence, followUp, by, at, story, source = '' }: MemoryWrite): string | undefined {
   if (followUp) return `${matter}/${occurrence ?? randomUUID()}`
-  if (kind === 'self') return `self/${occurrence ?? ''}`
+  if (occurrence !== undefined || (by === undefined && !at && story === undefined)) return occurrence
   // as the samples made it, so that a happening they kept is the same one when it is told again
   const ticks = at && (BigInt(at.getTime()) + 62135596800000n) * 10000n
-  const key = occurrence ?? (by === undefined && !at && story === undefined && !kind ? undefined
-    : sha256(`${ticks ?? ''}:${source.length}:${source}${story ?? ''}${by === undefined ? '' : `\n${by}`}`))
-  return kind ? `${kind}/${key}` : key
+  return sha256(`${ticks ?? ''}:${source.length}:${source}${story ?? ''}${by === undefined ? '' : `\n${by}`}`)
 }
 
-/** What a writer stated as the occurrence, without what sets our kinds apart from an ordinary entry in the same words. */
-export const statedIn = (occurrence: string | undefined): string | undefined =>
-  occurrence?.replace(/^(?:open-matter|self|feeling)\//, '') || undefined
+/** What a writer stated as the occurrence, without what sets a follow-up apart from an event told in the same words. */
+export const statedIn = (occurrence: string | undefined): string | undefined => occurrence?.replace(`${matter}/`, '')
 
 /** Marks an entry as one to come back to, from a day on. */
-export const markOf = (followUp: Date | true): string => (followUp === true ? matter : `${matter};from=${exact(followUp)}`)
+export const markOf = (followUp: string | Date | true): string =>
+  (followUp === true ? matter : `${matter};from=${exact(typeof followUp === 'string' ? startOfDay(followUp) : followUp)}`)
+
+function startOfDay(day: string): Date {
+  const [year, month, date] = day.split('-').map(Number), start = new Date(year!, month! - 1, date)
+  if (Number.isNaN(start.getTime()) || dayOf(start) !== day) throw new RangeError(`'${day}' is no day such as 2026-03-02`)
+  return start
+}
 
 /** From when on to come back to it; nothing where an entry is not one to come back to. */
 export function followUpIn(recheck: string | undefined): { from?: Date } | undefined {

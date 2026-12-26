@@ -68,14 +68,60 @@ give them a time limit of your own, or do not wait for it.
 | `dream`, `acceptDream`, `undoDream` | has a model put together what is new; writes what it found; takes that back |
 | `link` | ties two entries afterwards |
 | `end` | ends an entry nothing replaces, with the reason |
-| `forget` | deletes a scope or a task; once the file is closed, its words are nowhere in it |
+| `forget` | deletes some entries, a scope or a task; once the file is closed, their words are nowhere in it |
 | `prune` | deletes what has surely faded, or was last written before a date |
 | `sources` | where the entries come from, and how recent each source is |
 | `count`, `reindex`, `close` | |
 
+## One thing, and your use of it
+
+There is one thing in it: an entry, with ties to others, what it came from and when it held. A promise, a feeling, a recipe and an
+appointment are entries of a `kind` that you name. The first example is all that many applications need; each part below stands by
+itself. Where something is a matter of taste there is a default, and a value or a function in its place:
+
+| | when you say nothing | when you do |
+|---|---|---|
+| what a kind is | a word of yours; its entries are like any other | `beside`, and any function below, may go by it |
+| where a kind stands in a recall | among the `items`. What dreams write stands `beside` them, three at most, because the words it came from answered better | `beside: { feeling: 3, dream: false }` |
+| how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
+| what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` |
+| what is read | all that holds now | `where: (entry) => …`, in `recall`, `retrace`, `followUps` and `dream` |
+| when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
+
+`beside`, `fades` and `weight` are given to `openMemory`. A kind that stands beside the items takes no place from them and moves none:
+
+```js
+const memory = openMemory('companion.db', {
+  beside: { feeling: 3, trait: 0 },                        // three feelings go with what is found; traits only when asked for
+  fades: (entry) => (entry.kind === 'promise' ? 0 : 1),
+})
+const mei = { taskKey: 'mei', scope: 'chat' }
+
+const said = await memory.remember({ ...mei, content: 'I am afraid I will forget my lines.', by: 'Mei' })
+await memory.remember({ ...mei, kind: 'feeling', content: 'Her voice shook, and I wanted to stay.', by: 'Otto', from: [said.id] })
+await memory.remember({ ...mei, kind: 'trait', content: 'I promise too much when I am tired.' })
+
+const { items, beside } = await memory.recall({ taskKey: 'mei', query: 'forget my lines' })
+const sure = await memory.recall({ taskKey: 'mei', kind: 'trait', where: (entry) => entry.days.length >= 3 })
+```
+
+A notebook has other wishes, and never hears of feelings:
+
+```js
+const notes = openMemory('notes.db', { fades: 0, weight: (note) => (note.metadata?.pinned ? 2 : 1) })
+
+const beans = await notes.remember({ taskKey: 'notes', scope: 'garden', content: 'Beans: sow after the last frost.', metadata: { pinned: 'yes' } })
+await notes.remember({ taskKey: 'notes', scope: 'calendar', content: 'Dentist at nine.', followUp: '2026-03-09' })
+await notes.forget('notes', [beans.id])
+```
+
+Should what was felt strongly come first? Measured in the .NET library over 5,882 turns of conversation, how strongly something was said
+told no better than chance whether it was asked for later (an AUC of 0.474, where a guess has 0.5). So nothing here ranks by it. If it is
+otherwise with you, `weight` can.
+
 ## Looking back
 
-An entry can say who said it (`by`), when (`at`), where that can be read again (`source`), how it seemed to you (`felt`), in what
+An entry can say who said it (`by`), when (`at`), where that can be read again (`source`), what you want to add (`note`), in what
 `story` it belongs, and `from` which entries it came.
 
 ```js
@@ -87,34 +133,19 @@ const [play] = await memory.retrace({ taskKey: 'home', query: 'rehearsal' })   /
 play.items   // all three, in the order they happened, each in its own words
 ```
 
-- **Only what you state makes a story**: its name, `from`, `supersedes`, a follow-up and its outcome. What was merely written next to
-  it is what `wander` follows; when that comes upon an entry of a story, its `id` opens the rest.
+- **What belongs together is what you state**: the name of the story, `from`, `supersedes`, a follow-up and its outcome, and later a
+  `link` of kind `same-story`. What was made of one story alone is part of it; what was made of several is not. `where` narrows what you
+  are shown, `links: ['reminds-of']` goes on into other stories. What was merely written next to an entry is what `wander` follows; when
+  that comes upon an entry of a story, its `id` opens the rest.
 - **Words with `by`, `at` or `story` are a happening.** The same words by another, at another time or in another story are another
   entry; all the same, they are the one already there, so events can be told again.
 - **`changed` names what an entry came from and has since been corrected or ended.** Nothing else happens to it. Write it again with
   its `from` to say that it still holds.
 
-## Feelings, and what somebody finds themselves to be
-
-Both are a `kind` of their own. They take no place from a fact and move none.
-
-```js
-await memory.remember({ ...here, kind: 'feeling', content: 'My hands were wet all evening.', by: 'Mei', from: [asked.id] })
-const { items, feelings } = await memory.recall({ taskKey: 'home', query: 'forget my lines' })
-
-await memory.remember({ ...here, kind: 'self', content: 'I promise too much when I am tired.' })
-const known = (await memory.recall({ taskKey: 'home', kind: 'self' })).items.filter((i) => !i.candidate)
-```
-
-- **A feeling is for how to speak of something, not for what is so.** A recall brings the latest that go with what it found, apart
-  from the items. When it changes, write the new one from the same entry: `retrace` shows both, on their days.
-- **What somebody says of themselves is a `candidate` until it showed on three days**: said again in the same words, or `from`
-  entries of other days. A new wording that `supersedes` it has to show itself again, and the old one stays as history.
-
 ## Follow-ups
 
 ```js
-const book = await memory.remember({ ...here, content: 'Give Lin the book back.', followUp: new Date('2026-03-06') })
+const book = await memory.remember({ ...here, content: 'Give Lin the book back.', followUp: '2026-03-06' })
 
 for (const { id, content } of await memory.followUps({ taskKey: 'home' })) { /* bring it up */ await memory.raised(id, { taskKey: 'home' }) }
 
@@ -122,8 +153,9 @@ await memory.remember({ ...here, content: 'Lin has the book.', supersedes: [book
 // await memory.end(book.id, { taskKey: 'home', reason: 'Lin has a copy by now.' })                  // why it was let go
 ```
 
-It is open because somebody said so: nothing is read off the words or a feeling. `followUp: true` is due at any time. One that was
-brought up is left alone for `quietDays`; the three it takes by itself are a guess.
+- **It is open because you said so.** Nothing is read off the words: they did not tell what would be asked after when that was tried. Any kind of entry can be one. A day is a day by the clock of the computer; `true` is due at any time.
+- **Only you know whether it was brought up.** `raised` says so, and then it is left alone for `quietDays`: 3 when you say nothing, which
+  is a guess, a number of yours, or `(entry) => …` for each. `limit` is how many at once, 10 when you say nothing.
 
 ## Dreams
 
@@ -134,20 +166,25 @@ entries in one, a link between two, an entry that a later one overturned.
 for (;;) {
   const dream = await memory.dream({ taskKey: 'home', direction: 'person', wants: 'Only about Mei as a person: what she likes, what tires her.' })
   if (dream.read.length === 0) break
-  dream.found = dream.found.filter((finding) => finding.kind !== 'correction')   // look through it, now or tomorrow: it is plain data
+  dream.found = dream.found.filter((finding) => finding.what !== 'correction')   // look through it, now or tomorrow: it is plain data
   const { id } = await memory.acceptDream(dream)                                 // undoDream(id, { taskKey: 'home' }) takes it back
 }
-const { items: said, dreams } = await memory.recall({ taskKey: 'home', query: 'what tires Mei' })
+const { items: words, beside: dreams } = await memory.recall({ taskKey: 'home', query: 'what tires Mei' })
 ```
 
-- **The originals stay, and stand first.** What a dream wrote never takes a place among `items`: it comes beside them in `dreams`, with
-  the entries it is `from`. It is left out once one of those has changed. An accepted correction does end the older entry, as
-  `supersedes` would; leave those out, as above, to decide each yourself.
-- **You name the directions.** Each reads the memory for itself and puts its name on what it writes.
-- **One call reads one part**, 40 `entries` unless you say otherwise, and asks the model once or twice, the second time to check each
-  finding against the words it came from. What says more than they do is marked a `hunch`.
-- **It goes on where the last accepted dream stopped**, from the newest and the oldest end of what is unread in turn. One that was
-  not accepted, or failed, is read again; `acceptDream` with an empty `found` only notes what was read.
+| yours to say | when you say nothing |
+|---|---|
+| when | never by itself: it dreams when you call it |
+| who dreams, who checks: `ask`, `check` | the memory's own `ask`, for both. A finding that contradicts its sources is left out, one that says more than they do is a `hunch`. `check: false` saves the second call |
+| what for: `direction`, `wants` | `default`. A direction is a name of yours: each reads the memory for itself, and what it wrote carries it |
+| what is read: `where`, `scope`, `end`, `entries` | all that stands among the items, 40 at a time, from the newest and the oldest end of what is unread in turn, so that neither waits for the other |
+| what is kept | what you leave in `found`. Nothing is written before `acceptDream` |
+| what becomes of the originals: `originals` | `keep`: they stay, since a model leaves things out and nobody can tell which will matter. `replace`: the new entry takes their place, and they are history. `forget` then deletes them |
+
+- **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
+  `found` only notes what was read.
+- **What it wrote says so**: in `dream`, with the entries it is `from`. It is no longer told once one of those has changed. An accepted
+  correction ends the older entry, as `supersedes` would, but none that is authoritative or still to be followed up.
 - **It is no way to better answers.** Measured in the .NET library with four models, none answered better from dreams than from the
   originals. It is for the connections, and for saying a thing once.
 
@@ -178,13 +215,13 @@ Several processes can share it. A write waits up to five seconds for another's a
 Everything is in the one SQLite file. To back it up or move it, `close()` and copy it; while it is open the newest writes are in
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
 
-A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences,
-feelings and open matters its samples kept are known for what they are. Its dreams stay where they were and are not read.
+A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
+and open matters its samples kept are known for what they are, and what was felt is their `note`. Its dreams stay where they were and are not read.
 
 ## Thanks
 
-That a feeling is a trace and no task, and that what somebody finds of themselves counts after three separate days, is taken from
-[Ombre-Brain](https://github.com/P0luz/Ombre-Brain) (MIT).
+The use shown above for a companion, with feelings that are a trace and no task, and traits that count after three separate days, is taken
+from [Ombre-Brain](https://github.com/P0luz/Ombre-Brain) (MIT).
 
 ## License
 

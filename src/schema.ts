@@ -1,6 +1,12 @@
 import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn } from './search-terms.ts'
 
+/**
+ * Where an entry stands: among the items when there is none; `beside` them; as a `cue`, other words that one of either is found by; or as
+ * the record of a `dreaming`, which is in no index.
+ */
+export type Standing = 'beside' | 'cue' | 'beside-cue' | 'dreaming'
+
 /** The words of some of the entries, and the triggers that keep them. A file of the .NET library has these triggers for every entry. */
 const index = (name: string, holds: (row: string) => string): string => `
 CREATE VIRTUAL TABLE IF NOT EXISTS ${name}_fts USING fts5(
@@ -14,9 +20,9 @@ CREATE TRIGGER ${name}_ad AFTER DELETE ON lyntai_memory_node WHEN ${holds('old')
   INSERT INTO ${name}_fts(${name}_fts, rowid, headline, content) VALUES ('delete', old.id, old.headline, old.content);
 END;
 DROP TRIGGER IF EXISTS ${name}_au;
-CREATE TRIGGER ${name}_au AFTER UPDATE OF headline, content ON lyntai_memory_node WHEN ${holds('old')} BEGIN
-  INSERT INTO ${name}_fts(${name}_fts, rowid, headline, content) VALUES ('delete', old.id, old.headline, old.content);
-  INSERT INTO ${name}_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content);
+CREATE TRIGGER ${name}_au AFTER UPDATE OF headline, content, standing ON lyntai_memory_node BEGIN
+  INSERT INTO ${name}_fts(${name}_fts, rowid, headline, content) SELECT 'delete', old.id, old.headline, old.content WHERE ${holds('old')};
+  INSERT INTO ${name}_fts(rowid, headline, content) SELECT new.id, new.headline, new.content WHERE ${holds('new')};
 END;
 CREATE VIRTUAL TABLE IF NOT EXISTS ${name}_pairs USING fts5(
   pairs, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 0 categories 'L* M* N*'");
@@ -24,14 +30,14 @@ CREATE TRIGGER IF NOT EXISTS ${name}_pairs_ad AFTER DELETE ON lyntai_memory_node
   DELETE FROM ${name}_pairs WHERE rowid = old.id;
 END;`
 
-/** Which of the two indexes holds an entry. What is no fact has one of its own, so that it changes nothing about how rare a word is among facts. */
-export const indexOf = (entryKind: string | null | undefined): string =>
-  (entryKind === 'feeling' || entryKind === 'self' || entryKind === 'dream' ? 'lyntai_memory_beside' : 'lyntai_memory_node')
+/** Which of the two indexes holds an entry. What stands beside the items has one of its own, so that it changes nothing about how rare a word is among them. */
+export const indexOf = (standing: Standing | null | undefined): string =>
+  (standing?.startsWith('beside') ? 'lyntai_memory_beside' : 'lyntai_memory_node')
 
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
-// Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, and the index of what is no
-// fact. So is the column entry_kind: null for an ordinary entry, else 'feeling', 'self', 'dream', 'cue' for words an entry is found by, or 'dreaming'
-// for the record of what a dream read.
+// Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, and the index of what stands
+// beside the items. So are three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on
+// which it came up.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -58,12 +64,15 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_node (
   revision INTEGER NOT NULL DEFAULT 0,
   recheck TEXT NULL,
   confirmed_at TEXT NULL,
-  entry_kind TEXT NULL
+  entry_kind TEXT NULL,
+  standing TEXT NULL,
+  days TEXT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_lyntai_memory_node_dedup ON lyntai_memory_node(engine, task_key, scope, content_hash);
-CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_order ON lyntai_memory_node(engine, task_key, scope) WHERE entry_kind IS NULL;
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_order ON lyntai_memory_node(engine, task_key, scope) WHERE standing IS NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_recheck ON lyntai_memory_node(engine, task_key) WHERE recheck IS NOT NULL;
-CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_kind ON lyntai_memory_node(engine, task_key, entry_kind) WHERE entry_kind IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_kind ON lyntai_memory_node(engine, entry_kind) WHERE entry_kind IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_standing ON lyntai_memory_node(engine, task_key, standing, entry_kind) WHERE standing IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_successor ON lyntai_memory_node(superseded_by) WHERE superseded_by IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS lyntai_memory_edge (
@@ -94,8 +103,8 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_vector (
   vector BLOB NOT NULL
 );
 
-${index('lyntai_memory_node', (row) => `COALESCE(${row}.entry_kind, 'cue') = 'cue'`)}
-${index('lyntai_memory_beside', (row) => `${row}.entry_kind IN ('feeling', 'self', 'dream')`)}
+${index('lyntai_memory_node', (row) => `COALESCE(${row}.standing, 'cue') = 'cue'`)}
+${index('lyntai_memory_beside', (row) => `${row}.standing IN ('beside', 'beside-cue')`)}
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_authoritative ON lyntai_memory_node(engine, task_key) WHERE grade = 2;
 
 CREATE TABLE IF NOT EXISTS lyntai_memory_node_meta (
@@ -123,7 +132,7 @@ export function openDatabase(path: string): DatabaseSync {
     }
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
-    const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind']
+    const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
     if (added.some((column) => !held.includes(column))) {
       // whole and by one process, while others that open the file as well wait
       database.exec('BEGIN IMMEDIATE')
@@ -140,7 +149,7 @@ export function openDatabase(path: string): DatabaseSync {
       return String(terms).split('\n').filter((term) => capitals.includes(term)).length
     })
     const unindexed = database.prepare(`SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)
-      AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND entry_kind IS NOT 'dreaming'`).all()
+      AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND standing IS NOT 'dreaming'`).all()
     if (unindexed.length > 0) {
       database.exec('BEGIN IMMEDIATE')
       for (const { id } of unindexed) indexPairs(database, id as number)
@@ -155,7 +164,12 @@ export function openDatabase(path: string): DatabaseSync {
 
 /** Notes which pairs of spaceless characters an entry holds. SQL has no good way to say it, so no trigger can. */
 export function indexPairs(database: DatabaseSync, id: number): void {
-  const { headline, content, entry_kind: kind } = database.prepare('SELECT headline, content, entry_kind FROM lyntai_memory_node WHERE id = ?').get(id)!
-  if (kind === 'dreaming') return
-  database.prepare(`INSERT OR REPLACE INTO ${indexOf(kind as string | null)}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
+  const { headline, content, standing } = database.prepare('SELECT headline, content, standing FROM lyntai_memory_node WHERE id = ?').get(id)!
+  if (standing === 'dreaming') return
+  const index = indexOf(standing as Standing | null)
+  const elsewhere = database.prepare(`DELETE FROM ${index === indexOf('beside') ? indexOf(null) : indexOf('beside')}_pairs WHERE rowid = ?`)
+  // the index numbers rows of its own beyond what a number holds, and the last of them is reported
+  elsewhere.setReadBigInts(true)
+  elsewhere.run(id)
+  database.prepare(`INSERT OR REPLACE INTO ${index}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
 }
