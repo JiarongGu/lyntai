@@ -420,7 +420,8 @@ export class Memory {
     const { id, written, replaced } = this.#store.transaction(() => {
       const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
-      const id = this.#store.keep({ ...record, standing: 'dreaming', metadata: { 'dream.read': JSON.stringify(read) } }, undefined)
+      // over from the start, so that a program that does not know what it is takes it for no entry that holds
+      const id = this.#store.keep({ ...record, standing: 'dreaming', validTo: now, metadata: { 'dream.read': JSON.stringify(read) } }, undefined)
       const holds = (entry: number) => {
         const node = this.#store.node(entry)
         return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && admits('current', node.validity, now) ? node : undefined
@@ -592,8 +593,8 @@ export class Memory {
 
   /**
    * Deletes a scope, or some entries by their ids, or without either the whole task: entries, history, ties and vectors, and what a dream
-   * wrote from any of them. Says how many entries went. Of an entry named by its id nothing else goes: what it replaced is an entry of its
-   * own, and what a dream put in its place stays. While the file is open the words may still stand in it, or in the `-wal` file beside it.
+   * wrote from any of them, or from that. Says how many entries went. What a dream had put away for an entry that goes so comes back. Of an
+   * entry named by its id nothing else goes: what it replaced is an entry of its own, and what a dream put in its place stays. While the file is open the words may still stand in it, or in the `-wal` file beside it.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
     return this.#store.transaction(() => {
