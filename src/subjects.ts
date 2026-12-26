@@ -1,7 +1,7 @@
 // What an entry is about, as short names a language model gives it. Two entries under one name are tied, and a query that
 // says the name finds both, whatever words they are in.
 
-import { startsSpaceless } from './search-terms.ts'
+import { narrow, startsSpaceless } from './search-terms.ts'
 
 const mostSubjects = 4
 
@@ -44,8 +44,8 @@ export function subjectsIn(reply: string): string[] {
 }
 
 /** Whether the query says the subject: as words of its own, where the script has words. */
-export function names(query: string, subject: string): boolean {
-  const said = query.toLowerCase()
+export function names(query: string, about: string): boolean {
+  const said = narrow(query).toLowerCase(), subject = narrow(about)
   if (startsSpaceless(subject)) return said.includes(subject)
   const letter = /[\p{L}\p{Nd}]/u
   for (let at = said.indexOf(subject); at >= 0; at = said.indexOf(subject, at + 1)) {

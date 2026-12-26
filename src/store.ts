@@ -3,7 +3,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
 import { placesReserved } from './ranking.ts'
 import { indexPairs, openDatabase } from './schema.ts'
-import { pairsIn, wordsIn } from './search-terms.ts'
+import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
 import type { Grade, Validity } from './types.ts'
 
 const ties = 'FROM lyntai_memory_edge e WHERE e.from_id = n.id AND e.connects = 1'
@@ -222,7 +222,7 @@ export class Store {
   }
 
   #matching(said: string, where: Row): Row[] {
-    const words = wordsIn(said), pairs = pairsIn(said).slice(0, 256)
+    const words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256)
     const indexes = [
       ...(words.length > 0 ? ['lyntai_memory_node_fts'] : []),
       ...(pairs.length > 0 ? ['lyntai_memory_node_pairs'] : []),
@@ -238,7 +238,7 @@ export class Store {
     if (hits.length > 0 || terms.length === 0) return hits
     return this.#best(`SELECT * FROM (SELECT id, -lyntai_held(headline || char(10) || content, @terms) AS score
       FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey) WHERE score < 0`, latest,
-    { ...where, terms: terms.map((t) => t.toUpperCase()).join('\n') })
+    { ...where, terms: terms.map((t) => narrow(t).toUpperCase()).join('\n') })
   }
 
   /** The best of each grade among the entries a statement finds, each with a score, the lowest first; or among them all. */

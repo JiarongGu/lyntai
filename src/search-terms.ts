@@ -14,12 +14,22 @@ const paired = new RegExp(letter, 'v')
 const stretch = new RegExp(`[${letter}\\p{N}]+`, 'gv')
 const maxTerms = 256
 
+/** Latin letters and digits as an ordinary keyboard types them, where a text has them full-width: ＮＯＶＡ is NOVA. Of the same length. */
+export const narrow = (text: string): string =>
+  text.replace(/[\uff10-\uff19\uff21-\uff3a\uff41-\uff5a]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+const wide = (text: string): string => text.replace(/[0-9A-Za-z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
+/** The index keeps what was written, so it is asked for both. */
+const bothWidths = (term: string): string[] => (term.length > 64 ? [term] : [term, narrow(term), wide(term)])
+
 /** The words a trigram index can be asked for: those of three characters or more, and numbers among spaceless text. */
 export function wordsIn(query: string): string[] {
   const words = tokens(query).flatMap((token) => [...runs(token)])
     .flatMap((run) => (run.spaceless ? run.text.match(/\p{N}{3,}/gu) ?? [] : trimmed(run.text)))
-  return distinct(words)
+  return distinct(words.flatMap(bothWidths))
 }
+
+/** The pairs of a query, in both widths. */
+export const pairsAsked = (query: string): string[] => [...new Set([query, narrow(query), wide(query)].flatMap(pairsIn))]
 
 /**
  * Every two characters that stand side by side in spaceless text. Most words of Chinese are two characters long, so the rare

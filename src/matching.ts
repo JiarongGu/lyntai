@@ -1,4 +1,4 @@
-import { termsIn } from './search-terms.ts'
+import { narrow, termsIn } from './search-terms.ts'
 import type { Passage } from './types.ts'
 
 const inWord = '[\\p{L}\\p{Nd}_]'
@@ -17,13 +17,14 @@ interface Term {
 }
 
 /** How well the query's words are held by each of the texts, and where. Nothing when the query has no words to look for. */
-export function matcherOf(query: string, texts: Text[]) {
+export function matcherOf(asked: string, texts: Text[]) {
+  const query = narrow(asked)
   const names = identifiersIn(query)
   const folded = new Set(names.map((n) => n.toUpperCase()))
   const words = termsIn(query).filter((t) => !folded.has(t.toUpperCase()))
   if (names.length + words.length === 0) return undefined
 
-  const whole = new Map(texts.map((t) => [t, `${t.headline}\n${t.content}`]))
+  const whole = new Map(texts.map((t) => [t, narrow(`${t.headline}\n${t.content}`)]))
   const upper = new Map(texts.map((t) => [t, whole.get(t)!.toUpperCase()]))
   const termOf = (text: string, isName: boolean) => {
     const escaped = text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
@@ -52,7 +53,8 @@ function identifiersIn(query: string): string[] {
 
 /** The stretch of the content that holds the most of the query's weight, with what room is left spent around it. */
 function passageOf(content: string, terms: Term[], length: number): Passage | undefined {
-  const hits = terms.flatMap((term) => [...content.matchAll(term.pattern)].slice(0, mostHitsPerTerm)
+  const searched = narrow(content)
+  const hits = terms.flatMap((term) => [...searched.matchAll(term.pattern)].slice(0, mostHitsPerTerm)
     .map(({ index }) => ({ start: index, end: index + term.text.length, term })))
     .sort((a, b) => a.start - b.start)
   if (hits.length === 0) return undefined

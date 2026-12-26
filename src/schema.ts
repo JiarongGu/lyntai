@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { pairsIn } from './search-terms.ts'
+import { narrow, pairsIn } from './search-terms.ts'
 
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
 // Two are our own: the vectors, kept with their entry so that nothing of an entry outlives it, and the index of pairs.
@@ -115,7 +115,7 @@ export function openDatabase(path: string): DatabaseSync {
     database.exec('PRAGMA journal_mode = WAL')
     // how many of the terms, one to a line and in capitals, stand in a text
     database.function('lyntai_held', { deterministic: true }, (text, terms) => {
-      const capitals = String(text).toUpperCase()
+      const capitals = narrow(String(text)).toUpperCase()
       return String(terms).split('\n').filter((term) => capitals.includes(term)).length
     })
     const unindexed = database.prepare('SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)').all()

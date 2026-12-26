@@ -41,6 +41,20 @@ test('an entry is found by its own words, in scripts with and without spaces', a
   assert.deepEqual(await find('zebra 斑马'), [])
 })
 
+test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
+  const memory = memoryOf(t)
+  const reader = await memory.remember({ ...people, content: 'Mei reads on her Nova in bed.' })
+  const parcel = await memory.remember({ ...people, content: '包裹里是Ｋｉｎｄｌｅ，在第３层' })
+  const bus = await memory.remember({ ...people, content: 'Ｕ７ goes there.' })
+  for (const lens of [undefined, 'lookup'] as const) {
+    const found = async (query: string) => (await memory.recall({ taskKey: 'me', query, lens, limit: 1, detail: 'matching' })).items.map((i) => [i.id, i.score, i.passage?.text])
+    assert.deepEqual(await found('ＮＯＶＡ'), [[reader.id, 1, 'Mei reads on her Nova in bed.']])
+    assert.deepEqual(await found('kindle'), [[parcel.id, 1, '包裹里是Ｋｉｎｄｌｅ，在第３层']])
+    assert.deepEqual((await found('第3层'))[0]?.[0], parcel.id)
+    assert.deepEqual((await found('u7'))[0]?.[0], bus.id, 'below what the index holds')
+  }
+})
+
 test('wandering from an entry reaches what was written around it, though they share no word', async (t) => {
   const memory = memoryOf(t)
   const trip = await memory.remember({ ...people, content: 'We booked the ferry to Oslo.' })
