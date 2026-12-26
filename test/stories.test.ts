@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -338,11 +338,27 @@ test('pruning keeps an open follow-up, and what another entry came from', async 
   assert.deepEqual((await memory.expand(settled.id)).items, [])
 })
 
+/** As much of a file of the .NET library as this package reads. Its triggers index every entry alike. */
+const dotnet = `
+CREATE TABLE lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
+CREATE TABLE lyntai_memory_node (id INTEGER PRIMARY KEY AUTOINCREMENT, engine TEXT NOT NULL, task_key TEXT NOT NULL, scope TEXT NOT NULL, headline TEXT NOT NULL,
+  content TEXT NOT NULL, content_hash TEXT NOT NULL, grade INTEGER NOT NULL, metadata TEXT NULL, created_at TEXT NOT NULL, last_recalled_position REAL NOT NULL,
+  recall_count INTEGER NOT NULL DEFAULT 0, stability REAL NOT NULL, salience REAL NOT NULL DEFAULT 1, valid_from TEXT NULL, valid_to TEXT NULL, superseded_by INTEGER NULL,
+  superseded_at TEXT NULL, ended_reason TEXT NULL, revision INTEGER NOT NULL DEFAULT 0, recheck TEXT NULL, confirmed_at TEXT NULL, occurrence TEXT NULL);
+CREATE TABLE lyntai_memory_edge (from_id INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE, to_id INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT '', weight REAL NOT NULL, strengthened_position REAL NOT NULL, connects INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (from_id, to_id, kind));
+CREATE TABLE lyntai_memory_node_meta (node_id INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (node_id, key));
+CREATE TRIGGER lyntai_memory_node_meta_ai AFTER INSERT ON lyntai_memory_node WHEN new.metadata IS NOT NULL BEGIN
+  INSERT INTO lyntai_memory_node_meta (node_id, key, value) SELECT new.id, j.key, j.value FROM json_each(new.metadata) j; END;
+CREATE VIRTUAL TABLE lyntai_memory_node_fts USING fts5(headline, content, content='lyntai_memory_node', content_rowid='id', tokenize='trigram');
+CREATE TRIGGER lyntai_memory_node_ai AFTER INSERT ON lyntai_memory_node BEGIN INSERT INTO lyntai_memory_node_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content); END;
+CREATE TRIGGER lyntai_memory_node_ad AFTER DELETE ON lyntai_memory_node BEGIN INSERT INTO lyntai_memory_node_fts(lyntai_memory_node_fts, rowid, headline, content) VALUES ('delete', old.id, old.headline, old.content); END;`
+
 /** What two samples of the .NET library wrote: experiences, how they felt, and what was not settled. */
 test('experiences, feelings and open matters that the .NET library wrote are known for what they are', async (t) => {
   const path = fileIn(t)
-  memoryOf(t, {}, path).close()
   const file = new DatabaseSync(path)
+  file.exec(dotnet)
   const said = (at: string) => `2026-03-${at}T21:00:00.0000000+08:00`
   // the library's key of a scene: when, in its own ticks, where, and the story
   const key = sha256(`${BigInt(Date.parse(said('02'))) * 10_000n + 621_355_968_000_000_000n}:6:chat/2话剧`)
@@ -378,5 +394,12 @@ test('experiences, feelings and open matters that the .NET library wrote are kno
     [[7, undefined, undefined], [6, new Date('2026-03-06'), new Date('2026-05-31T10:00:00Z')]])
   assert.equal((await memory.remember({ ...chat, content: '怕忘词', story: '话剧', at: new Date(said('02')), source: 'chat/2' })).id, 1, 'told again it is the same scene')
   assert.equal((await memory.remember({ ...chat, content: '还没和好', followUp: true })).id, 7, 'and the same matter')
+
+  // what is no fact is kept apart in such a file as well, and what is forgotten leaves it
+  await memory.remember({ ...chat, content: '心里踏实多了', kind: 'feeling', from: [2] })
+  assert.deepEqual([(await memory.recall({ taskKey: 'me', query: '踏实多了', lens: 'lookup' })).items, words((await memory.recall({ taskKey: 'me', query: '踏实多了', detail: 'full' })).feelings)], [[], ['心里踏实多了']])
+  assert.equal(await memory.forget('me'), 9)
   memory.close()
+  const left = readFileSync(path)
+  for (const word of ['怕忘词', '踏实', '实多了']) assert.equal(left.includes(word), false)
 })

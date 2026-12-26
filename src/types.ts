@@ -33,7 +33,10 @@ export interface MemoryWrite {
   felt?: string
   /** The entries it came from: what was said, for an experience; what caused it, for a feeling; where it showed, for `self`. */
   from?: number[]
-  /** Something to come back to: `followUps` brings it up by itself, from this day on or at any time. Until another entry supersedes it, or it is ended. */
+  /**
+   * Something to be followed up: `followUps` brings it back by itself, from this day on or at any time, until another entry supersedes
+   * it or it is ended. It is an entry of its own beside an event told in the same words.
+   */
   followUp?: Date | true
   /** Other wordings it is found by, such as how somebody may ask for it. Replaced whole when given again. */
   foundBy?: string[]
@@ -41,7 +44,7 @@ export interface MemoryWrite {
   headline?: string
   /** `associative` when left out. */
   grade?: Grade
-  /** Yours to read back: who said it, when, where. Replaced whole when given again. */
+  /** Yours to read back, whatever else you know of it. Replaced whole when given again. */
   metadata?: Record<string, string>
   /** When it began to hold in the world, which need not be when it was written. */
   validFrom?: Date
@@ -185,7 +188,7 @@ export interface MemoryItem {
   /** The entries it came from, and which of them were corrected or ended since: it may be worth another look then. */
   from?: number[]
   changed?: number[]
-  /** There while it is still to come back to: from which day on, and when it was last brought up. */
+  /** There while it is still to be followed up: from which day on, and when it was last brought up. */
   followUp?: { from?: Date; raised?: Date }
   /** With `kind: 'self'`, the days it showed. It is a `candidate` until there are three. */
   seen?: string[]

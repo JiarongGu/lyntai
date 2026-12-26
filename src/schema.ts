@@ -1,9 +1,36 @@
 import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn } from './search-terms.ts'
 
+/** The words of some of the entries, and the triggers that keep them. A file of the .NET library has these triggers for every entry. */
+const index = (name: string, holds: (row: string) => string): string => `
+CREATE VIRTUAL TABLE IF NOT EXISTS ${name}_fts USING fts5(
+  headline, content, content='lyntai_memory_node', content_rowid='id', tokenize='trigram');
+DROP TRIGGER IF EXISTS ${name}_ai;
+CREATE TRIGGER ${name}_ai AFTER INSERT ON lyntai_memory_node WHEN ${holds('new')} BEGIN
+  INSERT INTO ${name}_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content);
+END;
+DROP TRIGGER IF EXISTS ${name}_ad;
+CREATE TRIGGER ${name}_ad AFTER DELETE ON lyntai_memory_node WHEN ${holds('old')} BEGIN
+  INSERT INTO ${name}_fts(${name}_fts, rowid, headline, content) VALUES ('delete', old.id, old.headline, old.content);
+END;
+DROP TRIGGER IF EXISTS ${name}_au;
+CREATE TRIGGER ${name}_au AFTER UPDATE OF headline, content ON lyntai_memory_node WHEN ${holds('old')} BEGIN
+  INSERT INTO ${name}_fts(${name}_fts, rowid, headline, content) VALUES ('delete', old.id, old.headline, old.content);
+  INSERT INTO ${name}_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content);
+END;
+CREATE VIRTUAL TABLE IF NOT EXISTS ${name}_pairs USING fts5(
+  pairs, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 0 categories 'L* M* N*'");
+CREATE TRIGGER IF NOT EXISTS ${name}_pairs_ad AFTER DELETE ON lyntai_memory_node BEGIN
+  DELETE FROM ${name}_pairs WHERE rowid = old.id;
+END;`
+
+/** Which of the two indexes holds an entry. What is no fact has one of its own, so that it changes nothing about how rare a word is among facts. */
+export const indexOf = (entryKind: string | null | undefined): string =>
+  (entryKind === 'feeling' || entryKind === 'self' || entryKind === 'dream' ? 'lyntai_memory_beside' : 'lyntai_memory_node')
+
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
-// Two are our own: the vectors, kept with their entry so that nothing of an entry outlives it, and the index of pairs. So is the
-// column entry_kind: null for an ordinary entry, else 'feeling', 'self', 'dream', 'cue' for words an entry is found by, or 'dreaming'
+// Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, and the index of what is no
+// fact. So is the column entry_kind: null for an ordinary entry, else 'feeling', 'self', 'dream', 'cue' for words an entry is found by, or 'dreaming'
 // for the record of what a dream read.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
@@ -66,26 +93,8 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_vector (
   vector BLOB NOT NULL
 );
 
-CREATE VIRTUAL TABLE IF NOT EXISTS lyntai_memory_node_fts USING fts5(
-  headline, content, content='lyntai_memory_node', content_rowid='id', tokenize='trigram');
-CREATE TRIGGER IF NOT EXISTS lyntai_memory_node_ai AFTER INSERT ON lyntai_memory_node BEGIN
-  INSERT INTO lyntai_memory_node_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content);
-END;
-CREATE TRIGGER IF NOT EXISTS lyntai_memory_node_ad AFTER DELETE ON lyntai_memory_node BEGIN
-  INSERT INTO lyntai_memory_node_fts(lyntai_memory_node_fts, rowid, headline, content)
-  VALUES ('delete', old.id, old.headline, old.content);
-END;
-CREATE TRIGGER IF NOT EXISTS lyntai_memory_node_au AFTER UPDATE OF headline, content ON lyntai_memory_node BEGIN
-  INSERT INTO lyntai_memory_node_fts(lyntai_memory_node_fts, rowid, headline, content)
-  VALUES ('delete', old.id, old.headline, old.content);
-  INSERT INTO lyntai_memory_node_fts(rowid, headline, content) VALUES (new.id, new.headline, new.content);
-END;
-
-CREATE VIRTUAL TABLE IF NOT EXISTS lyntai_memory_node_pairs USING fts5(
-  pairs, content='', contentless_delete=1, tokenize="unicode61 remove_diacritics 0 categories 'L* M* N*'");
-CREATE TRIGGER IF NOT EXISTS lyntai_memory_node_pairs_ad AFTER DELETE ON lyntai_memory_node BEGIN
-  DELETE FROM lyntai_memory_node_pairs WHERE rowid = old.id;
-END;
+${index('lyntai_memory_node', (row) => `COALESCE(${row}.entry_kind, 'cue') = 'cue'`)}
+${index('lyntai_memory_beside', (row) => `${row}.entry_kind IN ('feeling', 'self', 'dream')`)}
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_authoritative ON lyntai_memory_node(engine, task_key) WHERE grade = 2;
 
 CREATE TABLE IF NOT EXISTS lyntai_memory_node_meta (
@@ -129,7 +138,8 @@ export function openDatabase(path: string): DatabaseSync {
       const capitals = narrow(String(text)).toUpperCase()
       return String(terms).split('\n').filter((term) => capitals.includes(term)).length
     })
-    const unindexed = database.prepare('SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)').all()
+    const unindexed = database.prepare(`SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)
+      AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND entry_kind IS NOT 'dreaming'`).all()
     if (unindexed.length > 0) {
       database.exec('BEGIN IMMEDIATE')
       for (const { id } of unindexed) indexPairs(database, id as number)
@@ -144,6 +154,7 @@ export function openDatabase(path: string): DatabaseSync {
 
 /** Notes which pairs of spaceless characters an entry holds. SQL has no good way to say it, so no trigger can. */
 export function indexPairs(database: DatabaseSync, id: number): void {
-  const { headline, content } = database.prepare('SELECT headline, content FROM lyntai_memory_node WHERE id = ?').get(id)!
-  database.prepare('INSERT OR REPLACE INTO lyntai_memory_node_pairs (rowid, pairs) VALUES (?, ?)').run(id, pairsIn(`${headline}\n${content}`).join(' '))
+  const { headline, content, entry_kind: kind } = database.prepare('SELECT headline, content, entry_kind FROM lyntai_memory_node WHERE id = ?').get(id)!
+  if (kind === 'dreaming') return
+  database.prepare(`INSERT OR REPLACE INTO ${indexOf(kind as string | null)}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
 }

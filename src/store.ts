@@ -2,7 +2,7 @@ import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
 import { listIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
-import { indexPairs, openDatabase } from './schema.ts'
+import { indexOf, indexPairs, openDatabase } from './schema.ts'
 import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
 import type { Grade, Validity } from './types.ts'
 
@@ -256,15 +256,13 @@ export class Store {
 
   #matching(said: string, where: Row): Row[] {
     const words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256)
-    const indexes = [
-      ...(words.length > 0 ? ['lyntai_memory_node_fts'] : []),
-      ...(pairs.length > 0 ? ['lyntai_memory_node_pairs'] : []),
-    ]
+    const index = indexOf(where.entryKind)
     const any = (terms: string[]) => terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(' OR ')
-    const matches = indexes.map((index) => `SELECT rowid AS id, rank AS score FROM ${index} WHERE ${index} MATCH @${index}`)
+    const matches = [...(words.length > 0 ? ['fts'] : []), ...(pairs.length > 0 ? ['pairs'] : [])]
+      .map((part) => `SELECT rowid AS id, rank AS score FROM ${index}_${part} WHERE ${index}_${part} MATCH @${part}`)
     const hits = matches.length === 0 ? [] : this.#best(
       `SELECT id, SUM(score) AS score FROM (${matches.join(' UNION ALL ')}) GROUP BY id`, 'n.salience DESC, n.id DESC',
-      { ...where, lyntai_memory_node_fts: any(words), lyntai_memory_node_pairs: any(pairs) },
+      { ...where, fts: any(words), pairs: any(pairs) },
     )
     // the index has nothing shorter than three letters, and folds case in fewer scripts
     const terms = matches.length === 0 ? [said] : words
@@ -363,7 +361,7 @@ export class Store {
       .map((row) => ({ id: row.id, text: row.text, metadata: row.metadata ? JSON.parse(row.metadata) : undefined, written: timeOf(row.created_at)! }))
   }
 
-  /** What somebody said is to be come back to, over or not. */
+  /** The follow-ups, open or over. */
   matters(taskKey: string, scope: string | undefined): Node[] {
     return this.#all(`${select()} WHERE ${inTask} AND n.recheck IS NOT NULL AND n.recheck LIKE 'open-matter%' ORDER BY n.id`, { taskKey, scope }).map(nodeOf)
   }
@@ -460,7 +458,7 @@ export class Store {
       AND e.to_id IN (SELECT n.id FROM lyntai_memory_node n WHERE ${inTask}))))`
     const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND NOT ${inside}`, { taskKey, scope })!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, { taskKey, scope })
-    for (const index of removed > 0 ? ['lyntai_memory_node_fts', 'lyntai_memory_node_pairs'] : []) {
+    for (const index of removed > 0 ? ['node_fts', 'node_pairs', 'beside_fts', 'beside_pairs'].map((name) => `lyntai_memory_${name}`) : []) {
       this.#run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`, {})
     }
     return entries

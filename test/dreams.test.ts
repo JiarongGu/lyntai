@@ -67,20 +67,31 @@ test('a dream hands back what it made of several entries, and nothing is written
   await assert.rejects(memory.acceptDream(dream), /accepted before/)
 })
 
-test('a dream takes no place from what was said, whatever is asked', async (t) => {
-  const texts = Array.from({ length: 14 }, (_, i) => `The lantern was lit on evening ${i}.`)
-  const [plain, dreamt] = [memoryOf(t), memoryOf(t)]
-  for (const memory of [plain, dreamt]) await write(memory, ...texts)
-  const { ask } = dreamer((_, rows) => ({
-    entries: rows.slice(1).map((r) => ({ text: `The lantern, the lantern, the lantern: ${r.source}.`, from: [1, r.source] })),
-    links: [{ text: 'Two evenings.', use: 'Ask who lit it.', between: [1, 9] }],
-  }))
-  await dreamt.acceptDream(await dreamt.dream({ taskKey: 'me', ask }))
-  for (const lens of ['lookup', 'wander', undefined] as const) for (const query of ['lantern', 'evening 3', undefined]) {
-    const of = async (memory: Memory) => (await memory.recall({ taskKey: 'me', query, lens })).items.map((i) => i.id)
-    assert.deepEqual(await of(dreamt), await of(plain), `${lens} ${query}`)
+test('feelings and dreams take no place from what was said, and move nothing of it, whatever is asked', async (t) => {
+  let seed = 7
+  const next = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n
+  const vocabulary = 'gate lantern wind glue Friday Monday Mei Otto boat tent ferry garden 窗口 记忆 检索 彩排 演出 天气 护照 书房'.split(' ')
+  const sentences = (count: number, longest: number) => Array.from({ length: count }, () => Array.from({ length: 2 + next(longest) }, () => vocabulary[next(vocabulary.length)]).join(' '))
+  const [facts, others, queries] = [sentences(80, 20), sentences(60, 6), sentences(25, 3)]
+  const memoryWith = async (more: boolean) => {
+    const memory = memoryOf(t), ids: number[] = []
+    for (const [i, content] of facts.entries()) {
+      ids.push((await memory.remember({ ...home, content, occurrence: `${i}` })).id)
+      if (more) await memory.remember({ ...home, content: others[i % 60]!, kind: i % 3 ? 'feeling' : 'self', from: [ids.at(-1)!] })
+    }
+    if (more) {
+      const { ask } = dreamer((_, rows) => ({ entries: rows.slice(1).map((r, i) => ({ text: `${others[i]} ${i}`, from: [1, r.source] })), links: [{ text: others[41], use: 'Ask.', between: [1, 9] }] }))
+      await memory.acceptDream(await memory.dream({ taskKey: 'me', ask }))
+    }
+    return { memory, ids }
   }
-  assert.equal((await dreamt.recall({ taskKey: 'me', query: 'lantern' })).dreams.length, 3)
+  const [plain, full] = [await memoryWith(false), await memoryWith(true)]
+  for (const lens of ['lookup', 'wander', undefined] as const) for (const query of [...queries, undefined]) {
+    const of = async ({ memory, ids }: typeof plain) => (await memory.recall({ taskKey: 'me', query, lens })).items.map((i) => ids.indexOf(i.id))
+    assert.deepEqual(await of(full), await of(plain), `${lens} ${query}`)
+  }
+  const { feelings, dreams } = await full.memory.recall({ taskKey: 'me', query: queries[0] })
+  assert.deepEqual([feelings.length, dreams.length], [3, 3])
 })
 
 test('some of what a dream found can be kept, and accepting it can be undone', async (t) => {
