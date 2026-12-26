@@ -1,6 +1,9 @@
 /** `associative` competes and fades; `authoritative` never fades, and is always returned whole. */
 export type Grade = 'associative' | 'authoritative'
 
+/** A `feeling` is a trace of how something was, `self` what somebody finds themselves to be. Neither stands among facts in a recall. */
+export type Kind = 'feeling' | 'self'
+
 export interface MemoryWrite {
   /** Whose memory this is. Nothing is ever read, linked or superseded across two of them. */
   taskKey: string
@@ -11,8 +14,29 @@ export interface MemoryWrite {
    * the write speaks of another time than it held, they are a new entry, which holds from now unless it says otherwise.
    */
   content: string
-  /** Which happening these words are, such as the id of a message. Words with one stand beside the same words without it. */
+  /**
+   * Which happening these words are, such as the id of a message. Words with one stand beside the same words without it. Words with
+   * `by`, `at` or `story` are a happening without it: said by another, at another time or in another story they are another entry.
+   */
   occurrence?: string
+  /** Left out for an ordinary entry. */
+  kind?: Kind
+  /** Who said it. */
+  by?: string
+  /** When it was said or happened. */
+  at?: Date
+  /** Where the words can be read again: a document, a conversation, the id of a message. */
+  source?: string
+  /** The name of the one thing going on that it belongs to, which `retrace` brings back whole. `stories` tells the names in use. */
+  story?: string
+  /** How it seemed to you, where the words do not show it. Told beside them, and never searched. */
+  felt?: string
+  /** The entries it came from: what was said, for an experience; what caused it, for a feeling; where it showed, for `self`. */
+  from?: number[]
+  /** Something to come back to: `followUps` brings it up by itself, from this day on or at any time. Until another entry supersedes it, or it is ended. */
+  followUp?: Date | true
+  /** Other wordings it is found by, such as how somebody may ask for it. Replaced whole when given again. */
+  foundBy?: string[]
   /** What a recall shows of the entry. The start of the content when left out. */
   headline?: string
   /** `associative` when left out. */
@@ -40,7 +64,7 @@ export interface WriteResult {
   id: number
   /** Whether it can be found by meaning. False without an `embedder`, or when it failed: `reindex` makes up for it. */
   embedded: boolean
-  /** Whether the model said what it is about, be it nothing. False without `ask`, or when it failed: writing it again asks again. */
+  /** Whether the model said what it is about, be it nothing. False for a `kind`, without `ask`, or when it failed: writing it again asks again. */
   annotated: boolean
 }
 
@@ -67,6 +91,8 @@ export interface MemoryQuery {
   scope?: string
   /** What was used or written last when left out. */
   query?: string
+  /** Finds these alone, as `lookup` does: feelings, what somebody found themselves to be, or what dreams wrote. */
+  kind?: Kind | 'dream'
   /** 10 when left out. */
   limit?: number
   /** `headline` when left out: a recall is a cheap index, and `expand` opens an entry. */
@@ -78,6 +104,14 @@ export interface MemoryQuery {
   /** `current` when left out. */
   validity?: Reading
   lens?: Lens
+}
+
+export interface StoryName {
+  name: string
+  entries: number
+  /** When the first and the latest of them happened. */
+  first: Date
+  latest: Date
 }
 
 export interface ExpandOptions {
@@ -138,6 +172,26 @@ export interface MemoryItem {
   degree: number
   metadata?: Record<string, string>
   occurrence?: string
+  scope: string
+  /** When it was first written here, which need not be when it was said. */
+  written: Date
+  by?: string
+  at?: Date
+  source?: string
+  story?: string
+  felt?: string
+  /** Missing on an ordinary entry. */
+  kind?: Kind | 'dream'
+  /** The entries it came from, and which of them were corrected or ended since: it may be worth another look then. */
+  from?: number[]
+  changed?: number[]
+  /** There while it is still to come back to: from which day on, and when it was last brought up. */
+  followUp?: { from?: Date; raised?: Date }
+  /** With `kind: 'self'`, the days it showed. It is a `candidate` until there are three. */
+  seen?: string[]
+  candidate?: true
+  /** There when a dream wrote it. */
+  dream?: DreamMark
   validity?: Validity
   /** What a writer said this entry has to do with others of the same recall. */
   links?: { to: number; kind: string }[]
@@ -146,8 +200,116 @@ export interface MemoryItem {
   reach?: Reach
 }
 
+export interface DreamMark {
+  /** For `undoDream`. */
+  id: number
+  direction: string
+  what: DreamFinding['kind']
+  /** Not all of it is said in what it came from. */
+  hunch?: true
+}
+
 export interface MemoryRecall {
+  /** What was said and is known. No feeling and no dream takes a place here, or changes one. */
   items: MemoryItem[]
+  /** Up to three feelings that go with the items or with the query, the latest first: for how to speak of it, not for what is so. */
+  feelings: MemoryItem[]
+  /** Up to three entries a dream wrote from the items or that match the query, unless something they came from has changed. */
+  dreams: MemoryItem[]
+}
+
+/** The entries of one thing that went on, in the order they happened, each whole and whether or not it still holds. */
+export interface Story {
+  /** Missing where entries came from one another and none names a story. */
+  name?: string
+  items: MemoryItem[]
+  /** How many more there are, past the `limit`. */
+  more: number
+}
+
+export interface RetraceQuery {
+  taskKey: string
+  /** What it was about: words of any of its entries, or its name. */
+  query?: string
+  /** Any entry of it, such as one a walk came upon. */
+  id?: number
+  /** The most entries to return: all when left out. What matched stays, then how each story ended, its own entries, and the nearest of the rest. */
+  limit?: number
+  /** Follows these kinds of tie into other stories as well, such as a `reminds-of` of your own. They come after. */
+  kinds?: string[]
+}
+
+export interface FollowUpQuery {
+  taskKey: string
+  scope?: string
+  /** 10 when left out. */
+  limit?: number
+  /** How long one that was `raised` is left alone: 3 when left out. */
+  quietDays?: number
+  /** Also those whose day has not come, and those left alone. */
+  all?: boolean
+}
+
+export interface MemorySource {
+  scope: string
+  /** Missing for the entries that name none. */
+  source?: string
+  entries: number
+  /** When the latest of them was said, or written where it does not say. */
+  latest: Date
+}
+
+export interface DreamOptions {
+  taskKey: string
+  scope?: string
+  /** What you call this way of dreaming. Each reads the memory for itself, and what it wrote carries the name. `default` when left out. */
+  direction?: string
+  /** What it is for and what to leave out, in words for the model. */
+  wants?: string
+  /** The model that dreams: the memory's own `ask` when left out. */
+  ask?: Ask
+  /** The most entries it reads at once, 40 when left out, of so many characters together, 32000 when left out. A longer entry is never read. */
+  entries?: number
+  characters?: number
+  /** Which end of what is unread to read: in turn when left out, the newest first. */
+  end?: 'newest' | 'oldest'
+}
+
+/**
+ * What a dream hands back: an `entry` that says several in one; a `link` between two; or a `correction`, where the second entry it
+ * comes from overturned the first.
+ */
+export interface DreamFinding {
+  kind: 'entry' | 'link' | 'correction'
+  /** That of a link ends in a line after `→`: what the dream suggests to do with it, which nobody said. */
+  text: string
+  /** The entries it comes from. */
+  from: number[]
+  /** Not all of it is said there. */
+  hunch?: true
+  /** An entry of an earlier dream that this one replaces. */
+  replaces?: number
+}
+
+/** Plain data, to look through now or later. Nothing is written before `acceptDream`. */
+export interface Dream {
+  id: string
+  taskKey: string
+  scope?: string
+  direction: string
+  /** Take out what you do not want. */
+  found: DreamFinding[]
+  /** The entries it read for the first time. None are left when it is empty. */
+  read: number[]
+  /** How many are left once this one is accepted. */
+  unread: number
+}
+
+export interface DreamResult {
+  /** For `undoDream`. */
+  id: number
+  /** What was written. A finding whose entries changed since they were read is not. */
+  entries: number[]
 }
 
 export interface WalkOptions {

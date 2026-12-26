@@ -1,0 +1,93 @@
+// An entry as it is told to the application.
+
+import { retrievability } from './decay.ts'
+import { followUpIn, listIn, saidIn, statedIn, theirsIn } from './notes.ts'
+import type { Node, Store } from './store.ts'
+import type { DreamFinding, MemoryItem, Reach, Reading, Validity } from './types.ts'
+
+const headlineLength = 120
+/** On how many separate days somebody has to have found something of themselves before it counts. The number is Ombre-Brain's. */
+const daysToCount = 3
+
+export const isCandidate = (node: Node): boolean => daysSeen(node).length < daysToCount
+const daysSeen = (node: Node): string[] => node.metadata?.['self.seen']?.split(' ') ?? []
+
+export const remembered = (node: Node): number => (node.grade === 'authoritative' ? 1 : retrievability(node))
+
+export function itemOf(node: Node, { full, relevance = 0, reach }: { full: boolean; relevance?: number; reach?: Reach }): MemoryItem {
+  const { metadata = {}, validity } = node
+  const followUp = validity?.supersededBy === undefined && validity?.endedReason === undefined ? followUpIn(node.recheck) : undefined
+  return {
+    id: node.id,
+    headline: node.headline,
+    content: full || node.grade === 'authoritative' ? node.content : undefined,
+    grade: node.grade,
+    relevance,
+    retrievability: remembered(node),
+    degree: node.degree,
+    metadata: theirsIn(node.metadata),
+    occurrence: node.entryKind === 'dream' ? undefined : statedIn(node.occurrence),
+    scope: node.scope,
+    written: node.written,
+    ...saidIn(node.metadata),
+    kind: node.entryKind as MemoryItem['kind'],
+    followUp: followUp && { ...followUp, raised: node.raised },
+    ...(node.entryKind === 'self' ? { seen: daysSeen(node), candidate: isCandidate(node) || undefined } : {}),
+    dream: metadata['dream.id'] === undefined ? undefined
+      : { id: Number(metadata['dream.id']), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['kind'], hunch: metadata['dream.hunch'] === undefined ? undefined : true },
+    validity,
+    revision: node.revision,
+    reach,
+  }
+}
+
+/** Says of each item what it came from, which of that has changed since, and how a writer tied it to the others. */
+export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[]): MemoryItem[] {
+  const ids = items.map((i) => i.id)
+  const stated = store.among(ids, unsaid), sources = store.sources(ids)
+  return items.map((item) => {
+    const links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
+    const from = sources.get(item.id)
+    const changed = from && changedOf(from, nodes.get(item.id), now)
+    return { ...item, links: links.length > 0 ? links : undefined, from: from?.map((s) => s.id), changed: changed?.length ? changed : undefined }
+  })
+}
+
+/** The sources that ended after an entry was written. What had ended before then is known to it. */
+export const changedOf = (sources: { id: number; end?: Date }[], node: Node | undefined, now: Date): number[] => {
+  const known = listIn(node?.metadata?.['from.over'])
+  return sources.filter((s) => s.end && s.end <= now && !known.includes(s.id)).map((s) => s.id)
+}
+
+/** Leaves out what does not fit, though never the first or an authoritative one. A later, shorter one may still fit. */
+export function within(budget: number | undefined, items: MemoryItem[]): MemoryItem[] {
+  if (budget === undefined) return items
+  let spent = 0
+  return items.filter((item, i) => {
+    const cost = item.content?.length ?? item.headline.length + (item.passage?.text.length ?? 0)
+    const fits = i === 0 || item.grade === 'authoritative' || spent + cost <= budget
+    if (fits) spent += cost
+    return fits
+  })
+}
+
+export function admits(reading: Reading, validity: Validity | undefined, now: Date): boolean {
+  if (reading === 'history' || !validity) return true
+  const at = reading === 'current' ? now : reading
+  return (!validity.from || validity.from <= at) && (!validity.end || at < validity.end)
+}
+
+/** The start of the content on one line, cut at a space where there is one near enough, and never inside a character. */
+export function headlineOf(content: string): string {
+  const line = content.replace(/\r\n|[\n\r\f\v\x1c-\x1e\x85\u2028\u2029]/g, ' ').trim()
+  if (line.length <= headlineLength) return line
+  let cut = line.lastIndexOf(' ', headlineLength)
+  if (cut < headlineLength / 2) {
+    cut = 0
+    for (const { segment } of new Intl.Segmenter().segment(line)) {
+      if (cut + segment.length > headlineLength) break
+      cut += segment.length
+    }
+  }
+  return `${line.slice(0, cut || headlineLength).trimEnd()}…`
+}

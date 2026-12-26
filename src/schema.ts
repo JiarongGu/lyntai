@@ -2,7 +2,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn } from './search-terms.ts'
 
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
-// Two are our own: the vectors, kept with their entry so that nothing of an entry outlives it, and the index of pairs.
+// Two are our own: the vectors, kept with their entry so that nothing of an entry outlives it, and the index of pairs. So is the
+// column entry_kind: null for an ordinary entry, else 'feeling', 'self', 'dream', 'cue' for words an entry is found by, or 'dreaming'
+// for the record of what a dream read.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -26,9 +28,15 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_node (
   superseded_by INTEGER NULL,
   superseded_at TEXT NULL,
   ended_reason TEXT NULL,
-  revision INTEGER NOT NULL DEFAULT 0
+  revision INTEGER NOT NULL DEFAULT 0,
+  recheck TEXT NULL,
+  confirmed_at TEXT NULL,
+  entry_kind TEXT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_lyntai_memory_node_dedup ON lyntai_memory_node(engine, task_key, scope, content_hash);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_recheck ON lyntai_memory_node(engine, task_key) WHERE recheck IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_kind ON lyntai_memory_node(engine, task_key, entry_kind) WHERE entry_kind IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_successor ON lyntai_memory_node(superseded_by) WHERE superseded_by IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS lyntai_memory_edge (
   from_id INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE,
@@ -105,11 +113,14 @@ export function openDatabase(path: string): DatabaseSync {
     }
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
-    if (!held.includes('written_at')) {
+    const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind']
+    if (added.some((column) => !held.includes(column))) {
       // whole and by one process, while others that open the file as well wait
       database.exec('BEGIN IMMEDIATE')
       const now = columns()
-      if (now.length > 0 && !now.includes('written_at')) database.exec('ALTER TABLE lyntai_memory_node ADD COLUMN written_at TEXT NULL')
+      for (const column of added) {
+        if (now.length > 0 && !now.includes(column)) database.exec(`ALTER TABLE lyntai_memory_node ADD COLUMN ${column} TEXT NULL`)
+      }
       database.exec(`${schema} COMMIT`)
     }
     database.exec('PRAGMA journal_mode = WAL')

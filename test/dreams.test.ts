@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { openMemory, type Ask, type Dream, type Memory, type MemoryItem, type MemoryOptions } from '../src/index.ts'
+
+interface Row { source: number; text: string; dream?: true; from?: number[]; linked?: number[]; by?: string; date?: string }
+
+const rowsIn = (user: string): Row[] => user.split('\n').map((line) => JSON.parse(line) as Row)
+const fine = { contradicts: false, misattributed: false, supported: true }
+
+/** A model that answers with what it is given, numbered by the texts of the records, and finds every check in order unless told. */
+function dreamer(answer: (number: (text: string) => number, rows: Row[]) => object = () => ({ entries: [] }), verdict: (text: string) => object = () => fine) {
+  const asked: { system: string; rows: Row[] }[] = [], judged: { id: number; kind: string; text: string; records: { text: string }[] }[] = []
+  const ask: Ask = async ({ system, user }) => {
+    if (system.includes('"checks"')) {
+      const lines = user.split('\n').map((line) => JSON.parse(line))
+      judged.push(...lines)
+      return JSON.stringify({ checks: lines.map(({ id, text }) => ({ id, ...verdict(text) })) })
+    }
+    const rows = rowsIn(user)
+    asked.push({ system, rows })
+    return `Here it is:\n${JSON.stringify(answer((text) => rows.findIndex((r) => r.text.startsWith(text)) + 1, rows))}`
+  }
+  return { ask, asked, judged }
+}
+
+function memoryOf(t: TestContext, options: MemoryOptions = {}) {
+  let at = Date.UTC(2026, 5, 1)
+  const memory = openMemory(':memory:', { now: () => new Date((at += 60_000)), ...options })
+  t.after(() => memory.close())
+  return memory
+}
+
+const home = { taskKey: 'me', scope: 'home' }
+const write = async (memory: Memory, ...texts: string[]) => {
+  const ids = []
+  for (const content of texts) ids.push((await memory.remember({ ...home, content })).id)
+  return ids
+}
+const words = (items: MemoryItem[]) => items.map((i) => i.content)
+/** One entry a day, small dreams: what is read when a backlog is larger than a dream can hold. */
+async function live(memory: Memory, first: number, last: number): Promise<void> {
+  for (let day = first; day <= last; day++) await memory.remember({ ...home, content: `day ${day} walked`, at: new Date(Date.UTC(2026, 0, day)) })
+}
+const days = (rows: Row[]) => rows.filter((r) => !r.dream).map((r) => Number(r.text.split(' ')[1]))
+
+const lantern = ['The lantern fell in the wind and broke.', 'Otto glued the lantern.', 'In the storm the lantern broke again, at the glue.']
+
+test('a dream hands back what it made of several entries, and nothing is written before it is accepted', async (t) => {
+  const memory = memoryOf(t)
+  const [fell, glued, again] = await write(memory, ...lantern)
+  const text = 'Glue does not hold the lantern in wind: Otto glued it once and it broke at the glue.'
+  const { ask, asked, judged } = dreamer((n) => ({ entries: [{ text, from: [n('The lantern'), n('Otto'), n('In the storm')] }] }))
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  assert.deepEqual(dream.found, [{ kind: 'entry', text, from: [fell, glued, again] }])
+  assert.deepEqual([dream.direction, dream.read, dream.unread], ['default', [fell, glued, again], 0])
+  assert.equal(asked[0]?.rows.length, 3)
+  assert.deepEqual(judged[0]?.records.map((r) => r.text), lantern, 'and each was checked against the words it came from')
+  assert.equal((await memory.count('me')).entries, 3)
+
+  // plain data: it can wait in a file until somebody has looked through it
+  const { id, entries } = await memory.acceptDream(JSON.parse(JSON.stringify(dream)) as Dream)
+  const { items, dreams } = await memory.recall({ taskKey: 'me', query: 'lantern', detail: 'full', lens: 'lookup' })
+  assert.deepEqual(words(items).toSorted(), lantern.toSorted(), 'every original is there as it was')
+  assert.deepEqual(dreams.map((d) => [d.id, d.content, d.kind, d.dream, d.from]), [[entries[0], text, 'dream', { id, direction: 'default', what: 'entry', hunch: undefined }, [fell, glued, again]]])
+  await assert.rejects(memory.acceptDream(dream), /accepted before/)
+})
+
+test('a dream takes no place from what was said, whatever is asked', async (t) => {
+  const texts = Array.from({ length: 14 }, (_, i) => `The lantern was lit on evening ${i}.`)
+  const [plain, dreamt] = [memoryOf(t), memoryOf(t)]
+  for (const memory of [plain, dreamt]) await write(memory, ...texts)
+  const { ask } = dreamer((_, rows) => ({
+    entries: rows.slice(1).map((r) => ({ text: `The lantern, the lantern, the lantern: ${r.source}.`, from: [1, r.source] })),
+    links: [{ text: 'Two evenings.', use: 'Ask who lit it.', between: [1, 9] }],
+  }))
+  await dreamt.acceptDream(await dreamt.dream({ taskKey: 'me', ask }))
+  for (const lens of ['lookup', 'wander', undefined] as const) for (const query of ['lantern', 'evening 3', undefined]) {
+    const of = async (memory: Memory) => (await memory.recall({ taskKey: 'me', query, lens })).items.map((i) => i.id)
+    assert.deepEqual(await of(dreamt), await of(plain), `${lens} ${query}`)
+  }
+  assert.equal((await dreamt.recall({ taskKey: 'me', query: 'lantern' })).dreams.length, 3)
+})
+
+test('some of what a dream found can be kept, and accepting it can be undone', async (t) => {
+  const memory = memoryOf(t)
+  const ids = await write(memory, ...lantern, 'The gate closes at five.', 'From May on the gate closes at six.')
+  const { ask } = dreamer((n) => ({
+    entries: [{ text: 'The lantern breaks in wind.', from: [n('The lantern'), n('In the storm')] }, { text: 'Otto mends things.', from: [n('Otto'), n('The lantern')] }],
+    links: [{ text: 'Both are about evenings outside.', use: 'Check the gate when the lantern is lit.', between: [n('Otto'), n('The gate')] }],
+    corrections: [{ text: 'The gate closes at six now, not at five.', older: n('The gate'), newer: n('From May') }],
+  }))
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  assert.deepEqual(dream.found.map((f) => f.kind), ['entry', 'entry', 'correction', 'link'])
+  assert.equal(dream.found[3]?.text, 'Both are about evenings outside.\n→ Check the gate when the lantern is lit.')
+
+  const accepted = await memory.acceptDream({ ...dream, found: dream.found.filter((f) => f.text !== 'Otto mends things.') })
+  const all = async () => words((await memory.recall({ taskKey: 'me', kind: 'dream', detail: 'full' })).items)
+  assert.equal((await all()).length, 3)
+  const gate = async () => (await memory.recall({ taskKey: 'me', query: 'gate', lens: 'lookup' })).items.map((i) => i.id)
+  assert.deepEqual(await gate(), [ids[4]])
+  const five = (await memory.expand(ids[3]!, { lens: 'wander' })).items
+  assert.equal(five[0]?.validity?.supersededBy, ids[4], 'overturned, and still to be read')
+  assert.equal(five.find((i) => i.id === ids[1])?.reach?.kind, 'dreamt', 'wandering goes where a dream saw a connection')
+  assert.deepEqual((await memory.expand(ids[1]!)).dreams.map((d) => d.dream?.what), ['link'], 'and what it said of it stands beside either end')
+
+  assert.equal(await memory.undoDream(accepted.id, { taskKey: 'other' }), false)
+  assert.equal(await memory.undoDream(accepted.id, { taskKey: 'me' }), true)
+  assert.deepEqual([await all(), (await gate()).toSorted()], [[], [ids[3], ids[4]]])
+  assert.ok(!(await memory.expand(ids[3]!, { lens: 'wander' })).items.some((i) => i.reach?.kind === 'dreamt'))
+  assert.equal(await memory.undoDream(accepted.id, { taskKey: 'me' }), false)
+  assert.equal((await memory.dream({ taskKey: 'me', ask })).read.length, 5, 'what it had read is read again')
+})
+
+test('the check refuses what the records do not bear, and what they only hint at is kept as a hunch', async (t) => {
+  const memory = memoryOf(t)
+  await write(memory, 'Mei asked for a QR check at the harbour club, to be confirmed.', 'The harbour club: no QR codes after all.', 'A cable is to be sent on Friday.', 'The pier shows a film on Friday.')
+  const { ask } = dreamer((n) => ({
+    entries: [
+      { text: 'Hold any change until it is confirmed.', from: [n('Mei'), n('The harbour')] },
+      { text: 'For the harbour club a QR check was asked for and then dropped.', from: [n('Mei'), n('The harbour')] },
+      { text: 'Mei does not like QR codes.', from: [n('Mei'), n('The harbour')] },
+      { text: 'Nobody judged this.', from: [n('Mei'), n('The pier')] },
+    ],
+    links: [
+      { text: 'The cable is for the film.', use: 'Send the cable to the pier.', between: [n('A cable'), n('The pier')] },
+      { text: 'Both are on Friday.', use: 'Ask whether the cable is for the film.', between: [n('A cable'), n('The pier')] },
+    ],
+  }), (text) => {
+    if (text.startsWith('Hold any')) return { ...fine, misattributed: true }
+    if (text.startsWith('The cable is')) return { ...fine, contradicts: true }
+    if (text.startsWith('Nobody')) return {}
+    return { ...fine, supported: !text.startsWith('Mei does') && !text.startsWith('Both') }
+  })
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  assert.deepEqual(dream.found.map((f) => [f.text.split('\n')[0], f.hunch]), [
+    ['For the harbour club a QR check was asked for and then dropped.', undefined], ['Mei does not like QR codes.', true], ['Both are on Friday.', undefined],
+  ])
+  await memory.acceptDream(dream)
+  assert.deepEqual((await memory.recall({ taskKey: 'me', kind: 'dream', query: 'does not like' })).items[0]?.dream?.hunch, true)
+})
+
+test('what does not hold together in an answer is left out, and an answer that is none fails and leaves all unread', async (t) => {
+  const memory = memoryOf(t)
+  const [fell, glued] = await write(memory, ...lantern)
+  await memory.remember({ ...home, content: 'Never deploy on a Friday.', grade: 'authoritative' })
+  await memory.remember({ ...home, content: 'Mend the lantern.', followUp: true })
+  const { ask, judged } = dreamer((n) => ({
+    entries: [
+      { text: 'Only one.', from: [1] }, { text: 'Unknown.', from: [1, 77] }, { text: lantern[1], from: [1, 2] }, { text: ' ', from: [1, 2] }, null,
+      { text: 'Glue was no help.', from: [n('The lantern'), n('Otto')] }, { text: 'Not a dream.', from: [1, 2], replaces: 3 },
+    ],
+    links: [{ text: 'No use.', between: [1, 2] }, { text: 'Three.', use: 'None.', between: [1, 2, 3] }],
+    corrections: [
+      { text: 'Deploy on Friday.', older: n('Never'), newer: n('In the storm') }, { text: 'The other way round.', older: n('In the storm'), newer: n('The lantern') },
+      { text: 'It was glued, so it need not be mended.', older: n('Mend'), newer: n('Otto') },
+    ],
+  }))
+  assert.deepEqual((await memory.dream({ taskKey: 'me', ask })).found, [{ kind: 'entry', text: 'Glue was no help.', from: [fell, glued] }])
+  assert.equal(judged.length, 1)
+  for (const answer of ['I would rather not.', '{"entries": "none"}', '[]']) await assert.rejects(memory.dream({ taskKey: 'me', ask: async () => answer }), /did not answer/)
+  await assert.rejects(memory.dream({ taskKey: 'me', ask: async () => { throw new Error('down') } }), /down/)
+  await assert.rejects(memory.dream({ taskKey: 'me' }), /no model/)
+  assert.equal((await memory.dream({ taskKey: 'me', ask })).read.length, 5)
+})
+
+test('of a backlog the newest and the oldest are read in turn, across restarts, and each entry once', async () => {
+  const folder = join(import.meta.dirname, '../.tmp')
+  mkdirSync(folder, { recursive: true })
+  const path = join(mkdtempSync(join(folder, 'test-')), 'memory.db')
+  const open = () => openMemory(path)
+  let memory = open()
+  await live(memory, 1, 20)
+  const read: number[][] = []
+  for (let night = 0; night < 40; night++) {
+    memory.close()
+    memory = open()
+    const { ask, asked } = dreamer()
+    const dream = await memory.dream({ taskKey: 'me', ask, entries: 4 })
+    read.push(days(asked[0]?.rows ?? []))
+    if (night === 1) assert.deepEqual((await memory.dream({ taskKey: 'me', ask, entries: 4 })).read, dream.read, 'a dream nobody accepted is read again')
+    await memory.acceptDream(dream)
+    if (night === 0) await live(memory, 21, 21)
+    if (dream.unread === 0) break
+  }
+  assert.deepEqual(read[0], [17, 18, 19, 20])
+  assert.equal(read[1]?.[0], 1)
+  assert.ok(read[2]?.includes(21), 'what came meanwhile has its turn before the backlog is done')
+  assert.deepEqual([...new Set(read.flat())].toSorted((a, b) => a - b), Array.from({ length: 21 }, (_, i) => i + 1))
+  assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer().ask })).read, [])
+  memory.close()
+  rmSync(dirname(path), { recursive: true })
+})
+
+test('an end can be named, so that a part a model will not answer for does not hold up the rest', async (t) => {
+  const memory = memoryOf(t)
+  await live(memory, 1, 12)
+  const refused = async () => { throw new Error('refused') }
+  await assert.rejects(memory.dream({ taskKey: 'me', ask: refused, entries: 4 }), /refused/)
+  const { ask, asked } = dreamer()
+  await memory.dream({ taskKey: 'me', ask, entries: 4, end: 'oldest' })
+  assert.equal(days(asked[0]!.rows)[0], 1)
+})
+
+test('what is new is read beside what is nearest to it, and an earlier dream comes back to be bettered', async (t) => {
+  const memory = memoryOf(t)
+  await live(memory, 1, 30)
+  const [mended, wind] = await write(memory, 'The lantern was mended with glue.', 'Glue does not like the wind.')
+  const first = dreamer((n) => ({ entries: [{ text: 'The lantern is glued and may not stand the wind.', from: [n('The lantern'), n('Glue')] }] }))
+  const { entries } = await memory.acceptDream(await memory.dream({ taskKey: 'me', ask: first.ask }))
+
+  const [broke] = await write(memory, 'The lantern broke in the wind.')
+  const better = 'The lantern was glued and broke in the wind: glue does not hold it.'
+  const { ask, asked } = dreamer((n, rows) => ({ entries: [{ text: better, from: [n('The lantern broke'), rows.find((r) => r.dream)!.source], replaces: rows.find((r) => r.dream)!.source }] }))
+  const dream = await memory.dream({ taskKey: 'me', ask, entries: 6 })
+  const rows = asked[0]!.rows
+  assert.ok(rows.length <= 7 && [mended, wind].every((id) => dream.found[0]!.from.includes(id!)))
+  assert.deepEqual([rows.at(-1)?.dream, rows.at(-1)?.from?.map((n) => rows[n - 1]!.text)], [true, ['The lantern was mended with glue.', 'Glue does not like the wind.']])
+  assert.deepEqual(dream.read, [broke])
+  assert.deepEqual(dream.found, [{ kind: 'entry', text: better, from: [broke, mended, wind], replaces: entries[0] }])
+
+  const { id } = await memory.acceptDream(dream)
+  const now = async () => words((await memory.recall({ taskKey: 'me', kind: 'dream', detail: 'full' })).items)
+  assert.deepEqual(await now(), [better])
+  await memory.undoDream(id, { taskKey: 'me' })
+  assert.deepEqual(await now(), ['The lantern is glued and may not stand the wind.'])
+})
+
+test('a direction says what a dream is for, reads the memory for itself, and stands on what it wrote', async (t) => {
+  const memory = memoryOf(t)
+  await memory.remember({ ...home, content: 'No, take the smaller one, the big one frightens her.', by: 'Mei', at: new Date('2026-03-02T10:00:00Z') })
+  await write(memory, 'Mei lit a candle for the cat.')
+  const answer = (text: string) => dreamer(() => ({ entries: [{ text, from: [1, 2] }] }))
+  await memory.acceptDream(await memory.dream({ taskKey: 'me', ask: answer('Buy small things.').ask }))
+  const person = answer('Mei is gentle with animals.')
+  const dream = await memory.dream({ taskKey: 'me', ask: person.ask, direction: 'person', wants: 'Only about Mei as a person.' })
+  assert.match(person.asked[0]!.system, /Only about Mei as a person\.$/)
+  assert.deepEqual([person.asked[0]!.rows[0]?.by, person.asked[0]!.rows[0]?.date, person.asked[0]!.rows.length], ['Mei', '2026-03-02', 2])
+  await memory.acceptDream(dream)
+  const dreams = (await memory.recall({ taskKey: 'me', query: 'Mei cat', detail: 'full' })).dreams
+  assert.deepEqual(dreams.map((d) => [d.content, d.dream?.direction]).toSorted(), [['Buy small things.', 'default'], ['Mei is gentle with animals.', 'person']])
+  assert.deepEqual((await memory.dream({ taskKey: 'me', ask: person.ask, direction: 'person' })).read, [])
+})
+
+test('a dream that rests on what was corrected since is not brought up, and one that knew of it is', async (t) => {
+  const memory = memoryOf(t)
+  const [five, six] = await write(memory, 'The gate closes at five.', 'From May on the gate closes at six.', 'Otto has the gate key.')
+  const { ask } = dreamer((n) => ({
+    entries: [{ text: 'The gate used to close at five and closes at six since May.', from: [n('The gate'), n('From May')] }, { text: 'Otto locks the gate at six.', from: [n('Otto'), n('From May')] }],
+    corrections: [{ text: 'Six now.', older: n('The gate'), newer: n('From May') }],
+  }))
+  await memory.acceptDream(await memory.dream({ taskKey: 'me', ask }))
+  const dreams = async () => words((await memory.recall({ taskKey: 'me', query: 'gate', detail: 'full' })).dreams).toSorted()
+  assert.deepEqual(await dreams(), ['Otto locks the gate at six.', 'The gate used to close at five and closes at six since May.'])
+  await memory.remember({ ...home, content: 'The gate closes at seven.', supersedes: [six!] })
+  assert.deepEqual(await dreams(), [])
+  const kept = (await memory.recall({ taskKey: 'me', kind: 'dream', query: 'used to' })).items[0]
+  assert.deepEqual([kept?.from, kept?.changed], [[five, six], [six]])
+})
+
+test('what changed while a dream was looked through is not written', async (t) => {
+  const memory = memoryOf(t)
+  const ids = await write(memory, ...lantern)
+  const { ask } = dreamer((n) => ({ entries: [{ text: 'It breaks in wind.', from: [n('The lantern'), n('In the storm')] }, { text: 'Otto glued what the wind broke.', from: [n('Otto'), n('The lantern')] }] }))
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  await memory.end(ids[2]!, { taskKey: 'me', reason: 'It was another lantern.' })
+  const { entries } = await memory.acceptDream(dream)
+  assert.deepEqual([entries.length, words((await memory.expand(entries[0]!)).items)[0]], [1, 'Otto glued what the wind broke.'])
+})
+
+test('forgetting takes what a dream wrote from it as well', async (t) => {
+  const memory = memoryOf(t)
+  await memory.remember({ taskKey: 'me', scope: 'health', content: 'Mei takes the drops twice a day.' })
+  await write(memory, 'Mei was asleep by nine.', 'The lamp was still on.')
+  const { ask } = dreamer((n) => ({ entries: [{ text: 'The drops make Mei sleepy.', from: [n('Mei was'), n('Mei takes')] }, { text: 'Mei falls asleep with the lamp on.', from: [n('Mei was'), n('The lamp')] }] }))
+  await memory.acceptDream(await memory.dream({ taskKey: 'me', ask }))
+  assert.equal(await memory.forget('me', 'health'), 2)
+  assert.deepEqual(words((await memory.recall({ taskKey: 'me', kind: 'dream', detail: 'full' })).items), ['Mei falls asleep with the lamp on.'])
+})
+
+test('a single new entry with nothing near it costs no call, and is read', async (t) => {
+  const memory = memoryOf(t)
+  const [id] = await write(memory, 'The lantern fell.')
+  const dream = await memory.dream({ taskKey: 'me', ask: async () => { throw new Error('nobody should be asked') } })
+  assert.deepEqual([dream.found, dream.read], [[], [id]])
+})
