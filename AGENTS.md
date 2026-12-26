@@ -22,8 +22,11 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - What a dream says of entries that were there before it is a claim in `src/claims.ts`. How an entry stands is worked out from the claims that
   stand and from what people said, and nothing is counted back. So whatever accepting a dream does to an older entry has to be such a claim, or go
   with an entry of the dream; and taking dreams back in any order leaves what a memory without them would be, which `test/claims.test.ts` tries.
-- No words are lost that nobody deleted, nor those of an entry that was deleted because another stands in its place: what hung on it is handed on in
-  `src/handing.ts`. Without a dream anywhere, none of this may change what a write or a reading does.
+- No words are lost that nobody deleted, nor those of an entry that was deleted because another stands in its place. Of such an entry the words go and the
+  place stays, `gone` by its `standing`: its times, its ties, and what was made of it. None of that is ever written over to be of the other; a reading that
+  comes upon the place is told what stands there. No word of it may be left in the row, nor a digest, and a program that does not know it sees no entry.
+- Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later.
+- Without a dream anywhere, none of this may change what a write or a reading does.
 - The prompt that was measured stands in `src/dream.ts` word for word. Another wording comes beside it, with readings of its own: over parts not
   read for it before, settled beforehand, once.
 - No runtime dependencies. A model is a function the application passes in.

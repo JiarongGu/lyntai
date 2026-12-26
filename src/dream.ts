@@ -70,9 +70,9 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
       ...store.seed(taskKey, scope, rows.get(id)!.content, 10, { kind: 'dream' }).filter((s) => s.matched)]
     for (const dream of new Map(candidates.map((d) => [d.id, d])).values()) {
       if (dreams.length >= Math.max(1, Math.floor(entries / entriesPerDream))) return
-      const sources = store.sources([dream.id]).get(dream.id) ?? [], from = sources.map((s) => s.id)
+      const sources = store.sources([dream.id]).get(dream.id) ?? [], from = [...new Set(sources.map((s) => s.id))]
       if (dream.metadata?.['dream.direction'] !== direction || dream.validity?.end) continue
-      if (changedOf(sources, dream, now).length === 0 && from.every((s) => readable.has(s)) && take(...from)) dreams.push({ node: dream, linked: [], from })
+      if (changedOf(sources, now).length === 0 && from.every((s) => readable.has(s)) && take(...from)) dreams.push({ node: dream, linked: [], from })
     }
   }
 

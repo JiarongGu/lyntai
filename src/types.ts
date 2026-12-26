@@ -232,7 +232,7 @@ export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
   retrievability: number
   /** How many ties it has. */
   degree: number
-  /** The entries it came from, and which of them were corrected or ended since: it may be worth another look then. */
+  /** The entries it came from, and which of them were corrected or ended since: it may be worth another look then. One of these may be deleted by now. */
   from?: number[]
   changed?: number[]
   /** What it took the place of, and what that had, the latest first. In a recall and an `expand`. */
@@ -261,8 +261,8 @@ export interface DreamMark {
   /** Not all of it is said in what it came from. */
   hunch?: true
   /**
-   * A part of it is over, or was taken back, and it is told all the same, for it is all that is left of another entry that was deleted. `changed`
-   * names that part where it is still there. No dream reads it.
+   * One of the entries it was made from is over, or was taken back with the dream that wrote it, or its own dream was; and it is told all the same, for
+   * nothing else tells what was deleted for it. `changed` names what is over where that is still there. No dream reads it.
    */
   kept?: true
   form?: DreamFinding['form']
@@ -436,7 +436,11 @@ export interface DreamResult {
    * another. What they would have put away is there, and the next dream reads it again. Taking back what stands against them has them count.
    */
   overruled: number[]
-  /** With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, and nothing with them. */
+  /**
+   * With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, now or later, and nothing is told less for it, if you name
+   * all of them together. But an entry named alone that is told by itself again meanwhile, also if it is the only one here, is one whose words are to be
+   * nowhere.
+   */
   replaced: number[]
 }
 
@@ -446,8 +450,8 @@ export interface UndoResult {
   /** Entries that were deleted since, and cannot come back. */
   missing: number[]
   /**
-   * Entries that stay, being all that is left of what they took the place of: of this dream, or of a later one that was built on it. By the
-   * `dream` each carries, `only` takes it back all the same.
+   * Entries that are told all the same, for nothing else tells what was deleted for them: of this dream, or of another. Each says so in its `dream`, by
+   * which `only` takes it back as well.
    */
   kept: number[]
 }

@@ -1,6 +1,6 @@
 // An entry as it is told to the application.
 
-import { dayOf, followUpIn, overIn, partsIn, saidIn, statedIn, theirsIn } from './notes.ts'
+import { dayOf, followUpIn, partsIn, saidIn, statedIn, theirsIn } from './notes.ts'
 import type { Node, Source, Store } from './store.ts'
 import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
@@ -90,19 +90,21 @@ export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: No
  */
 export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[], wanted: (node: Node) => boolean): MemoryItem[] {
   const ids = items.map((i) => i.id)
-  const stated = store.among(ids, unsaid), sources = store.sources(ids)
-  const others = wanted === every ? [] : items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(i.parts ?? []).map((p) => p.id), ...(sources.get(i.id) ?? []).map((s) => s.id)]).filter((id) => id !== undefined)
+  const stated = store.among(ids, unsaid), sources = store.sources(ids), tellers = store.tellers(items.flatMap((i) => i.validity?.supersededBy ?? []))
+  const others = wanted === every ? [] : [...items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(i.parts ?? []).map((p) => p.id), ...(sources.get(i.id) ?? []).map((s) => s.id)]), ...tellers.values()].filter((id) => id !== undefined)
   const known = new Map([...store.some(new Set(others.filter((id) => !nodes.has(id)))), ...nodes.values()].map((n) => [n.id, n]))
   // one that was deleted is no secret, and tells that something was there
   const told = (id: number | undefined) => (id !== undefined && known.has(id) && !wanted(known.get(id)!) ? undefined : id)
   return items.map((item) => {
     const { validity, reach } = item
     const links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
-    const from = sources.get(item.id)?.filter((s) => told(s.id) !== undefined)
-    const changed = from && changedOf(from, nodes.get(item.id), now), parts = item.parts?.filter((p) => told(p.id) !== undefined)
+    const sound = sources.get(item.id)?.filter((s) => told(s.id) !== undefined), from = [...new Set(sound?.map((s) => s.id))]
+    const changed = sound && changedOf(sound, now), parts = item.parts?.filter((p) => told(p.id) !== undefined)
+    // where the words of what replaced it are gone, what tells these did
+    const by = validity?.supersededBy, successor = by !== undefined && tellers.has(by) ? tellers.get(by) : by
     return {
-      ...item, ...(parts ? { parts: parts.length > 0 ? parts : undefined } : {}), links: links.length > 0 ? links : undefined, from: from?.length ? from.map((s) => s.id) : undefined, changed: changed?.length ? changed : undefined,
-      validity: validity && { ...validity, supersededBy: told(validity.supersededBy) }, reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
+      ...item, ...(parts ? { parts: parts.length > 0 ? parts : undefined } : {}), links: links.length > 0 ? links : undefined, from: from.length > 0 ? from : undefined, changed: changed?.length ? changed : undefined,
+      validity: validity && { ...validity, supersededBy: told(successor) }, reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
     }
   })
 }
@@ -111,11 +113,8 @@ export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, N
  * The sources that ended after an entry was written. How one had ended before then is known to it. What a dream wrote was made of what held then, so
  * there one counts as well that is now said to hold from some later time on.
  */
-export const changedOf = (sources: Source[], node: Node | undefined, now: Date): number[] => {
-  const known = overIn(node?.metadata), dreamt = node?.metadata?.['dream.id'] !== undefined
-  return sources.filter((s) => (dreamt && s.from && s.from > now)
-    || (s.end && s.end <= now && known[s.id] !== null && !(s.by !== undefined && known[s.id] === s.by))).map((s) => s.id)
-}
+export const changedOf = (sources: Source[], now: Date): number[] => [...new Set(sources.filter((s) => (s.dreamt && s.from && s.from > now)
+  || (s.end && s.end <= now && s.known !== null && !(s.by !== undefined && s.known === s.by))).map((s) => s.id))]
 
 /** Leaves out what does not fit, though never the first or an authoritative one. A later, shorter one may still fit. */
 export function within(budget: number | undefined, items: MemoryItem[]): MemoryItem[] {

@@ -2,10 +2,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn } from './search-terms.ts'
 
 /**
- * Where an entry stands: among the items when there is none; `beside` them; as a `cue`, other words that one of either is found by; or as
- * the record of a `dreaming`, which is in no index.
+ * Where an entry stands: among the items when there is none; `beside` them; as a `cue`, other words that one of either is found by; as the
+ * record of a `dreaming`; or nowhere, being `gone`: its words are deleted, and only its place is kept, with its times and its ties, for what a dream
+ * put there tells them. The last two are in no index.
  */
-export type Standing = 'beside' | 'cue' | 'beside-cue' | 'dreaming'
+export type Standing = 'beside' | 'cue' | 'beside-cue' | 'dreaming' | 'gone'
 
 /** The words of some of the entries, and the triggers that keep them. A file of the .NET library has these triggers for every entry. */
 const index = (name: string, holds: (row: string) => string): string => `
@@ -165,7 +166,7 @@ export function openDatabase(path: string): DatabaseSync {
       return String(terms).split('\n').filter((term) => capitals.includes(term)).length
     })
     const unindexed = database.prepare(`SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)
-      AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND standing IS NOT 'dreaming'`).all()
+      AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND COALESCE(standing, '') NOT IN ('dreaming', 'gone')`).all()
     if (unindexed.length > 0) {
       database.exec('BEGIN IMMEDIATE')
       for (const { id } of unindexed) indexPairs(database, id as number)
@@ -182,10 +183,12 @@ export function openDatabase(path: string): DatabaseSync {
 export function indexPairs(database: DatabaseSync, id: number): void {
   const { headline, content, standing } = database.prepare('SELECT headline, content, standing FROM lyntai_memory_node WHERE id = ?').get(id)!
   if (standing === 'dreaming') return
-  const index = indexOf(standing as Standing | null)
-  const elsewhere = database.prepare(`DELETE FROM ${index === indexOf('beside') ? indexOf(null) : indexOf('beside')}_pairs WHERE rowid = ?`)
-  // the index numbers rows of its own beyond what a number holds, and the last of them is reported
-  elsewhere.setReadBigInts(true)
-  elsewhere.run(id)
-  database.prepare(`INSERT OR REPLACE INTO ${index}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
+  const index = standing === 'gone' ? undefined : indexOf(standing as Standing | null)
+  for (const other of [indexOf(null), indexOf('beside')].filter((name) => name !== index)) {
+    const elsewhere = database.prepare(`DELETE FROM ${other}_pairs WHERE rowid = ?`)
+    // the index numbers rows of its own beyond what a number holds, and the last of them is reported
+    elsewhere.setReadBigInts(true)
+    elsewhere.run(id)
+  }
+  if (index) database.prepare(`INSERT OR REPLACE INTO ${index}_pairs (rowid, pairs) VALUES (?, ?)`).run(id, pairsIn(`${headline}\n${content}`).join(' '))
 }

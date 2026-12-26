@@ -97,6 +97,7 @@ test('what cannot be undone is named, and nothing is lost over it', async (t) =>
   const { id, entries } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text, from: [a, b] }], [a, b, c]), replace)
   await memory.forget('me', [a, b])
   assert.deepEqual(await memory.undoDream(id, { taskKey: 'me' }), { whole: false, missing: [a, b], kept: entries })
+  assert.equal((await memory.expand(entries[0]!)).items[0]?.dream?.kept, true, 'which it says itself')
   assert.deepEqual(await texts(memory), [text, 'The oven is old.'], 'nothing else holds these words any more')
   assert.deepEqual((await memory.undoDream(id, { taskKey: 'me', only: entries })), { whole: false, missing: [a, b], kept: [] })
   assert.deepEqual(await texts(memory), ['The oven is old.'], 'though it can be taken back by itself')
@@ -318,7 +319,7 @@ test('one merged entry may take the place of another, which is deleted, and all 
   const two = await fold(memory, dreamt('two', [{ what: 'entry', text: 'Lamp on, cat asleep, dog awake, gate at six, Lin out.', from: [first, dog] }], [], 'other')), last = two.entries[0]!
   assert.deepEqual((await memory.expand(old)).items[0]?.validity?.supersededBy, last, 'what the one had corrected is not told again')
   assert.deepEqual((await memory.recall({ taskKey: 'me', kind: 'dream-note', limit: 9 })).items.map((i) => i.dream?.what).toSorted(), ['correction', 'link'], 'nor is the note of it gone')
-  assert.deepEqual((await memory.expand(written)).items[0]?.from, [lin])
+  assert.deepEqual((await memory.expand(written)).items[0]?.from, [last], 'and what people wrote from the one is told to come from what tells it now')
   // it rests on what the first had not taken the place of
   await memory.end(lin, { taskKey: 'me', reason: 'She was in.' })
   assert.deepEqual([(await memory.expand(last)).items[0]?.changed, (await memory.expand(last)).items[0]?.dream?.kept], [[lin], true])
@@ -432,6 +433,17 @@ test('what was written and does not count is named, and only what was replaced i
   await ring.undoDream(since.id, { taskKey: 'me' })
   await ring.undoDream(both.id, { taskKey: 'me' })
   assert.deepEqual(await texts(ring), ['a and b', 'b', 'c and d', 'd', 'e', 'f'])
+
+  // also one that takes the place of what one of the ring says is so now
+  const other = memoryOf(t), [x, p, q] = await write(other, 'x', 'p', 'q'), y = (await other.remember({ taskKey: 'me', scope: 'work', content: 'y' })).id
+  // each of the two takes the place of what it has of its own scope
+  const pair = await other.acceptDream(dreamt('one', [{ what: 'entry', text: 'x and y', from: [x, y] }, { what: 'entry', text: 'y and x', from: [y, x] }]), replace)
+  const no = await other.acceptDream(dreamt('two', [{ what: 'correction', text: 'p', from: [pair.entries[0]!, p] }, { what: 'correction', text: 'q', from: [pair.entries[1]!, q] }]))
+  assert.deepEqual([no.overruled, await texts(other)], [no.entries, ['p', 'q', 'x', 'y']])
+  await other.acceptDream(dreamt('three', [{ what: 'entry', text: 'p and x', from: [p, x] }]), replace)
+  const standing = await texts(other), [more] = await write(other, 'more')
+  await other.undoDream((await other.acceptDream(dreamt('four', [{ what: 'correction', text: 'no y', from: [y, more] }]))).id, { taskKey: 'me' })
+  assert.deepEqual([standing, await texts(other)], [['p and x', 'q', 'y'], ['more', 'p and x', 'q', 'y']])
 })
 
 test('what a person said of one bettering of an entry stands though another one counts again', async (t) => {
