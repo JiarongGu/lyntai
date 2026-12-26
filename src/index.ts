@@ -2,5 +2,5 @@ export { openMemory, type Memory, type MemoryOptions } from './memory.ts'
 export type {
   AcceptOptions, AroundOptions, Ask, Detail, Dream, DreamFinding, DreamMark, DreamOptions, DreamResult, Earlier, Embedder, ExpandOptions, FollowUpQuery, Grade,
   Lens, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Passage, Reach, Reading,
-  RetraceQuery, Story, StoryName, UndoOptions, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
+  RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'

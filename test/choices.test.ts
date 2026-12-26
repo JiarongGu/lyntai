@@ -177,7 +177,7 @@ test('what a dream made can take the place of what it was made from, which can t
   assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer(seen) })).read, [], 'its own words are nothing new to it')
   assert.ok((await memory.dream({ taskKey: 'me', ask: dreamer(seen), direction: 'other' })).read.includes(made!.id))
 
-  assert.equal(await memory.undoDream(first.id, { taskKey: 'me' }), true)
+  assert.deepEqual(await memory.undoDream(first.id, { taskKey: 'me' }), { whole: true, missing: [], kept: [] })
   assert.deepEqual(await about(), [fell, glued, again, rule, mend])
 
   const { entries } = await memory.acceptDream({ ...dream, id: 'again' }, { originals: 'replace' })

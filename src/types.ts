@@ -367,7 +367,9 @@ export interface Dream {
 export interface AcceptOptions {
   /**
    * What becomes of the entries a new one was made from. `keep` when left out: they stay, to be found as before and opened from the new
-   * one, which read best when that was measured. `replace`: they end as if the new one had superseded them. Neither deletes; `forget` does.
+   * one, which read best when that was measured. `replace`: they end as if the new one had superseded them. It
+   * takes the place of those alone that it can stand for, of the same scope, kind, story and speaker, and carries what they had in common; a
+   * `hunch` takes none. Neither deletes; `forget` does.
    */
   originals?: 'keep' | 'replace'
 }
@@ -383,8 +385,19 @@ export interface UndoOptions {
 export interface DreamResult {
   /** For `undoDream`. */
   id: number
-  /** What was written. A finding whose entries changed since they were read is not. */
+  /** What was written. A finding is not when one of its entries was replaced, ended or forgotten since it was read. */
   entries: number[]
+  /** With `originals: 'replace'`, the entries whose place was taken. */
+  replaced: number[]
+}
+
+export interface UndoResult {
+  /** Whether all of it is undone: nothing was missing for it, and nothing had to stay. */
+  whole: boolean
+  /** Entries that were deleted since, and cannot come back. */
+  missing: number[]
+  /** Entries of the dream that stay, being all that is left of what they took the place of. `only` takes them back all the same. */
+  kept: number[]
 }
 
 export interface WalkOptions {

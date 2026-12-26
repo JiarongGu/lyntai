@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
+import type { Step } from './ledger.ts'
 import { dreamKinds, listIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
 import { indexOf, indexPairs, openDatabase, type Standing } from './schema.ts'
@@ -480,6 +481,25 @@ export class Store {
       AND standing = 'dreaming' AND content = @direction ORDER BY id`, { taskKey, direction }).map((row) => ({ id: row.id, read: listIn(row.read) }))
   }
 
+  /** What a dream read, and what accepting it did. */
+  record(id: number): { read: number[]; steps: Step[] } {
+    const metadata = this.node(id)?.metadata
+    return { read: listIn(metadata?.['dream.read']), steps: JSON.parse(metadata?.['dream.steps'] ?? '[]') }
+  }
+
+  keepRecord(id: number, { read, steps }: { read: number[]; steps: Step[] }): void {
+    this.#run('UPDATE lyntai_memory_node SET metadata = @metadata WHERE id = @id AND engine = @engine',
+      { id, metadata: metadataText({ 'dream.read': JSON.stringify(read), 'dream.steps': JSON.stringify(steps) }) })
+  }
+
+  /** Has no dream undo that this entry ended. */
+  disown(taskKey: string, ended: number): void {
+    for (const { id } of this.#all(`SELECT id FROM lyntai_memory_node WHERE engine = @engine AND task_key = @taskKey AND standing = 'dreaming'`, { taskKey })) {
+      const { read, steps } = this.record(id), left = steps.filter((s) => s.did !== 'ended' || s.id !== ended)
+      if (left.length < steps.length) this.keepRecord(id, { read, steps: left })
+    }
+  }
+
   /** What a direction has to read again, since what it had made of it was built on something that was taken back; and after which entry that was. */
   readAgain(taskKey: string, direction: string): { read: number[]; after: number }[] {
     return this.#all(`SELECT m.value FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
@@ -487,11 +507,49 @@ export class Store {
       WHERE m.key = 'dream.again' AND n.engine = @engine AND n.task_key = @taskKey ORDER BY n.id`, { taskKey, direction }).map((row) => JSON.parse(row.value))
   }
 
-  /** What dreams built on these entries, as long as it stands. */
+  /** What dreams built on these entries, but for what was ended. */
   builtOn(ids: number[]): number[] {
     return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id
-      WHERE e.kind = 'builds-on' AND e.to_id IN (SELECT value FROM json_each(@ids)) AND n.superseded_by IS NULL AND n.ended_reason IS NULL`,
+      WHERE e.kind = 'builds-on' AND e.to_id IN (SELECT value FROM json_each(@ids)) AND n.ended_reason IS NULL`,
     { ids: JSON.stringify(ids) }).map((row) => row.id)
+  }
+
+  /** Whether another link that a dream saw ties these two. */
+  linkedBy(a: number, b: number, but: number): boolean {
+    return this.#get(`SELECT 1 FROM lyntai_memory_edge x JOIN lyntai_memory_edge y ON y.from_id = x.from_id AND y.kind = 'comes-from' AND y.to_id = @b
+      JOIN lyntai_memory_node n ON n.id = x.from_id JOIN lyntai_memory_node_meta m ON m.node_id = n.id AND m.key = 'dream.what' AND m.value = 'link'
+      WHERE x.kind = 'comes-from' AND x.to_id = @a AND n.id <> @but AND n.ended_reason IS NULL LIMIT 1`, { a, b, but }) !== undefined
+  }
+
+  /** The entries of a scope, or those with these ids, and the words these are found by. Never the record of a dream. */
+  named(taskKey: string, what: string | number[]): number[] {
+    const ids = Array.isArray(what)
+    return this.#all(`SELECT n.id FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NOT 'dreaming'${ids ? ` AND NOT ${inside} AND n.id IN (SELECT value FROM json_each(@ids))` : ''}`,
+      { taskKey, scope: ids ? undefined : what, ids: ids ? JSON.stringify(what) : undefined }).map((row) => row.id)
+  }
+
+  /** What dreams put in the place of these entries. */
+  placed(ids: number[]): number[] {
+    return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_node o JOIN lyntai_memory_node n ON n.id = o.superseded_by
+      WHERE o.id IN (SELECT value FROM json_each(@ids)) AND ${dreamt}`, { ids: JSON.stringify(ids) }).map((row) => row.id)
+  }
+
+  /** What dreams wrote of these entries. */
+  dreamtOf(ids: number[]): number[] {
+    return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id
+      WHERE e.kind IN ('comes-from', 'builds-on') AND e.to_id IN (SELECT value FROM json_each(@ids)) AND ${dreamt}`, { ids: JSON.stringify(ids) }).map((row) => row.id)
+  }
+
+  /** The other words these entries are found by. */
+  cuesOf(ids: number[]): string[] {
+    return this.#all(`SELECT DISTINCT content FROM lyntai_memory_node WHERE engine = @engine AND standing IN ('cue', 'beside-cue')
+      AND CAST(substr(occurrence, 5) AS INTEGER) IN (SELECT value FROM json_each(@ids)) ORDER BY id`, { ids: JSON.stringify(ids) }).map((row) => row.content)
+  }
+
+  /** Has an entry stand again that was ended for this reason. */
+  unretire(id: number, reason: string): void {
+    this.#run(`UPDATE lyntai_memory_node SET ended_reason = NULL, valid_to = NULL, metadata = json_remove(metadata, '$."dream.again"'), revision = revision + 1
+      WHERE id = @id AND engine = @engine AND ended_reason = @reason`, { id, reason })
   }
 
   /** Has a direction read these entries again. */
@@ -566,14 +624,10 @@ export class Store {
       WHERE id = @id AND engine = @engine AND ended_reason IS NULL`, { id, reason, at: timeText(at) }) > 0
   }
 
-  /** Deletes some entries, a scope, or a whole task, and takes the words out of the index as well. */
-  forget(taskKey: string, scope: string | undefined, ids?: number[]): number {
-    const values = { taskKey, scope, ids: ids && JSON.stringify(ids) }
-    const named = `(${inTask} AND (@ids IS NULL OR (NOT ${inside} AND n.id IN (SELECT value FROM json_each(@ids)))))`
-    // what a dream wrote of it, in whatever scope, holds its words as well; but what was put in the place of an entry stays without it
-    const which = `(${named} OR (${dreamt} AND n.id IN (SELECT e.from_id FROM lyntai_memory_edge e WHERE e.kind = 'comes-from'
-      AND e.to_id IN (SELECT n.id FROM lyntai_memory_node n WHERE ${named}))
-      AND (@ids IS NULL OR NOT EXISTS (SELECT 1 FROM lyntai_memory_node o WHERE o.superseded_by = n.id AND o.id IN (SELECT value FROM json_each(@ids))))))`
+  /** Deletes some entries, or a whole task, and takes the words out of the index as well. */
+  forget(taskKey: string, ids?: number[]): number {
+    const which = `n.engine = @engine AND n.task_key = @taskKey${ids ? ' AND n.id IN (SELECT value FROM json_each(@ids))' : ''}`
+    const values = { taskKey, ids: ids && JSON.stringify(ids) }
     const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND NOT ${inside}`, values)!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
     if (ids) this.#dropCues(taskKey)

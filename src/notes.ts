@@ -35,7 +35,7 @@ export function saidIn(metadata: Metadata = {}): Said {
 }
 
 /** The metadata to keep: what the write states replaces what is held, and what it leaves out stays. Nothing when it states none. */
-export function metadataOf(write: MemoryWrite, held: Metadata = {}, more: Metadata = {}): Metadata | undefined {
+export function metadataOf(write: Pick<MemoryWrite, 'by' | 'at' | 'source' | 'story' | 'note' | 'metadata'>, held: Metadata = {}, more: Metadata = {}): Metadata | undefined {
   const { by, at, source, story, note } = write
   const stated = Object.fromEntries(Object.entries({
     'said.by': by, 'said.at': at && exact(at), 'said.source': source, 'said.story': story, 'said.note': note, ...more,
@@ -49,6 +49,24 @@ export function metadataOf(write: MemoryWrite, held: Metadata = {}, more: Metada
 export function theirsIn(metadata: Metadata | undefined): Metadata | undefined {
   const theirs = Object.entries(metadata ?? {}).filter(([key]) => !ours.test(key))
   return theirs.length > 0 ? Object.fromEntries(theirs) : undefined
+}
+
+/** What these entries all say alike, for one that is to stand for them: also when they were said, which is when the last of them was. */
+export function commonOf(nodes: { scope: string; kind?: string; metadata?: Metadata }[]) {
+  const said = nodes.map((n) => saidIn(n.metadata)), theirs = nodes.map((n) => theirsIn(n.metadata) ?? {})
+  const same = <T>(values: T[]): T | undefined => (values.every((v) => v === values[0]) ? values[0] : undefined)
+  const at = said.every((s) => s.at) ? new Date(Math.max(...said.map((s) => s.at!.getTime()))) : undefined
+  return {
+    scope: nodes[0]!.scope, kind: same(nodes.map((n) => n.kind)), at,
+    by: same(said.map((s) => s.by)), story: same(said.map((s) => s.story)), source: same(said.map((s) => s.source)), note: same(said.map((s) => s.note)),
+    metadata: Object.fromEntries(Object.entries(theirs[0]!).filter(([key, value]) => theirs.every((t) => t[key] === value))),
+  }
+}
+
+/** Whether an entry that says no more than this can be found wherever that one is, and tells whose it was. */
+export function standsFor(common: ReturnType<typeof commonOf>, node: { scope: string; kind?: string; metadata?: Metadata }): boolean {
+  const { by, story } = saidIn(node.metadata)
+  return node.scope === common.scope && node.kind === common.kind && by === common.by && story === common.story
 }
 
 const matter = 'open-matter'

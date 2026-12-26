@@ -139,7 +139,7 @@ test('some of what a dream found can be kept, and accepting it can be undone', a
   assert.deepEqual((await memory.expand(ids[1]!)).beside.map((d) => d.dream?.what), ['link'], 'and what it said of it stands beside either end')
 
   assert.equal(await memory.undoDream(accepted.id, { taskKey: 'other' }), false)
-  assert.equal(await memory.undoDream(accepted.id, { taskKey: 'me' }), true)
+  assert.deepEqual(await memory.undoDream(accepted.id, { taskKey: 'me' }), { whole: true, missing: [], kept: [] })
   assert.deepEqual([await all(), await notes(), (await gate()).toSorted()], [[], [], [ids[3], ids[4]]])
   assert.ok(!(await memory.expand(ids[3]!, { lens: 'wander' })).items.some((i) => i.reach?.kind === 'dreamt'))
   assert.equal(await memory.undoDream(accepted.id, { taskKey: 'me' }), false)
@@ -164,7 +164,7 @@ test('a wrong guess is taken back alone, and what was built on it is made anew f
   const { items: [bad] } = await memory.expand(guessed!)
   assert.equal(bad?.dream?.hunch, true)
   const take = () => memory.undoDream(bad!.dream!.id, { taskKey: 'me', only: [guessed!], reason: 'It is Otto who likes it.' })
-  assert.deepEqual([await take(), await take()], [true, false])
+  assert.deepEqual([await take(), await take()], [{ whole: true, missing: [], kept: [] }, false])
   assert.deepEqual(await told(), [right], 'what stands by itself stays')
   assert.equal((await memory.expand(guessed!)).items[0]?.validity?.endedReason, 'It is Otto who likes it.')
   assert.equal((await memory.expand(held!)).items[0]?.validity, undefined)
