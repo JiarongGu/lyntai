@@ -8,7 +8,8 @@ export interface MemoryWrite {
   scope: string
   /**
    * The words. The same words in the same scope are one entry, and writing them again refreshes it. Once it has ended, or when
-   * the write speaks of another time than it held, they are a new entry, which holds from now unless it says otherwise.
+   * the write speaks of another time than it held, they are a new entry, which holds from now unless it says otherwise. One that only a dream
+   * has put away is itself again.
    */
   content: string
   /**
@@ -391,8 +392,8 @@ export interface AcceptOptions {
   /**
    * What becomes of the entries a new one was made from. `keep` when left out: they stay, to be found as before and opened from the new
    * one, which read best when that was measured. `replace`: they end as if the new one had superseded them. It
-   * takes the place of those alone that it can stand for, of the same scope, kind, story and speaker, and carries what they had in common; a
-   * `hunch` takes none. Neither deletes; `forget` does.
+   * takes the place of those alone that it can stand for, of the same scope, kind, story and speaker, and says what any of them alone had to say, but
+   * for what they say differently. A `hunch` takes none, nor does one of which a part holds only until a day. Neither deletes; `forget` does.
    */
   originals?: 'keep' | 'replace'
 }

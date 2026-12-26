@@ -35,9 +35,9 @@ export const indexOf = (standing: Standing | null | undefined): string =>
   (standing?.startsWith('beside') ? 'lyntai_memory_beside' : 'lyntai_memory_node')
 
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
-// Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, and the index of what stands
-// beside the items. So are three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on
-// which it came up.
+// Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, the index of what stands beside
+// the items, and the claims: what the entries of a dream say of others, in which `about` and `successor` may name what is deleted by now. So are
+// three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on which it came up.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -103,6 +103,21 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_vector (
   vector BLOB NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lyntai_memory_claim (
+  id INTEGER PRIMARY KEY,
+  dream INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE,
+  entry INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  about INTEGER NOT NULL,
+  successor INTEGER NOT NULL,
+  at TEXT NULL,
+  said TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_claim_dream ON lyntai_memory_claim(dream);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_claim_entry ON lyntai_memory_claim(entry);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_claim_about ON lyntai_memory_claim(about);
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_claim_successor ON lyntai_memory_claim(successor);
+
 ${index('lyntai_memory_node', (row) => `COALESCE(${row}.standing, 'cue') = 'cue'`)}
 ${index('lyntai_memory_beside', (row) => `${row}.standing IN ('beside', 'beside-cue')`)}
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_authoritative ON lyntai_memory_node(engine, task_key) WHERE grade = 2;
@@ -133,7 +148,8 @@ export function openDatabase(path: string): DatabaseSync {
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
     const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
-    if (added.some((column) => !held.includes(column))) {
+    const claims = database.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_claim'`).get()
+    if (!claims || added.some((column) => !held.includes(column))) {
       // whole and by one process, while others that open the file as well wait
       database.exec('BEGIN IMMEDIATE')
       const now = columns()

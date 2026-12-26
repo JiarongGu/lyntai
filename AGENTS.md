@@ -19,7 +19,9 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   applications that have little in common.
 - What stands `beside` the items of a recall takes no place from them and does not change their order.
 - `where` says what is shown, in every reading and in what is told of another entry, and never where a reading may go.
-- What accepting a dream does to entries that were there before it is noted as a step in `src/ledger.ts`, and taken back by that alone.
+- What a dream says of entries that were there before it is a claim in `src/claims.ts`. How an entry stands is worked out from the claims that
+  stand and from what people said, and nothing is counted back. So whatever accepting a dream does to an older entry has to be such a claim, or go
+  with an entry of the dream; and taking dreams back in any order leaves what a memory without them would be, which `test/claims.test.ts` tries.
 - The prompt that was measured stands in `src/dream.ts` word for word. Another wording comes beside it, with readings of its own.
 - No runtime dependencies. A model is a function the application passes in.
 - `npm test` checks the types and runs the tests from source; Node strips the types, so only erasable syntax. `npm run build`

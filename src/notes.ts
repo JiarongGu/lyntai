@@ -51,20 +51,31 @@ export function theirsIn(metadata: Metadata | undefined): Metadata | undefined {
   return theirs.length > 0 ? Object.fromEntries(theirs) : undefined
 }
 
-/** What these entries all say alike, for one that is to stand for them: also when they were said, which is when the last of them was. */
-export function commonOf(nodes: { scope: string; kind?: string; metadata?: Metadata }[]) {
-  const said = nodes.map((n) => saidIn(n.metadata)), theirs = nodes.map((n) => theirsIn(n.metadata) ?? {})
-  const same = <T>(values: T[]): T | undefined => (values.every((v) => v === values[0]) ? values[0] : undefined)
+interface Stated { scope: string; kind?: string; metadata?: Metadata }
+
+/** What these entries all say alike of where they belong, for one that is to stand for them; and when they were said, which is when the last of them was. */
+export function commonOf(nodes: Stated[]) {
+  const said = nodes.map((n) => saidIn(n.metadata)), same = <T>(values: T[]): T | undefined => (values.every((v) => v === values[0]) ? values[0] : undefined)
   const at = said.every((s) => s.at) ? new Date(Math.max(...said.map((s) => s.at!.getTime()))) : undefined
+  return { scope: nodes[0]!.scope, kind: same(nodes.map((n) => n.kind)), at, by: same(said.map((s) => s.by)), story: same(said.map((s) => s.story)) }
+}
+
+/**
+ * What else an entry has to state that stands in the place of these: every note, and what any of them gives as its source or under a key of the
+ * application's, unless another gives something else there. Then neither is true of it, and each still says its own.
+ */
+export function statedBy(nodes: Stated[]) {
+  const said = nodes.map((n) => saidIn(n.metadata)), theirs = nodes.map((n) => theirsIn(n.metadata) ?? {})
+  const given = (values: (string | undefined)[]) => [...new Set(values.filter((v) => v !== undefined))], only = (values: (string | undefined)[]) => (given(values).length === 1 ? given(values)[0] : undefined)
+  const keys = [...new Set(theirs.flatMap(Object.keys))]
   return {
-    scope: nodes[0]!.scope, kind: same(nodes.map((n) => n.kind)), at,
-    by: same(said.map((s) => s.by)), story: same(said.map((s) => s.story)), source: same(said.map((s) => s.source)), note: same(said.map((s) => s.note)),
-    metadata: Object.fromEntries(Object.entries(theirs[0]!).filter(([key, value]) => theirs.every((t) => t[key] === value))),
+    source: only(said.map((s) => s.source)), note: given(said.map((s) => s.note)).join('\n') || undefined,
+    metadata: Object.fromEntries(keys.map((key) => [key, only(theirs.map((t) => t[key]))]).filter(([, value]) => value !== undefined)) as Metadata,
   }
 }
 
 /** Whether an entry that says no more than this can be found wherever that one is, and tells whose it was. */
-export function standsFor(common: ReturnType<typeof commonOf>, node: { scope: string; kind?: string; metadata?: Metadata }): boolean {
+export function standsFor(common: ReturnType<typeof commonOf>, node: Stated): boolean {
   const { by, story } = saidIn(node.metadata)
   return node.scope === common.scope && node.kind === common.kind && by === common.by && story === common.story
 }
@@ -122,3 +133,11 @@ export const dayOf = (at: Date): string =>
   [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
 
 export const listIn = (text: string | undefined): number[] => (text ? JSON.parse(text) as number[] : [])
+
+/** The sources of an entry that had ended by the time it was written, each with what had taken its place, if anything had. */
+export function overIn(metadata: Metadata | undefined): Record<number, number | null> {
+  const over = JSON.parse(metadata?.['from.over'] ?? '{}') as number[] | Record<number, number | null>
+  return Array.isArray(over) ? Object.fromEntries(over.map((id) => [id, null])) : over
+}
+
+export const overAs = (over: Record<number, number | null>): Metadata => (Object.keys(over).length > 0 ? { 'from.over': JSON.stringify(over) } : {})

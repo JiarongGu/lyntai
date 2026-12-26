@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { retired, settle, wordOf, type Claim } from './claims.ts'
 import { agePast, continued, faded, retrievability, salienceOf, tickOf, type Burst } from './decay.ts'
 import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dream.ts'
 import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withTies, type Telling } from './items.ts'
-import { retire, retired, revert, stepsOf, type Step } from './ledger.ts'
 import { matcherOf } from './matching.ts'
-import { commonOf, dayOf, followUpIn, isDreamt, listIn, markOf, metadataOf, occurrenceOf, saidIn, sourceKeys, standsFor } from './notes.ts'
+import { commonOf, dayOf, followUpIn, isDreamt, listIn, markOf, metadataOf, occurrenceOf, overAs, overIn, saidIn, sourceKeys, standsFor, statedBy } from './notes.ts'
 import { placesOf, placesReserved, rank, type Candidate } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
 import { pairsIn } from './search-terms.ts'
-import { Store, type About, type Neighbour, type Node, type Seed } from './store.ts'
+import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
   AcceptOptions, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
@@ -50,9 +50,8 @@ const embeddedAtOnce = 32
 const besideItems = 3
 const day = 24 * 60 * 60 * 1000
 
-/** The kinds of tie written here. Only `wander` follows the order of writing, and what a dream connected. */
-const wanderedOnly = ['precedes', 'follows', 'precedes-in-thread', 'follows-in-thread', 'dreamt']
-const ownKinds = [...wanderedOnly, 'recalled-with', 'resembles', 'shares-subject', 'comes-from', 'led-to', 'builds-on']
+/** Only `wander` follows these. */
+const wanderedOnly = [...orderKinds, 'dreamt']
 
 interface Way {
   /** How many ties away a recall itself goes, and an expansion may go. */
@@ -156,7 +155,7 @@ export class Memory {
       const open = write.followUp ? this.#sameMatter(write, from, now) : undefined
       const identity = { taskKey, scope, content, kind, occurrence: open?.occurrence ?? occurrenceOf(write) }
       const same = this.#store.inWords(identity)
-      const held = same.find((n) => overlaps(n.validity, start, validTo))
+      const held = this.#heldAs(same, start, validTo, now)
       if (write.followUp && !open && same.length > 0) throw new Error(`the follow-up '${write.occurrence}' is over; under another occurrence it is open again`)
       if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
       const id = this.#store.keep({
@@ -166,13 +165,14 @@ export class Memory {
         days: daysWith(write, sources, held, now),
         // said again without a day, it waits for the day it had
         recheck: write.followUp && !(open && write.followUp === true) ? markOf(write.followUp) : undefined,
-        metadata: metadataOf(write, held?.metadata, overIn(sources, held, now)),
+        metadata: metadataOf(write, held?.metadata, endedOf(sources, held, now)),
         derivedHeadline: write.grade === 'authoritative' ? content : headlineOf(content),
         // what replaces another, or comes back after it had ended, does not reach back before it
         validFromIfUnset: replaced.length > 0 || (same.length > 0 && held === undefined) ? start : undefined,
         now,
         tick: standing || !burst ? apart : tickOf(burst),
       }, held?.id)
+      if (held && validTo) settle(this.#store, now, { over: [id] })
       if (replaced.length > 0) this.#supersede(id, replaced, taskKey, now)
       this.#derive(id, from, !standing)
       for (const { to, kind, symmetric } of write.links ?? []) this.#link(this.#own(id, taskKey), to, { kind, symmetric })
@@ -403,7 +403,7 @@ export class Memory {
     if (options.entries !== undefined && !(options.entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const reading = this.#store.reading(() => nextReading(this.#store, options, this.#now()))
     const prompt = dreamPrompt(reading, wants, wording)
-    const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f) => !this.#dreamtBefore(taskKey, f.text)) : []
+    const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f, _, all) => !this.#dreamtBefore(taskKey, all).has(f.text)) : []
     const found = check ? await checked(checkedBy!, check, proposed, reading, characters)
       : proposed.map((f) => (f.what === 'correction' ? { ...f, hunch: true as const } : f))
     return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread }
@@ -421,67 +421,69 @@ export class Memory {
       const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
       // over as soon as begun, so that a program that does not know what it is takes it for no entry that holds, on whatever day
-      const id = this.#store.keep({ ...record, standing: 'dreaming', validFrom: now, validTo: now, metadata: { 'dream.read': JSON.stringify(read) } }, undefined)
+      const id = this.#store.keep({ ...record, standing: 'dreaming', validFrom: now, validTo: now }, undefined)
+      const nodes = new Map(this.#store.some(found.flatMap((f) => [...f.from, ...(f.builtOn ?? []), ...(f.replaces === undefined ? [] : [f.replaces])])).map((n) => [n.id, n]))
       const holds = (entry: number) => {
-        const node = this.#store.node(entry)
+        const node = nodes.get(entry)
         return node?.taskKey === taskKey && !inside(node) && !isDreamt(node.kind) && admits('current', node.validity, now) ? node : undefined
       }
-      const stands = (entry: number) => { const node = this.#store.node(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
+      const stands = (entry: number) => { const node = nodes.get(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
+      const before = this.#dreamtBefore(taskKey, found)
       const sound = found.filter((f) => f.from.length > 1 && f.from.every(holds) && (f.builtOn ?? []).every(stands)
-        && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)) && !this.#dreamtBefore(taskKey, f.text))
-      // first, so that what else rests on an entry that is overturned here is known to rest on it
-      const overturned = new Map(sound.filter((f) => f.what === 'correction' && !f.hunch)
-        .sort((a, b) => whenOf(holds(a.from[1]!)!).getTime() - whenOf(holds(b.from[1]!)!).getTime())
-        .flatMap((f) => { const steps = this.#overturn(this.#store.node(f.from[0]!)!, this.#store.node(f.from[1]!)!); return steps ? [[f, steps] as const] : [] }))
-      const placed = new Map<DreamFinding, number[]>(), ending = new Set<number>()
-      for (const finding of originals === 'replace' ? sound.filter((f) => f.what === 'entry' && !f.hunch) : []) {
-        const sources = finding.from.map((entry) => this.#store.node(entry)!), common = commonOf(sources)
-        const ids = sources.filter((n) => correctable(n) && !n.validity?.end && !ending.has(n.id) && standsFor(common, n)).map((n) => n.id)
-        for (const source of ids) ending.add(source)
-        placed.set(finding, ids)
-      }
-      const steps: Step[] = []
-      const written = sound.filter((f) => f.what !== 'correction' || f.hunch || overturned.has(f)).map((finding, i) => {
-        const { what, text, from, hunch, form, general, reason, builtOn = [], replaces } = finding, places = placed.get(finding) ?? []
-        const sources = from.map((entry) => this.#store.node(entry)!), common = commonOf(sources), kind = places.length > 0 ? common.kind : what === 'entry' ? 'dream' : 'dream-note'
+        && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)) && !before.has(f.text))
+      const { overturned, since, placed } = endedBy(sound, (entry) => nodes.get(entry)!, originals === 'replace')
+      const bettered = new Set<number>(), entries = new Map<DreamFinding, number>()
+      // what else rests on an entry that is overturned here is known to rest on it
+      const known = (finding: DreamFinding) => Object.fromEntries(finding.from.filter((n) => overturned.has(n)).map((n) => [n, overturned.get(n)!]))
+      const written = sound.filter((f) => f.what !== 'correction' || f.hunch || since.has(f)).map((finding, i) => {
+        const { what, text, from, hunch, form, general, reason, builtOn = [], replaces } = finding, places = from.filter((entry) => placed.get(entry) === finding)
+        const sources = from.map((entry) => holds(entry)!), common = commonOf(sources), kind = places.length > 0 ? common.kind : what === 'entry' ? 'dream' : 'dream-note'
         const mark = {
           'dream.id': String(id), 'dream.direction': direction, 'dream.what': what, ...(hunch ? { 'dream.hunch': 'true' } : {}),
           ...(form ? { 'dream.form': form } : {}), ...(general ? { 'dream.general': 'true' } : {}), ...(reason ? { 'dream.reason': reason } : {}),
-          ...overIn(sources, undefined, now, ending),
+          ...overAs(known(finding)),
         }
         const identity = { taskKey, scope: common.scope, content: text, kind, occurrence: `dream/${key}/${i}` }, standing = this.#store.standingOf(kind)
         const entry = this.#store.keep({
           ...identity, standing,
           ...(places.length > 0 ? { validFromIfUnset: now } : {}),
-          metadata: places.length > 0 ? metadataOf(common, {}, mark) : mark,
+          metadata: places.length > 0 ? metadataOf({ ...common, ...statedBy(places.map((n) => holds(n)!)) }, {}, mark) : mark,
           days: daysWith({}, sources, undefined, now),
           // no fresher than the freshest of what it was made from, or the last dream would be all that is read without a question
           age: Math.min(...sources.map((n) => n.age)),
           derivedHeadline: headlineOf(text), now, tick: apart,
         }, undefined)
+        entries.set(finding, entry)
         this.#derive(entry, from, false)
         for (const parent of new Set([...builtOn, ...sources.filter((n) => n.metadata?.['dream.id'] !== undefined).map((n) => n.id)])) {
           this.#store.tie({ from: entry, to: parent, kind: 'builds-on', connects: false })
         }
-        for (const step of overturned.get(finding) ?? []) steps.push({ ...step, entry })
+        const claim = (what: Claim['what'], about: number, by: number, at?: Date) => this.#store.claim({ dream: id, entry, what, about, by, at })
+        if (since.has(finding)) claim('corrected', from[0]!, from[1]!, since.get(finding))
         if (what === 'link') {
-          this.#tieBothWays(from[0]!, from[1]!, 'dreamt', { connects: false })
-          steps.push({ did: 'tied', id: from[0]!, by: from[1]!, entry })
+          const [one, other] = from.slice(0, 2).sort((a, b) => a - b) as [number, number]
+          claim('linked', one, other)
+          this.#store.tieLinked(one, other)
         }
-        const end = (ended: number) => {
-          this.#store.supersede(ended, entry, now)
-          steps.push({ did: 'ended', id: ended, by: entry, at: now.toISOString(), entry })
+        if (replaces !== undefined && stands(replaces) && !bettered.has(replaces)) {
+          bettered.add(replaces)
+          claim('bettered', replaces, entry, now)
         }
-        if (replaces !== undefined && stands(replaces)) {
-          end(replaces)
-          steps.push(...retire(this.#store, [replaces], from, now, entry))
+        for (const place of places) claim('placed', place, entry, now)
+        if (places.length > 0) {
+          this.#store.keepCues({ ...identity, id: entry, standing }, this.#store.cuesOf(places), now)
+          this.#store.tieLike(entry, places)
         }
-        if (places.length > 0) this.#store.keepCues({ ...identity, id: entry, standing }, this.#store.cuesOf(places), now)
-        places.forEach(end)
         return { id: entry, text }
       })
-      this.#store.keepRecord(id, { read, steps })
-      return { id, written, replaced: [...ending] }
+      // that another entry of this dream took the place of one it was made from is no news to it either
+      for (const [finding, entry] of entries) {
+        const taken = finding.from.filter((n) => placed.has(n) && placed.get(n) !== finding)
+        if (taken.length > 0) this.#store.keepMetadata(entry, { ...this.#store.held(entry)!.metadata, ...overAs({ ...known(finding), ...Object.fromEntries(taken.map((n) => [n, entries.get(placed.get(n)!)!])) }) })
+      }
+      this.#store.keepMetadata(id, { 'dream.read': JSON.stringify(read), 'dream.wrote': JSON.stringify(written.map((w) => w.id)) })
+      settle(this.#store, now, { over: [...overturned.keys(), ...bettered], placed: placed.keys() })
+      return { id, written, replaced: [...placed.keys()] }
     })
     const vectors = written.length > 0 ? await this.#vectors(written.map((w) => w.text), 'document') : undefined
     if (vectors) this.#store.attempt(() => vectors.forEach((v, i) => this.#add(written[i]!.id, v)))
@@ -491,7 +493,7 @@ export class Memory {
   /**
    * Takes back all that accepting a dream did, so that the memory is as if it had not been accepted, but for what people said since: that
    * stands. What it read is read again. Or takes back `only` some of its entries, which end with the `reason`. What a later dream built on
-   * them goes as well, and the next one makes it anew from the originals.
+   * them goes as well, and the next one makes it anew from the originals. It is all one in which order this is done.
    *
    * False when there is no such dream or entry. Else it says whether that was the `whole` of it, or which entries are gone and cannot come
    * back, and which of the dream's stay for it, being all that is left of those.
@@ -502,33 +504,44 @@ export class Memory {
     return this.#store.transaction(() => {
       const record = this.#store.node(id)
       if (record?.standing !== 'dreaming' || record.taskKey !== taskKey) return false
-      const all = this.#store.writtenBy(id), written = only ? all.filter((n) => only.includes(n.id) && n.validity?.endedReason === undefined) : all
+      // one that goes with what it was built on may be found wrong itself as well
+      const written = this.#store.writtenBy(id).filter((n) => !only || (only.includes(n.id) && (n.metadata!['dream.out'] === undefined || n.validity?.endedReason === retired)))
       if (only && written.length === 0) return false
-      const ids = written.map((n) => n.id), { steps } = this.#store.record(id)
-      retire(this.#store, ids, [], now)
-      const { missing } = revert(this.#store, only ? steps.filter((s) => ids.includes(s.entry)) : steps, new Set(steps.map((s) => s.entry)))
-      if (only) for (const entry of ids) this.#store.end(entry, reason.trim(), now)
-      const kept = only ? [] : written.filter((n) => !isDreamt(n.kind) && !this.#store.node(n.id)!.validity?.end
-        && steps.some((s) => s.did === 'ended' && s.by === n.id && missing.includes(s.id))).map((n) => n.id)
-      if (!only) this.#store.remove([...ids.filter((entry) => !kept.includes(entry)), ...(kept.length > 0 ? [] : [id])])
-      if (kept.length > 0) this.#store.keepRecord(id, { read: [], steps: steps.filter((s) => kept.includes(s.entry)) })
-      return { whole: missing.length === 0 && kept.length === 0, missing: missing.sort((a, b) => a - b), kept }
+      const ids = written.map((n) => n.id), claims = this.#store.claims('dream', id).filter((c) => !only || ids.includes(c.entry))
+      const missing = [...new Set(claims.filter((c) => c.what !== 'linked' && !this.#store.held(c.about)).map((c) => c.about))].sort((a, b) => a - b)
+      const kept = only ? [] : written.filter((n) => !isDreamt(n.kind) && claims.some((c) => c.entry === n.id && c.what === 'placed' && missing.includes(c.about))
+        && !wordOf(this.#store, n.id).over).map((n) => n.id)
+      if (only) settle(this.#store, now, { wrong: { ids, reason: reason.trim() } })
+      else {
+        // those somebody has deleted since as well: that nothing is missing where they had been bettered or merged
+        const gone = [...new Set([...listIn(record.metadata?.['dream.wrote']), ...ids])].filter((entry) => !kept.includes(entry))
+        settle(this.#store, now, { gone, struck: claims.filter((c) => !kept.includes(c.entry) || !missing.includes(c.about)) })
+        this.#store.remove(kept.length > 0 ? gone : [...gone, id], taskKey)
+        if (kept.length > 0) this.#store.keepMetadata(id, { 'dream.read': '[]', 'dream.wrote': JSON.stringify(kept) })
+      }
+      return { whole: missing.length === 0 && kept.length === 0, missing, kept }
     })
   }
 
-  /** Whether a dream wrote these words, and they are told still or were found wrong. */
-  #dreamtBefore(taskKey: string, text: string): boolean {
-    const before = this.#store.dreamtAs(taskKey, text), stale = this.#stale(before, this.#now())
-    return before.some(({ id, validity }) => (validity?.endedReason === undefined ? !stale.has(id) : validity.endedReason !== retired))
+  /** Which of these words a dream wrote, so that they are told still or were found wrong. */
+  #dreamtBefore(taskKey: string, found: DreamFinding[]): Set<string> {
+    const before = this.#store.dreamtAs(taskKey, found.map((f) => f.text)), stale = this.#stale(before, this.#now())
+    return new Set(before.filter(({ id, validity }) => (validity?.endedReason === undefined ? !stale.has(id) : validity.endedReason !== retired)).map((n) => n.content))
   }
 
-  /** Ends an entry when the later one began to hold, or was said. Nothing when one of them was replaced meanwhile, or the times do not fit. */
-  #overturn(older: Node, newer: Node): Step[] | undefined {
-    const begun = older.validity?.from, said = whenOf(newer), { from, end, supersededBy } = newer.validity ?? {}
-    const start = from ?? (begun && begun > said ? begun : said)
-    if (older.validity?.supersededBy !== undefined || supersededBy !== undefined || (begun && start < begun) || (end && end <= start)) return undefined
-    const steps = this.#supersede(newer.id, [older.id], newer.taskKey, start)
-    return [{ did: 'ended', id: older.id, by: newer.id, at: start.toISOString(), entry: 0 }, ...steps]
+  /**
+   * The entry that a write in the same words tells again: one that held at the time it speaks of; or one that only a dream has put away, if the
+   * write says of a time after that that it holds. Who says so has the last word.
+   */
+  #heldAs(same: Node[], start: Date | undefined, validTo: Date | undefined, now: Date): Node | undefined {
+    const at = start && !(validTo && validTo <= now) ? timeText(start)! : ''
+    const found = same.find((n) => overlaps(n.validity, start, validTo)) ?? same.find((n) => {
+      const until = this.#store.held(n.id)?.validTo
+      return at !== '' && !(until && until <= at) && !wordOf(this.#store, n.id).over
+    })
+    const { over, claims } = found ? wordOf(this.#store, found.id) : { over: false, claims: [] }, struck = over ? [] : claims.filter((c) => c.at! <= at)
+    if (struck.length > 0) settle(this.#store, now, { struck })
+    return found
   }
 
   /** Recalls, then opens what each step found and goes on from what that brings, until nothing new comes or you stop. */
@@ -559,7 +572,7 @@ export class Memory {
     if (validity?.from && at < validity.from) throw new RangeError(`entry ${id} had not begun by then`)
     return this.#store.transaction(() => {
       const ended = this.#store.end(id, reason.trim(), at)
-      if (ended) retire(this.#store, [id], [], at)
+      if (ended) settle(this.#store, at, { over: [id] })
       return ended
     })
   }
@@ -602,31 +615,17 @@ export class Memory {
       const named = this.#store.named(taskKey, what), going = new Set(named)
       // what a dream wrote of them holds their words as well, and so does what the next one wrote of that; but not what was put in the
       // place of an entry that is named by itself, which is there so that the entry can go
-      const stays = Array.isArray(what) ? this.#store.placed(named) : []
-      const holding: number[] = []
+      const byName = Array.isArray(what), stays = byName ? this.#store.inPlaceOf(named) : [], holding: number[] = []
       for (let next = named; next.length > 0;) {
         next = this.#store.dreamtOf(next).filter((id) => !going.has(id) && !stays.includes(id))
         for (const id of next) going.add(id), holding.push(id)
       }
-      for (const node of this.#store.some(named).filter((n) => n.metadata?.['dream.id'] !== undefined)) {
-        revert(this.#store, stepsOf(this.#store, node).filter((s) => s.did === 'tied'), new Set())
-        // who names an entry of a dream does not want it made again
-        if (!Array.isArray(what)) this.#unread(node)
-      }
-      for (const id of holding.sort((a, b) => b - a)) {
-        const node = this.#store.node(id)!
-        revert(this.#store, stepsOf(this.#store, node), new Set(holding))
-        this.#unread(node)
-      }
+      // who names an entry of a dream does not want it made again, and what it did stays
+      const own = this.#store.some(named).filter((n) => n.metadata?.['dream.id'] !== undefined).map((n) => n.id), gone = byName ? holding : [...own, ...holding]
+      for (const node of this.#store.some(gone)) this.#store.unread(Number(node.metadata!['dream.id']), this.#store.sourcesOf(node.id))
+      settle(this.#store, this.#now(), { gone, dropped: byName ? own : [] })
       return this.#store.forget(taskKey, [...going])
     })
-  }
-
-  /** Has the next dream read again what this entry of a dream was made from. */
-  #unread(node: Node): void {
-    const id = Number(node.metadata!['dream.id']), { read, steps } = this.#store.record(id)
-    const sources = this.#store.sources([node.id]).get(node.id)?.map((s) => s.id) ?? []
-    this.#store.keepRecord(id, { read: read.filter((entry) => !sources.includes(entry)), steps })
   }
 
   /**
@@ -732,7 +731,7 @@ export class Memory {
     }
   }
 
-  #supersede(by: number, replaced: number[], taskKey: string, now: Date): Step[] {
+  #supersede(by: number, replaced: number[], taskKey: string, now: Date): void {
     const { validity } = this.#store.node(by)!
     const start = validity?.from ?? now
     if (validity?.endedReason !== undefined || (validity?.end && validity.end <= start)) {
@@ -740,7 +739,6 @@ export class Memory {
     }
     const after = new Set<number>()
     for (let next = validity?.supersededBy; next !== undefined && !after.has(next); next = this.#store.node(next)?.validity?.supersededBy) after.add(next)
-    const steps: Step[] = []
     for (const id of replaced) {
       if (id === by) throw new RangeError(`entry ${id} cannot replace itself`)
       if (after.has(id)) throw new Error(`entry ${id} replaces entry ${by}, and cannot be replaced by it; end it, or give the other a later start`)
@@ -750,13 +748,12 @@ export class Memory {
       }
       if (held?.from && start < held.from) throw new RangeError(`entry ${id} began after the entry that would replace it`)
       // what a person says as well is theirs, whatever becomes of the dream that said it first
-      if (held?.supersededBy === by) this.#store.disown(taskKey, id)
+      this.#store.strike(this.#store.claims('about', id).filter((c) => c.what !== 'linked' && c.by === by).map((c) => c.id))
       this.#store.supersede(id, by, start)
-      steps.push(...retire(this.#store, [id], [by], start))
       // so that what left it open still leads to how it ended
       if (followUpIn(recheck)) this.#tieBothWays(by, id, 'settles')
     }
-    return steps
+    settle(this.#store, start, { over: replaced })
   }
 
   #own(id: number, taskKey: string): Node {
@@ -777,11 +774,17 @@ export class Memory {
     this.#store.tie({ from: b, to: a, kind, ...how })
   }
 
-  /** Ties an entry to the one before it. The order of writing says nothing of either, so it does not keep them remembered. */
+  /**
+   * Ties an entry to the one somebody wrote before it, and to what a dream has put in the place of that. The order of writing says nothing of
+   * either, so it does not keep them remembered.
+   */
   #order(id: number, before: number | undefined, follows: string, precedes: string): void {
-    if (before === undefined) return
-    this.#store.tie({ from: id, to: before, kind: follows, connects: false })
-    this.#store.tie({ from: before, to: id, kind: precedes, connects: false })
+    for (let at = before === undefined ? [] : [before]; at.length > 0; at = this.#store.inPlaceOf(at)) {
+      for (const one of at) {
+        this.#store.tie({ from: id, to: one, kind: follows, connects: false })
+        this.#store.tie({ from: one, to: id, kind: precedes, connects: false })
+      }
+    }
   }
 
   /** Reads more candidates for as long as entries outside the reading fill the places of those inside it. */
@@ -975,10 +978,35 @@ const inside = (node: Node): boolean => (node.standing ?? 'beside') !== 'beside'
 /** The entry a wording finds. */
 const ownerOf = (cue: Node): number => Number(cue.occurrence!.split('/')[1])
 
-/** Which sources had ended when an entry was written from them, or are `ending` with it, so that this is no news to it. */
-function overIn(sources: Node[], held: Node | undefined, now: Date, ending?: Set<number>): Record<string, string> {
-  const over = [...listIn(held?.metadata?.['from.over']), ...sources.filter((n) => ending?.has(n.id) || (n.validity?.end && n.validity.end <= now)).map((n) => n.id)]
-  return over.length > 0 ? { 'from.over': JSON.stringify([...new Set(over)]) } : {}
+/** Which sources had ended when an entry was written from them, and what had taken their place, so that this is no news to it. */
+const endedOf = (sources: Node[], held: Node | undefined, now: Date): Record<string, string> =>
+  overAs({ ...overIn(held?.metadata), ...Object.fromEntries(sources.filter((n) => n.validity?.end && n.validity.end <= now).map((n) => [n.id, n.validity!.supersededBy ?? null])) })
+
+/**
+ * What the findings of a dream end: the entries that are overturned, by which other and `since` when for each correction that says so; and those that
+ * are `placed`, each with the finding that is to stand there.
+ */
+function endedBy(found: DreamFinding[], entry: (id: number) => Node, replace: boolean) {
+  const overturned = new Map<number, number>(), since = new Map<DreamFinding, Date>(), placed = new Map<number, DreamFinding>()
+  const said = (finding: DreamFinding) => whenOf(entry(finding.from[1]!)).getTime()
+  for (const finding of found.filter((f) => f.what === 'correction' && !f.hunch).sort((a, b) => said(a) - said(b))) {
+    const [older, newer] = finding.from as [number, number], start = correctedAt(entry(older), entry(newer))
+    if (start && !overturned.has(older) && !overturned.has(newer)) overturned.set(older, newer), since.set(finding, start)
+  }
+  for (const finding of replace ? found.filter((f) => f.what === 'entry' && !f.hunch) : []) {
+    const sources = finding.from.map(entry), common = commonOf(sources)
+    // what holds only until a day would be told after it, or take with it what still holds
+    if (sources.some((n) => n.validity?.end)) continue
+    for (const n of sources) if (correctable(n) && !overturned.has(n.id) && !placed.has(n.id) && standsFor(common, n)) placed.set(n.id, finding)
+  }
+  return { overturned, since, placed }
+}
+
+/** Since when the later of two entries holds instead of the earlier one: since it began to, or was said. Nothing where the times do not fit. */
+function correctedAt(older: Node, newer: Node): Date | undefined {
+  const begun = older.validity?.from, said = whenOf(newer), { from, end, supersededBy } = newer.validity ?? {}
+  const start = from ?? (begun && begun > said ? begun : said)
+  return older.validity?.supersededBy !== undefined || supersededBy !== undefined || (begun && start < begun) || (end && end <= start) ? undefined : start
 }
 
 /** The days an entry came up, this write included: the one it says, else those of the entries it came from, else today. */

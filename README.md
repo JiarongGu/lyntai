@@ -192,7 +192,7 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 | what for: `direction`, `wants` | `default`. A direction is a name of yours: each reads the memory for itself, and what it wrote carries it |
 | what is read: `where`, `scope`, `end`, `entries` | all that stands among the items, 40 at a time, from the newest and the oldest end of what is unread in turn, so that neither waits for the other |
 | what is kept | what you leave in `found`. Nothing is written before `acceptDream` |
-| what becomes of the originals: `originals` | `keep`: they stay, are found as before and open from the new entry. `replace`: they end as if it had superseded them, those it can stand for: of the same `scope`, `kind`, `story` and `by`, which it then has as well, and not for a guess. `acceptDream` says which were `replaced`, and `forget` deletes them |
+| what becomes of the originals: `originals` | `keep`: they stay, are found as before and open from the new entry. `replace`: they end as if it had superseded them, [those it can stand for](#in-the-place-of-the-originals). `acceptDream` says which were `replaced`, and `forget` deletes them |
 | where it is read | what it made of several entries is of kind `dream`: among the items, where it matches before the first of what it was made from, and that after it. `beside: { dream: 3 }` puts it beside, `where: (entry) => !entry.dream` reads the originals alone. What it noted of two entries, a link or a correction, is of kind `dream-note` and stands beside |
 
 ### How strictly to check
@@ -218,6 +218,19 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 
 These are few parts of one memory, and tell what the dreams are like, not how many questions they answer.
 
+### In the place of the originals
+
+With `originals: 'replace'` an entry takes the place of those it was made from that it can stand for: of the same `scope`, `kind`, `story` and `by`, which it
+then has as well. A guess takes no place, nor does an entry of which a part holds only until a day.
+
+- **What only one of them had, it has too**: a `source`, a key of your `metadata` such as a pin, a tie you stated, every `note`, every wording to be found by. Where
+  two give different sources, or different values for a key, it has neither, and each of them still says its own: read them before you `forget` them.
+- **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
+- **Once a part of it is over**, such as one it could not take the place of, it is told no longer, and the others are back.
+- **What you say of it you say of them**: replaced or ended, it takes them with it, also when the dream is taken back.
+- **Said again, one of them is itself again.** Whoever writes the words of an entry that a dream has put away, by a merge or a correction, has the last word: it
+  is the same entry as before, and holds. A message that is only told again with the day it had changes nothing.
+
 ### What else it does
 
 - **It goes on where the last accepted dream stopped.** One that was not accepted, or failed, is read again; `acceptDream` with an empty
@@ -226,11 +239,14 @@ These are few parts of one memory, and tell what the dreams are like, not how ma
   wherever you show the entry. `form` is what the model called it, a `rule` for the next time, a `topic` that sums up or a `merge` of what was said twice,
   `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. It is no longer told once one of those has changed. An accepted correction ends the older entry, as
   `supersedes` would, but none that is authoritative or still to be followed up.
-- **Taken back, it is as if it had not been accepted**, but for what people said since, which stands. `undoDream` says whether that was the `whole` of
-  it: what you deleted meanwhile is `missing`, and an entry that is all that is left of it is `kept`.
+- **Taken back, it is as if it had not been accepted**, but for what people said since, which stands. It is all one in which order dreams are taken back
+  that were built on one another, and whether whole or entry by entry: what an entry is follows from what people said and from the dreams that still stand,
+  and nothing is counted back. `undoDream` says whether that was the `whole` of it: what you deleted meanwhile is `missing`, and an entry that is all that is
+  left of it is `kept`.
 - **It may guess wrong, and can be corrected.** One entry is taken back alone, by the `dream` it carries:
   `undoDream(entry.dream.id, { taskKey: 'home', only: [entry.id], reason: 'It is Otto who likes it.' })`. It stays as history with the reason and
-  does not come back in the same words. What a later dream built on it goes as well, and the next one makes that anew from the originals.
+  does not come back in the same words. What a later dream built on it goes as well, and the next one makes that anew from the originals. What you wrote
+  `from` it is then from what it was made of.
 - **`wander` follows the links it saw**, from either end.
 
 ### Does it answer better?
@@ -274,13 +290,14 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
   dream connected included. It starts at what `lookup` puts first: so started, the pages read by `wander` gave more right answers for the same
   reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). With `threadKey`, the
-  metadata key that names a conversation, it follows one as far as its messages still hold, and from end to end with `validity: 'history'`.
+  metadata key that names a conversation, it follows one as far as its messages still hold, or a dream's entry stands in their place, and from end to end with
+  `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
   rather than with both at once. What was said a moment ago is found as well.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters.
 - **The same words in one scope are one entry, as long as they speak of the time it held.** Writing them again refreshes it: what
-  the write states replaces, what it leaves out stays. Once it has ended they are a new entry, so a fact can come back and what
-  held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
+  the write states replaces, what it leaves out stays. Once somebody has ended it they are a new entry, so a fact can come back and
+  what held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
   a date, or everything. Nothing is guessed from the text.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second

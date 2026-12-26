@@ -1,6 +1,6 @@
 // An entry as it is told to the application.
 
-import { dayOf, followUpIn, listIn, saidIn, statedIn, theirsIn } from './notes.ts'
+import { dayOf, followUpIn, overIn, saidIn, statedIn, theirsIn } from './notes.ts'
 import type { Node, Store } from './store.ts'
 import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
@@ -92,10 +92,10 @@ export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, N
   })
 }
 
-/** The sources that ended after an entry was written. What had ended before then is known to it. */
-export const changedOf = (sources: { id: number; end?: Date }[], node: Node | undefined, now: Date): number[] => {
-  const known = listIn(node?.metadata?.['from.over'])
-  return sources.filter((s) => s.end && s.end <= now && !known.includes(s.id)).map((s) => s.id)
+/** The sources that ended after an entry was written. How one had ended before then is known to it, and so is whose place it took itself. */
+export const changedOf = (sources: { id: number; end?: Date; by?: number }[], node: Node | undefined, now: Date): number[] => {
+  const known = overIn(node?.metadata)
+  return sources.filter((s) => s.end && s.end <= now && s.by !== node?.id && known[s.id] !== null && !(s.by !== undefined && known[s.id] === s.by)).map((s) => s.id)
 }
 
 /** Leaves out what does not fit, though never the first or an authoritative one. A later, shorter one may still fit. */
