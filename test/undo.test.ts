@@ -447,9 +447,22 @@ test('what stands in the place of others says what any of them alone had to say,
   const rise = await write('Bread wants an hour to rise.', { note: 'she laughed', metadata: { page: '9' } })
   const { entries: [bread] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Bread: flour, water, salt, an hour to rise.', from: [flour, rise] }]), replace)
   const { items: [made] } = await memory.expand(bread!, { lens: 'lookup' })
-  assert.deepEqual([made?.source, made?.note, made?.metadata], ['the blue book', 'from her aunt\nshe laughed', { pinned: 'yes' }])
+  assert.deepEqual([made?.source, made?.note, made?.metadata], [undefined, undefined, { pinned: 'yes' }], 'no word of the book is told of the hour, and a mark goes on counting')
+  const parts = [{ id: flour, source: 'the blue book', note: 'from her aunt', metadata: { pinned: 'yes', page: '4' } }, { id: rise, note: 'she laughed', metadata: { page: '9' } }]
+  assert.deepEqual(made?.parts, parts)
+  assert.deepEqual((await memory.expand(bread!, { lens: 'lookup', where: (e) => e.note !== 'she laughed' })).items[0]?.parts, parts.slice(0, 1), 'what is not to be shown is not told of here either')
   assert.deepEqual((await memory.recall({ taskKey: 'me', limit: 10 })).items.find((i) => i.id === bread)?.links, [{ to: school, kind: 'reminds-of' }])
   assert.equal((await memory.expand(rise)).items[0]?.metadata?.page, '9')
+  // told when they are gone as well, and when what stands there gives way to another; and what all say is said of the whole
+  const crust = await write('The crust wants steam.', { note: 'she laughed', source: 'a letter', at: new Date('2026-03-02') })
+  const { replaced, entries: [loaf] } = await memory.acceptDream(dreamt('e', [{ what: 'entry', text: 'Bread, risen for an hour, with steam for the crust.', from: [bread!, crust] }]), replace)
+  await memory.forget('me', [...replaced, flour, rise])
+  const { items: [last] } = await memory.expand(loaf!, { lens: 'lookup' })
+  assert.deepEqual([last?.source, last?.parts], [undefined, [...parts, { id: bread, metadata: { pinned: 'yes' } }, { id: crust, at: new Date('2026-03-02'), source: 'a letter', note: 'she laughed' }]])
+  const same = [await write('Tea at four.', { source: 'a card', note: 'dry' }), await write('Cake as well.', { source: 'a card', note: 'dry' })]
+  const { entries: [tea] } = await memory.acceptDream(dreamt('f', [{ what: 'entry', text: 'Tea and cake at four.', from: same }]), replace)
+  const { items: [four] } = await memory.expand(tea!, { lens: 'lookup' })
+  assert.deepEqual([four?.source, four?.note, four?.parts], ['a card', 'dry', undefined])
 })
 
 test('what people said of an entry of a dream was said of what it stood for, and came from what it was made of', async (t) => {

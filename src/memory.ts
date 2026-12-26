@@ -451,10 +451,11 @@ export class Memory {
           ...overAs(known(finding)),
         }
         const identity = { taskKey, scope: common.scope, content: text, kind, occurrence: `dream/${key}/${i}` }, standing = this.#store.standingOf(kind)
+        const stated = places.length > 0 ? statedBy(places.map((n) => holds(n)!)) : undefined
         const entry = this.#store.keep({
           ...identity, standing,
           ...(places.length > 0 ? { validFromIfUnset: now } : {}),
-          metadata: places.length > 0 ? metadataOf({ ...common, ...statedBy(places.map((n) => holds(n)!)) }, {}, mark) : mark,
+          metadata: stated ? metadataOf({ ...common, ...stated.said }, {}, { ...mark, ...stated.more }) : mark,
           days: daysWith({}, sources, undefined, now),
           // no fresher than the freshest of what it was made from, or the last dream would be all that is read without a question
           age: Math.min(...sources.map((n) => n.age)),

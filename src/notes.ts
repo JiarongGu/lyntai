@@ -2,7 +2,7 @@
 // kept the same things there, so what they wrote is read as well.
 
 import { createHash, randomUUID } from 'node:crypto'
-import type { MemoryWrite } from './types.ts'
+import type { MemoryWrite, Part } from './types.ts'
 
 export const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
@@ -61,18 +61,26 @@ export function commonOf(nodes: Stated[]) {
 }
 
 /**
- * What else an entry has to state that stands in the place of these: every note, and what any of them gives as its source or under a key of the
- * application's, unless another gives something else there. Then neither is true of it, and each still says its own.
+ * What else an entry has to state that stands in the place of these. A source and a note are about the words they were given with, and none of
+ * them about the whole, unless all give the same: else each is told in `parts` as what that one said. A key of the application's stands on the
+ * whole where one has it and no other says otherwise, for it may be a mark that has to go on counting; the parts tell whose it was.
  */
-export function statedBy(nodes: Stated[]) {
+export function statedBy(nodes: (Stated & { id: number })[]): { said: Pick<MemoryWrite, 'source' | 'note' | 'metadata'>; more: Metadata } {
   const said = nodes.map((n) => saidIn(n.metadata)), theirs = nodes.map((n) => theirsIn(n.metadata) ?? {})
-  const given = (values: (string | undefined)[]) => [...new Set(values.filter((v) => v !== undefined))], only = (values: (string | undefined)[]) => (given(values).length === 1 ? given(values)[0] : undefined)
-  const keys = [...new Set(theirs.flatMap(Object.keys))]
-  return {
-    source: only(said.map((s) => s.source)), note: given(said.map((s) => s.note)).join('\n') || undefined,
-    metadata: Object.fromEntries(keys.map((key) => [key, only(theirs.map((t) => t[key]))]).filter(([, value]) => value !== undefined)) as Metadata,
-  }
+  const every = (values: (string | undefined)[]) => (new Set(values).size === 1 ? values[0] : undefined)
+  const source = every(said.map((s) => s.source)), note = every(said.map((s) => s.note)), keys = [...new Set(theirs.flatMap(Object.keys))]
+  const metadata = Object.fromEntries(keys.flatMap((key) => { const given = [...new Set(theirs.flatMap((t) => t[key] ?? []))]; return given.length === 1 ? [[key, given[0]!]] : [] }))
+  const parts = nodes.flatMap((n, i): Part[] => {
+    const { at, source: from, note: with_ } = said[i]!, own = Object.fromEntries(Object.entries(theirs[i]!).filter(([key]) => theirs.some((t) => t[key] !== theirs[i]![key])))
+    const part = { ...(from !== source ? { source: from } : {}), ...(with_ !== note ? { note: with_ } : {}), ...(Object.keys(own).length > 0 ? { metadata: own } : {}) }
+    return [...partsIn(n.metadata) ?? [], ...(Object.keys(part).length > 0 ? [{ id: n.id, ...(at ? { at } : {}), ...part }] : [])]
+  })
+  return { said: { source, note, metadata }, more: parts.length > 0 ? { 'dream.parts': JSON.stringify(parts) } : {} }
 }
+
+/** What those had said beside their words in whose place an entry stands. */
+export const partsIn = (metadata: Metadata = {}): Part[] | undefined =>
+  metadata['dream.parts'] ? (JSON.parse(metadata['dream.parts']) as Part[]).map((p) => (p.at ? { ...p, at: new Date(p.at) } : p)) : undefined
 
 /** Whether an entry that says no more than this can be found wherever that one is, and tells whose it was. */
 export function standsFor(common: ReturnType<typeof commonOf>, node: Stated): boolean {

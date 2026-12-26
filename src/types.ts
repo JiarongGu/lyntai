@@ -161,6 +161,11 @@ export interface MemoryEntry {
   source?: string
   story?: string
   note?: string
+  /**
+   * There where a dream put it in the place of several, and these did not all say the same beside their words: what each of them said. No `source` or
+   * `note` that is told here is said of the whole. A key of yours is as well, where no other had it otherwise.
+   */
+  parts?: Part[]
   /** There while it is still to be followed up: from which day on, and when it was last brought up. */
   followUp?: { from?: Date; raised?: Date }
   /** There when a dream wrote it. */
@@ -168,6 +173,16 @@ export interface MemoryEntry {
   validity?: Validity
   /** Goes up when the entry itself changes, never because it was read or said again. */
   revision: number
+}
+
+/** What an entry said beside its words, in whose place another stands now. It may be deleted since. */
+export interface Part {
+  id: number
+  at?: Date
+  source?: string
+  note?: string
+  /** What it had under keys of yours that others had not, or had otherwise. */
+  metadata?: Record<string, string>
 }
 
 /**

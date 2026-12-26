@@ -242,8 +242,10 @@ round. In each field first the prompt alone, then the default here; marks are fr
 With `originals: 'replace'` an entry takes the place of those it was made from that it can stand for: of the same `scope`, `kind`, `story` and `by`, which it
 then has as well. A guess takes no place, nor does an entry of which a part holds only until a day.
 
-- **What only one of them had, it has too**: a `source`, a key of your `metadata` such as a pin, a tie you stated, every `note`, every wording to be found by. Where
-  two give different sources, or different values for a key, it has neither, and each of them still says its own: read them before you `forget` them.
+- **Whose source and whose note it is stays plain.** It has a `source` or a `note` of its own only where all of them give the same. Else `parts` tells what each had
+  said beside its words, with its `id`, also once that one is deleted: that a book says how much flour is no word of the book about the hour.
+- **What has to go on counting, does**: a key of your `metadata`, such as a pin, where one of them has it and no other has it otherwise, with `parts` to tell whose
+  it was; every tie you stated; and every wording to be found by.
 - **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
 - **Once a part of it is over**, such as one it could not take the place of, it is told no longer, and the others are back.
 - **Once you have deleted the others, it is all that is left of them, and stays**, whatever becomes of its other parts or of the dream it was built on.

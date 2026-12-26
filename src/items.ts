@@ -1,6 +1,6 @@
 // An entry as it is told to the application.
 
-import { dayOf, followUpIn, overIn, saidIn, statedIn, theirsIn } from './notes.ts'
+import { dayOf, followUpIn, overIn, partsIn, saidIn, statedIn, theirsIn } from './notes.ts'
 import type { Node, Source, Store } from './store.ts'
 import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
@@ -23,6 +23,7 @@ export function entryOf(node: Node): MemoryEntry {
     written: node.written,
     days: daysOf(node),
     ...saidIn(node.metadata),
+    ...(metadata['dream.parts'] ? { parts: partsIn(metadata) } : {}),
     followUp: followUp && { ...followUp, raised: node.raised },
     dream: dreamt === undefined ? undefined
       : { id: Number(dreamt), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['what'], hunch: metadata['dream.hunch'] === undefined ? undefined : true,
@@ -90,7 +91,7 @@ export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: No
 export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[], wanted: (node: Node) => boolean): MemoryItem[] {
   const ids = items.map((i) => i.id)
   const stated = store.among(ids, unsaid), sources = store.sources(ids)
-  const others = wanted === every ? [] : items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(sources.get(i.id) ?? []).map((s) => s.id)]).filter((id) => id !== undefined)
+  const others = wanted === every ? [] : items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(i.parts ?? []).map((p) => p.id), ...(sources.get(i.id) ?? []).map((s) => s.id)]).filter((id) => id !== undefined)
   const known = new Map([...store.some(new Set(others.filter((id) => !nodes.has(id)))), ...nodes.values()].map((n) => [n.id, n]))
   // one that was deleted is no secret, and tells that something was there
   const told = (id: number | undefined) => (id !== undefined && known.has(id) && !wanted(known.get(id)!) ? undefined : id)
@@ -98,9 +99,9 @@ export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, N
     const { validity, reach } = item
     const links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
     const from = sources.get(item.id)?.filter((s) => told(s.id) !== undefined)
-    const changed = from && changedOf(from, nodes.get(item.id), now)
+    const changed = from && changedOf(from, nodes.get(item.id), now), parts = item.parts?.filter((p) => told(p.id) !== undefined)
     return {
-      ...item, links: links.length > 0 ? links : undefined, from: from?.length ? from.map((s) => s.id) : undefined, changed: changed?.length ? changed : undefined,
+      ...item, ...(parts ? { parts: parts.length > 0 ? parts : undefined } : {}), links: links.length > 0 ? links : undefined, from: from?.length ? from.map((s) => s.id) : undefined, changed: changed?.length ? changed : undefined,
       validity: validity && { ...validity, supersededBy: told(validity.supersededBy) }, reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
     }
   })
