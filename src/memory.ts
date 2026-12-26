@@ -905,9 +905,11 @@ export class Memory {
     const { taskKey, scope } = node
     if (vector && (node.standing || isDreamt(node.kind))) this.#store.keepVector(id, this.#options.embedder!.model, vector)
     else if (vector) {
-      const near = this.#nearest(vector, taskKey, scope, nearestToWrite).filter((n) => n.id !== id)
+      const around = this.#nearest(vector, taskKey, scope, nearestToWrite * candidatesPerItem), dreamt = (n: { id: number }) => this.#store.held(n.id)?.metadata['dream.id'] !== undefined
+      // what a dream wrote takes no place among the nearest, or it would be missed by them once the dream is taken back
+      const near = around.filter((n) => !dreamt(n)).slice(0, nearestToWrite).filter((n) => n.id !== id)
       this.#store.keepVector(id, this.#options.embedder!.model, vector, salienceOf(near.map((n) => n.score)))
-      for (const { id: to, score } of near) if (score >= resembling) this.#tieBothWays(id, to, 'resembles')
+      for (const { id: to, score } of [...near, ...around.slice(0, nearestToWrite).filter((n) => n.id !== id && dreamt(n))]) if (score >= resembling) this.#tieBothWays(id, to, 'resembles')
     }
     if (subjects.length > 0) this.#store.keepSubjects(id, subjects)
     const sharing = subjects.flatMap((s) => this.#store.about(s, taskKey, scope, tiedBySubject + 1).filter((to) => to !== id).slice(0, tiedBySubject))

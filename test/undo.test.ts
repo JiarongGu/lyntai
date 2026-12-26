@@ -124,6 +124,23 @@ test('what people said since stands, whatever is taken back', async (t) => {
   assert.deepEqual(await texts(both), [gate[1]], 'somebody said the same')
 })
 
+test('what is written while a dream stands is tied, and fades, as if the dream had not been there', async (t) => {
+  const embedder = { model: 'one', embed: async (texts: string[]) => texts.map((s) => [1, Number(s.match(/\d+/)?.[0] ?? 0) / 40]) }
+  const lives = await Promise.all([true, false].map(async (dreams) => {
+    const memory = memoryOf(t, { embedder }), ids: number[] = []
+    for (let i = 0; i < 8; i++) ids.push((await memory.remember({ ...home, content: `Walk number ${i}.` })).id)
+    const found: DreamFinding[] = [1, 3, 5].map((i) => ({ what: 'entry', text: `Walks ${i}, all told.`, from: [ids[i]!, ids[i + 1]!] }))
+    const dream = dreams ? await memory.acceptDream(dreamt('d', found), replace) : undefined
+    for (let i = 8; i < 12; i++) await memory.remember({ ...home, content: `Walk number ${i}.` })
+    if (dream) await memory.undoDream(dream.id, { taskKey: 'me' })
+    for (let i = 0; i < 40; i++) await memory.remember({ ...home, content: `Something else, ${i * 1000 + 999}.` })
+    const { items } = await memory.recall({ taskKey: 'me', limit: 100, lens: 'lookup' })
+    return items.filter((i) => i.headline.startsWith('Walk')).map((i) => [i.headline, i.degree, i.retrievability]).toSorted()
+  }))
+  assert.equal(lives[0]!.length, 12)
+  assert.deepEqual(lives[0], lives[1])
+})
+
 test('dreams that lean on one another are taken back in any order, and nothing is left of them', async (t) => {
   for (const order of [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]) {
     const memory = memoryOf(t), [door, hook, shed, fire] = await write(memory, 'The key hangs by the door.', 'Mei put a hook in the shed.', 'Mei took the key to the shed.', 'The shed burned down.')
