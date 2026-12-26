@@ -277,6 +277,35 @@ test('how findings are checked is a setting: strictly, statement by statement, o
   await assert.rejects(memory.dream({ taskKey: 'me', ask: dreamer().ask, check: 'hard' as 'soft' }), RangeError)
 })
 
+test('the model is asked in the words that were measured, and what it calls an entry is kept', async (t) => {
+  const memory = memoryOf(t)
+  const [fell, glued, again] = await write(memory, ...lantern)
+  const systems: string[] = []
+  const ask: Ask = async ({ system, user }) => {
+    systems.push(system)
+    if (system.includes('"checks"')) return JSON.stringify({ checks: user.split('\n').map((l) => JSON.parse(l)).map(({ id, reason }) => ({ id, ...fine, supported: reason !== 'because of the moon' })) })
+    return JSON.stringify({ changes: [
+      { kind: 'rule', text: 'Do not glue a lantern that hangs in the wind.', promote: true, reason: 'the glue broke', evidence: [{ source: 2 }, { source: 3 }] },
+      { kind: 'topic', text: 'Otto glued the lantern after it fell.', evidence: [{ source: 1 }, { source: 2 }], reason: 'because of the moon' },
+      { kind: 'link', text: 'Both times it was the wind.', evidence: [{ source: 1 }, { source: 3 }] }, { kind: 'link', text: 'Three.', evidence: [{ source: 1 }, { source: 2 }, { source: 3 }] },
+      { kind: 'correction', text: 'Glued no more.', evidence: [{ source: 2 }, { source: 3 }] }, { kind: 'topic', text: 'Revises an original.', revises: 1, evidence: [{ source: 1 }, { source: 2 }] },
+      { kind: 'poem', text: 'O lantern.', evidence: [{ source: 1 }, { source: 2 }] },
+    ] })
+  }
+  const dream = await memory.dream({ taskKey: 'me', ask })
+  assert.deepEqual(dream.found, [
+    { what: 'entry', text: 'Do not glue a lantern that hangs in the wind.', from: [glued, again], form: 'rule', general: true, reason: 'the glue broke' },
+    { what: 'entry', text: 'Otto glued the lantern after it fell.', from: [fell, glued], form: 'topic', reason: 'because of the moon', hunch: true },
+    { what: 'correction', text: 'Glued no more.', from: [glued, again] }, { what: 'link', text: 'Both times it was the wind.', from: [fell, again] },
+  ])
+  const { entries } = await memory.acceptDream(dream)
+  const { items: [rule] } = await memory.expand(entries[0]!)
+  assert.deepEqual([rule?.dream?.form, rule?.dream?.general, rule?.dream?.reason], ['rule', true, 'the glue broke'])
+  await memory.dream({ taskKey: 'me', ask, wording: 'brief', direction: 'other' })
+  assert.ok(systems[0]!.startsWith('Refine memory for search.') && systems[0]!.includes('Include useful links even without a summary.') && systems[2] !== systems[0])
+  await assert.rejects(memory.dream({ taskKey: 'me', ask, wording: 'long' as 'full' }), RangeError)
+})
+
 test('an answer may stand among other words, with braces of their own', async (t) => {
   const memory = memoryOf(t)
   await write(memory, ...lantern)

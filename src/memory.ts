@@ -395,13 +395,14 @@ export class Memory {
    * It reads one part and asks once or twice; dream again until `read` is empty. Changes nothing, and fails when the model does.
    */
   async dream(options: DreamOptions): Promise<Dream> {
-    const { taskKey, scope, direction = 'default', wants, ask = this.#options.ask, check = 'soft', checkedBy = ask, characters = 32_000 } = options
+    const { taskKey, scope, direction = 'default', wants, wording = 'full', ask = this.#options.ask, check = 'soft', checkedBy = ask, characters = 32_000 } = options
     if (!ask) throw new Error('there is no model to dream with')
     if (check !== false && check !== 'soft' && check !== 'strict') throw new RangeError(`check: '${check}' is neither false nor 'soft' nor 'strict'`)
     if (!direction.trim()) throw new TypeError('direction is blank')
+    if (wording !== 'full' && wording !== 'brief') throw new RangeError(`wording: '${wording}' is neither 'full' nor 'brief'`)
     if (options.entries !== undefined && !(options.entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const reading = this.#store.reading(() => nextReading(this.#store, options, this.#now()))
-    const prompt = dreamPrompt(reading, wants)
+    const prompt = dreamPrompt(reading, wants, wording)
     const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f) => !this.#dreamtBefore(taskKey, f.text)) : []
     const found = check ? await checked(checkedBy!, check, proposed, reading, characters)
       : proposed.map((f) => (f.what === 'correction' ? { ...f, hunch: true as const } : f))
@@ -440,10 +441,11 @@ export class Memory {
       }
       const steps: Step[] = []
       const written = sound.filter((f) => f.what !== 'correction' || f.hunch || overturned.has(f)).map((finding, i) => {
-        const { what, text, from, hunch, builtOn = [], replaces } = finding, places = placed.get(finding) ?? []
+        const { what, text, from, hunch, form, general, reason, builtOn = [], replaces } = finding, places = placed.get(finding) ?? []
         const sources = from.map((entry) => this.#store.node(entry)!), common = commonOf(sources), kind = places.length > 0 ? common.kind : what === 'entry' ? 'dream' : 'dream-note'
         const mark = {
           'dream.id': String(id), 'dream.direction': direction, 'dream.what': what, ...(hunch ? { 'dream.hunch': 'true' } : {}),
+          ...(form ? { 'dream.form': form } : {}), ...(general ? { 'dream.general': 'true' } : {}), ...(reason ? { 'dream.reason': reason } : {}),
           ...overIn(sources, undefined, now, ending),
         }
         const identity = { taskKey, scope: common.scope, content: text, kind, occurrence: `dream/${key}/${i}` }, standing = this.#store.standingOf(kind)

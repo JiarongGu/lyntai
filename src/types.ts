@@ -244,6 +244,9 @@ export interface DreamMark {
   what: DreamFinding['what']
   /** Not all of it is said in what it came from. */
   hunch?: true
+  form?: DreamFinding['form']
+  general?: true
+  reason?: string
 }
 
 export interface MemoryRecall {
@@ -318,6 +321,8 @@ export interface DreamOptions {
   direction?: string
   /** What it is for and what to leave out, in words for the model. */
   wants?: string
+  /** In what words the model is asked. WORDING */
+  wording?: 'full' | 'brief'
   /** The model that dreams: the memory's own `ask` when left out. */
   ask?: Ask
   /**
@@ -344,8 +349,14 @@ export interface DreamOptions {
  */
 export interface DreamFinding {
   what: 'entry' | 'link' | 'correction'
-  /** That of a link ends in a line after `→`: what the dream suggests to do with it, which nobody said. */
+  /** With the `brief` wording, that of a link ends in a line after `→`: what the dream suggests to do with it, which nobody said. */
   text: string
+  /** What the model called an entry: a `rule` for the next time, a `topic` that sums up, or a `merge` of what was said more than once. */
+  form?: 'rule' | 'topic' | 'merge'
+  /** The model holds this rule to be lasting and general. */
+  general?: true
+  /** Why, where the entries give a reason. */
+  reason?: string
   /** The entries it comes from. */
   from: number[]
   /**

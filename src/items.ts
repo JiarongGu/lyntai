@@ -25,7 +25,9 @@ export function entryOf(node: Node): MemoryEntry {
     ...saidIn(node.metadata),
     followUp: followUp && { ...followUp, raised: node.raised },
     dream: dreamt === undefined ? undefined
-      : { id: Number(dreamt), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['what'], hunch: metadata['dream.hunch'] === undefined ? undefined : true },
+      : { id: Number(dreamt), direction: metadata['dream.direction']!, what: metadata['dream.what'] as DreamFinding['what'], hunch: metadata['dream.hunch'] === undefined ? undefined : true,
+        ...(metadata['dream.form'] ? { form: metadata['dream.form'] as DreamFinding['form'] } : {}), ...(metadata['dream.general'] ? { general: true as const } : {}),
+        ...(metadata['dream.reason'] ? { reason: metadata['dream.reason'] } : {}) },
     validity,
     revision: node.revision,
   }
