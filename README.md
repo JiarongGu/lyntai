@@ -69,7 +69,7 @@ give them a time limit of your own, or do not wait for it.
 | `dream`, `acceptDream`, `undoDream` | has a model put together what is new; writes what it found; takes that back, all or some of it |
 | `link` | ties two entries afterwards |
 | `end` | ends an entry nothing replaces, with the reason |
-| `forget` | deletes some entries, a scope or a task; once the file is closed, their words are nowhere in it |
+| `forget` | deletes some entries, a scope or a task; once the file is closed, their words are [nowhere in it](#the-file) |
 | `prune` | deletes what has surely faded, or was last written before a date |
 | `sources` | where the entries come from, and how recent each source is |
 | `count`, `reindex`, `close` | |
@@ -349,6 +349,11 @@ Several processes can share it. A write waits up to five seconds for another's a
 
 Everything is in the one SQLite file. To back it up or move it, `close()` and copy it; while it is open the newest writes are in
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
+
+What you `forget` is overwritten, but SQLite leaves a copy behind where it had moved a row to another page. So `close()` writes the file anew once something
+was forgotten, which takes a tenth of a second for ten thousand entries. **It does not where the file has other tables than the memory's**, your application's or
+those of Lyntai for .NET, for that may give new numbers to rows that have no `INTEGER PRIMARY KEY`; nor while another process keeps it from writing. A few letters of what was forgotten may be left then, in no row
+and no index: run `VACUUM` yourself where that matters.
 
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its

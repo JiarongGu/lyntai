@@ -358,3 +358,27 @@ test('no vector is made of what is deleted while vectors are made anew', async (
   assert.deepEqual(file.prepare('SELECT node_id FROM lyntai_memory_vector WHERE node_id IN (?, ?)').all(key, code), [])
   file.close()
 })
+
+test('once the file is closed not a letter of what was forgotten is on any page of it', async (t) => {
+  const word = '鸵鸟药', things = ['大门几点关', '护照在书房抽屉里', '彩排改到下午'], tails = ['记得带伞', '早上再说一遍']
+  // rows grow as dreams and people speak of them, and are moved for it: how many there are decides which, and what is left where they were
+  for (let size = 36; size <= 60; size += 4) {
+    const path = fileIn(t), memory = memoryOf(t, {}, path)
+    for (let i = 0; i < size; i++) await say(memory, `第${i}句，${things[i % 3]}，${tails[i % 2]}。`, { scope: 'other' })
+    const [drops, lamp, cook] = await write(memory, `妹妹八点吃${word}，别忘了。`, '灯八点还亮着，记得关。', '周五奥托做饭，早上买菜。')
+    await memory.acceptDream(dreamt('before', entry(`周五：奥托做饭，妹妹吃${word}。`, [drops, cook])))
+    await memory.forget('me', (await fold(memory, dreamt('one', entry(`八点：吃${word}，还要关灯。`, [drops, lamp])))).entries)
+    memory.close()
+    const bytes = readFileSync(path)
+    assert.deepEqual(['鸵', '鸵鸟', '鸟药'].filter((left) => bytes.includes(Buffer.from(left))), [], `${size} before it`)
+  }
+
+  // where the application has tables in it, their rows keep the numbers they have
+  const path = fileIn(t), file = new DatabaseSync(path)
+  file.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('one'), ('two'), ('three'); DELETE FROM notes WHERE text = 'one'")
+  const memory = memoryOf(t, {}, path)
+  assert.equal(await memory.forget('me', [await say(memory, 'The key is under the stone.')]), 1)
+  memory.close()
+  assert.deepEqual(file.prepare('SELECT rowid AS id, text FROM notes').all().map((row) => ({ ...row })), [{ id: 2, text: 'two' }, { id: 3, text: 'three' }])
+  file.close()
+})

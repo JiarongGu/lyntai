@@ -627,7 +627,8 @@ export class Memory {
    * wrote that holds words of any of them. Says how many entries went. What a dream had put away for an entry that goes so comes back. What an
    * entry replaced is an entry of its own, and stays. Where a dream has put another in the place of one that is named by its id, that one alone
    * goes, and nothing is told less for it: its words are still told by the other, which has to be named if they are to go, and then takes them all
-   * along. While the file is open the words may still stand in it, or in the `-wal` file beside it.
+   * along. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` writes the file anew after this, unless it
+   * has tables of others.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
     return this.#store.transaction(() => {

@@ -165,6 +165,8 @@ export class Store {
   readonly #engine: string
   readonly #statements = new Map<string, StatementSync>()
   readonly #beside: Map<string, boolean>
+  /** Whether anything was forgotten since the file was opened here. */
+  #hasForgotten = false
 
   /** `beside` says of some kinds whether they stand beside the items. */
   constructor(path: string, engine: string, beside: Map<string, boolean>) {
@@ -175,7 +177,23 @@ export class Store {
   }
 
   close(): void {
+    if (this.#hasForgotten && this.#db.isOpen) this.#writeAnew()
     this.#db.close()
+  }
+
+  /**
+   * SQLite overwrites what is deleted, but not the copy that a row leaves on its page when it is moved to another. A file written anew has none. Not where
+   * others have tables in it: their rows may be numbered by it alone, and would get other numbers, and nobody knows how much there is of them.
+   */
+  #writeAnew(): void {
+    const others = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'lyntai_memory_*' AND name NOT GLOB 'sqlite_*' LIMIT 1"
+    if (this.#db.location() === null || this.#get(others, {})) return
+    try {
+      this.#db.exec('VACUUM')
+    } catch (error) {
+      // while another process writes, or without the room for it, the file stays as it is, and is sound
+      if ((error as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw error
+    }
   }
 
   /** Runs `work` over one state of the file, whatever another process does meanwhile. Waits for nobody. */
@@ -893,6 +911,7 @@ export class Store {
     const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND n.engine = @engine`, values)!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
     if (emptied.length > 0) this.#empty(emptied)
+    this.#hasForgotten ||= removed + emptied.length > 0
     if (ids) {
       this.#dropCues(taskKey)
       this.#run('UPDATE lyntai_memory_claim SET said = NULL WHERE about IN (SELECT value FROM json_each(@ids))', values)
