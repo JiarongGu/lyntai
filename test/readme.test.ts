@@ -48,9 +48,10 @@ test('what the README shows runs, and does what is said beside it', async (t) =>
   const { asked, talk } = await run('stage fright', 'asked, talk')
   assert.deepEqual([talk.length, (await given.memory.recall({ taskKey: 'home', query: 'stage fright' })).items[0]?.id], [2, asked.id])
   // what it says comes of a walk is what comes of it, line for line
-  const { threads, items: opened4 } = await run("openMemory('diary.db'", 'threads, items')
-  assert.deepEqual(threads, examples.find((example) => example.includes('diary.db'))!.match(/^\/\/ \d.*$/gm)?.map((line) => line.slice(3)))
-  assert.deepEqual([opened4[0].content, opened4.slice(1).every((i: { content?: string; reach?: object }) => i.content === undefined && i.reach)], ['Lin dreams of a bakery.', true], 'opened whole, and what leads on from it as lines')
+  const { threads, found, whole, memory: diary, bakery } = await run("openMemory('diary.db'", 'threads, found, whole, memory, bakery')
+  assert.deepEqual([...threads, ...found, ...whole], examples.find((example) => example.includes('diary.db'))!.match(/^\/\/ (?:[\w ]+: )?\d.*$/gm)?.map((line) => line.slice(3)))
+  const [opened4, ...next] = (await diary.expand(bakery.id, { lens: 'wander' })).items
+  assert.deepEqual([opened4.content, next.length > 0 && next.every((i: { content?: string; reach?: object }) => i.content === undefined && i.reach)], ['Lin dreams of a bakery.', true], 'opened whole, and what leads on from it as lines')
   await run("openMemory('models.db'")
   const { archive, notes } = await run("openMemory('archive.db'", 'archive, notes')
   const shelf = { taskKey: 'home', scope: 'shelf' }

@@ -9,6 +9,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - **`lookup` is the library:** much, whole, in the order of the match, and nothing changes by it. It hands out what was said: what is `derived` leads it there, and is told itself only where there is nothing else to give. **`wander` is for what nobody
   thought of looking for:** who knows what they are after digs with `lookup`, and what is lacking then is an idea. It comes upon a few things and goes on by whatever ties them, and hands over little and short, each with the way that led there, to be opened by whoever finds it
   interesting. A tie needs no reason, and straying is no fault. Neither being more exact nor bringing more makes it better, and no exam of right answers says how good it is. **`retrace`** brings one thing back from beginning to end.
+  They are used one after another: `wander` is the vague way in, and what catches the eye there is dug for with `lookup`, several times and each time by another word, or with `retrace`. It is the agent who goes on so, for only who reads knows what is interesting: the package
+  sees to it that each is good for its part, and does not join them.
 - **Dreams are for the night.** What takes thinking happens there, and is written into the same data. By day nothing that is looked for waits for a language model.
 - **The core keeps, finds and ties.** Dreams, stories, what is unsettled, feelings and companions stand on it from outside, and so does whatever an application adds.
 

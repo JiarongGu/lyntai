@@ -46,23 +46,33 @@ There is one set of data. The words are kept once, and everything below is a way
 | **retrace** | one thing that went on, brought back whole and in the order it happened: [`lyntai/retrace`](#looking-back) |
 | **dream** | at night a model goes through what the day added, and writes what it makes of it, and the ties it sees, into the same memory. So lookup and wander are better by day, and nobody waits for a model when something is looked for: [`lyntai/dreaming`](#dreams) |
 
-### What wander is for
+### How they go together
 
-An agent that knows what it is after finds it by itself: it takes `lookup`, tries another word, and digs. What it cannot look for is what it has not thought of. A more exact search does not bring that. Nor does a fuller page, for whatever is on it has to
-be read, and most of it for nothing. So `wander` hands over a few threads, each a line long and with the way it was come to. The agent opens the one it finds interesting, and leaves the rest.
+`wander` is the way in, and a vague one. `lookup` and `retrace` are the two ways to dig from there: by words, and along one thing that went on. So whoever takes a memory to work goes through it like this:
+
+1. **`wander` brings a handful**, by what is being talked about.
+2. **Something in it catches the eye**, a word or an entry. That some of it lies far off does no harm: whoever reads passes over that.
+3. **`lookup` goes after the word, and goes several times**, each time with another, which is often one that the last find has brought. **`retrace` takes the entry**, and brings back all of what it belongs to.
+
+What is interesting, and which word comes next, only the one who reads can say. So the memory does not go on by itself; each of these is a call of its own.
 
 ```js
 import { openMemory } from 'lyntai'
+import { retrace } from 'lyntai/retrace'
 
-const memory = openMemory('diary.db'), diary = { taskKey: 'home', scope: 'diary' }
+const memory = openMemory('diary.db'), diary = { taskKey: 'home', scope: 'diary' }, plan = { ...diary, story: 'the bakery' }
 await memory.remember({ ...diary, content: 'We missed the last ferry and slept at the harbour.' })
 const cafe = await memory.remember({ ...diary, content: 'The harbour cafe opens at five.' })
 await memory.remember({ ...diary, content: 'It rained all week.' })
-const bakery = await memory.remember({ ...diary, content: 'Lin dreams of a bakery.' })
+const bakery = await memory.remember({ ...plan, content: 'Lin dreams of a bakery.' })
 await memory.link(cafe.id, bakery.id, { kind: 'reminds-of', symmetric: true, note: 'both are up before anybody else' })   // or a dream saw it
+await memory.remember({ ...plan, content: 'The bank said yes to the loan.' })
+await memory.remember({ ...diary, content: 'A good oven costs as much as a car.' })
+await memory.remember({ ...plan, content: 'Lin ordered the oven.' })
 
+// somebody asks about the ferry
 const threads = []
-for await (const { newItems } of memory.walk({ taskKey: 'home', query: 'ferry times', lens: 'wander', limit: 3 }, { maxItems: 8 })) {
+for await (const { newItems } of memory.walk({ taskKey: 'home', query: 'ferry times', lens: 'wander', limit: 3 }, { maxItems: 4 })) {
   for (const { id, headline, reach } of newItems) threads.push(reach ? `${reach.from} → ${id} (${reach.note ?? reach.kind}) ${headline}` : `${id} ${headline}`)
 }
 // 1 We missed the last ferry and slept at the harbour.
@@ -70,12 +80,34 @@ for await (const { newItems } of memory.walk({ taskKey: 'home', query: 'ferry ti
 // 2 → 4 (both are up before anybody else) Lin dreams of a bakery.
 // 2 → 3 (precedes) It rained all week.
 
-const { items } = await memory.expand(bakery.id, { lens: 'wander' })   // that one: all of it, and the threads that lead on from there
+// the rain is nothing, but Lin is: what else is there? An oven, it turns out, so that is the next word
+const found = []
+for (const query of ['Lin', 'oven']) {
+  const { items } = await memory.recall({ taskKey: 'home', query, lens: 'lookup' })
+  for (const { id, headline } of items) found.push(`${query}: ${id} ${headline}`)
+}
+// Lin: 7 Lin ordered the oven.
+// Lin: 4 Lin dreams of a bakery.
+// oven: 7 Lin ordered the oven.
+// oven: 6 A good oven costs as much as a car.
+
+// and how did it come to that? The loan is in it, which neither word would have found
+const [story] = await retrace(memory, { taskKey: 'home', id: bakery.id })
+const whole = story.items.map(({ id, content }) => `${story.name}: ${id} ${content}`)
+// the bakery: 4 Lin dreams of a bakery.
+// the bakery: 5 The bank said yes to the loan.
+// the bakery: 7 Lin ordered the oven.
 ```
 
-- **Ask with what is being talked about**, not with a question. Nobody asked for the bakery, and no search for ferries finds it.
+### What wander is for
+
+An agent that knows what it is after finds it by itself: it takes `lookup`, tries another word, and digs. What it cannot look for is what it has not thought of. A more exact search does not bring that. Nor does a fuller page, for whatever is on it has to
+be read, and most of it for nothing. So `wander` hands over a few threads, each a line long and with the way it was come to. The agent opens the one it finds interesting, and leaves the rest.
+
+- **Ask with what is being talked about**, not with a question. Nobody asked for the bakery above, and no search for ferries finds it.
 - **Keep it small.** `limit` says how many it begins with, 10 when left out, and `maxItems` how many it has come to by the end, twice what it began with when left out. It is there to give an idea, not to fill a page.
 - **Tell the way along with the thread.** `reach` has it: from which entry, by what kind of tie, and in `note` what somebody or a dream said of that. Without it a line is only one more thing to read. Where two entries are tied in several ways it tells the one that weighs most, and of those that weigh alike the first by the name of its kind: `precedes` before `reminds-of`. `ties` tells them all.
+- **One thread leads to the next.** `expand(id, { lens: 'wander' })` opens the one you chose, all of it, with the threads that lead on from there.
 - **It is not to be judged by whether the answer was among them.** That is asked of `lookup`.
 
 Without a lens a recall finds, brings what is tied to that, and remembers it better for having been used.
