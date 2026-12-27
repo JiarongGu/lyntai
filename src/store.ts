@@ -1,6 +1,6 @@
 // Storage contracts for the core. The SQLite implementation lives in sqlite/store.ts.
 
-import type { MemoryEntry, MemorySource, MemoryTie } from './types.ts'
+import type { MemoryEntry, MemorySource, MemoryText, MemoryTie } from './types.ts'
 
 /** A stored tie with retention and source tracking information. */
 export interface Tie extends MemoryTie {
@@ -205,6 +205,8 @@ export interface MemoryStore {
   /** Replace alternate wordings. Return new texts that need vectors. */
   keepWordings(id: number, wordings: string[], now: Date): { id: number; content: string }[]
   wordings(ids: number[]): Map<number, string[]>
+  /** Read each entry's content, then its alternate wordings, with any stored vector. Keep the order of the IDs. */
+  texts(ids: number[]): MemoryText[]
 
   /** Check whether this kind is isolated in the store. */
   isApart(kind: string | undefined): boolean

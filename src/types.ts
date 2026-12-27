@@ -413,6 +413,17 @@ export interface MemoryTie {
   derived?: true
 }
 
+/** A text that finds an entry: its content or one of its `foundBy` phrases. */
+export interface MemoryText {
+  /** Entry ID, the same for all texts of one entry. */
+  id: number
+  text: string
+  /** Stored vector. Absent if the text was never embedded. */
+  vector?: Float32Array
+  /** Model that made the vector. Only compare vectors of the same model. */
+  model?: string
+}
+
 export interface MemorySource {
   scope: string
   /** Source reference, absent for entries without one. */

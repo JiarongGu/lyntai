@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { bare, narrow, pairsAsked, shortIn, waysToWrite, wordsIn } from '../search-terms.ts'
 import type { Among, Hit, Identity, MemoryStore, NewNode, NewTie, Neighbour, Node, Source, Stated, Tie, Which } from '../store.ts'
-import type { MemorySource } from '../types.ts'
+import type { MemorySource, MemoryText } from '../types.ts'
 import { grades, hashOf, keptAs, metadataFor, namesOf, nodeOf, timeOf, timeText, type Row } from './rows.ts'
 import { indexOf, indexPairs, openDatabase, ownOf, type Standing } from './schema.ts'
 
@@ -396,7 +396,7 @@ export class SqliteStore implements MemoryStore {
 
   vectorOf(id: number, model: string): Float32Array | undefined {
     const row = this.#get('SELECT vector FROM lyntai_memory_vector WHERE node_id = @id AND model = @model', { id, model })
-    return row && new Float32Array(Uint8Array.from(row.vector as Uint8Array).buffer)
+    return row && floatsOf(row.vector)
   }
 
   unembedded(model: string, { taskKey, scope }: { taskKey?: string; scope?: string }, after: number, limit: number): { id: number; content: string }[] {
@@ -439,6 +439,13 @@ export class SqliteStore implements MemoryStore {
 
   wordings(ids: number[]): Map<number, string[]> {
     return new Map([...Map.groupBy(this.#wordingRows(ids), (row) => row.owner as number)].map(([id, rows]) => [id, rows.map((row) => row.content as string)]))
+  }
+
+  texts(asked: number[]): MemoryText[] {
+    const ids = [...new Set(asked)], own = this.#all(`SELECT n.id, n.content, n.id AS owner FROM lyntai_memory_node n WHERE ${byIds} AND +n.engine = @engine`, { ids: listed(ids) }), rows = [...own, ...own.length > 0 ? this.#wordingRows(ids) : []]
+    const vectors = new Map(this.#all('SELECT node_id AS id, model, vector FROM lyntai_memory_vector WHERE node_id IN (SELECT value FROM json_each(@ids))', { ids: listed(rows.map((row) => row.id)) })
+      .map(({ id, model, vector }) => [id as number, { vector: floatsOf(vector), model: model as string }])), texts = Map.groupBy(rows, (row) => row.owner as number)
+    return ids.flatMap((id) => (texts.get(id) ?? []).map((row): MemoryText => ({ id, text: row.content, ...vectors.get(row.id) })))
   }
 
   #wordingRows(ids: number[]): Row[] {
@@ -509,6 +516,7 @@ export class SqliteStore implements MemoryStore {
 /** A tie without a note has none, and not an empty one. */
 const noted = ({ note, ...tie }: Row): Row => (note === null ? tie : { ...tie, note })
 const listed = (ids: Iterable<number>): string => JSON.stringify([...ids])
+const floatsOf = (stored: unknown): Float32Array => new Float32Array(Uint8Array.from(stored as Uint8Array).buffer)
 /** As many as SQLite can count, where all are wanted. */
 const atMost = (limit: number): number => Math.min(limit, 1e9)
 

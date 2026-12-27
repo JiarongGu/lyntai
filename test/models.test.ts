@@ -64,6 +64,24 @@ test('a model that fails costs its part alone, and reindex makes up for the vect
   assert.equal((await memory.recall({ taskKey: 'me', query: 'cat' })).items[0]?.id, id)
 })
 
+test('texts returns the content and other wordings of an entry with their vectors and model', async (t) => {
+  for (const [content, foundBy, bare] of [['The automobile is at the garage.', ['my car', 'the kitten in it'], 'It rained.'], ['车在修理厂。', ['car 在哪儿', 'kitten 也在'], '下雨了。']] as const) {
+    let down = false
+    const make = (model: string): Embedder => ({ model, embed: async (texts, role) => { if (down) throw new Error('down'); return embedder.embed(texts, role) } }), memory = memoryOf(t, { embedder: make('one'), onModelError: () => {} })
+    const { id } = await memory.remember({ ...home, content, foundBy: [...foundBy] }), of = async (text: string) => Float32Array.from((await embedder.embed([text], 'document'))[0]!)
+    down = true
+    const rain = await memory.remember({ ...home, content: bare })
+    assert.deepEqual(await memory.texts([rain.id, 99, id, id]), [{ id: rain.id, text: bare }, ...await Promise.all([content, ...foundBy].map(async (text) => ({ id, text, vector: await of(text), model: 'one' })))], 'content first, then the wordings in order')
+    // the caller gets a copy
+    ;(await memory.texts([id]))[0]!.vector!.fill(0)
+    assert.deepEqual((await memory.texts([id]))[0]!.vector, await of(content))
+    await memory.amend(id, { taskKey: 'me', foundBy: [] })
+    assert.deepEqual((await memory.texts([id])).map((text) => text.text), [content])
+    await memory.forget('me', [id])
+    assert.deepEqual(await memory.texts([id]), [])
+  }
+})
+
 test('an entry is kept before a model is asked, so nothing the model does can lose it', async (t) => {
   let answer = (_: number[][]) => {}
   const slow: Embedder = { model: 'slow', embed: ([text]) => (text!.startsWith('First') ? new Promise((resolve) => { answer = resolve }) : Promise.resolve([[1, 0]])) }

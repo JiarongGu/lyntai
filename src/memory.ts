@@ -16,7 +16,7 @@ import { associations, byKind, type Traversal } from './policies/traversal.ts'
 import type { Verify } from './policies/verification.ts'
 import type { MemoryStore, Neighbour, Node, Source, Tie } from './store.ts'
 import type {
-  Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
+  Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource, MemoryText,
   MemoryTie, MemoryWrite, Reach, RecallCandidate, UpdateCandidate, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
@@ -288,6 +288,14 @@ export class Memory {
   /** List incoming and outgoing ties for these IDs. Optionally restrict the tie kinds. */
   async ties(ids: number[], kinds?: string[]): Promise<MemoryTie[]> {
     return this.#store.reading(() => this.#store.ties(ids, kinds).map(tieOf))
+  }
+
+  /**
+   * Read the texts that find these entries, each with its stored vector. An entry's own content comes first, then its
+   * `foundBy` phrases in order. Never calls a model.
+   */
+  async texts(ids: number[]): Promise<MemoryText[]> {
+    return this.#store.reading(() => this.#store.texts(ids))
   }
 
   /**
