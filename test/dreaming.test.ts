@@ -162,6 +162,33 @@ test('what a dream made holds only as long as what it was made of, which is then
   }
 })
 
+test('once one of what it was made of is forgotten it is gone, and the others are read again', async (t) => {
+  for (const contents of [said, ['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船比坐飞机便宜。', '小鹿想坐窗边。']]) {
+    const memory = memoryOf(t), { ask } = model((rows) => (rows.length > 3 ? [{ kind: 'topic', text: 'In short 如下。', evidence: cite(1, 2) }] : [])), dreams = dreaming(memory, { ask }), [flight, tea] = await fill(memory, contents)
+    const { entries } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+    assert.equal(await memory.forget('me', [flight!]), 2)
+    const next = await dreams.dream({ taskKey: 'me' })
+    assert.deepEqual([next.read, (await memory.expand(entries[0]!)).items], [[tea], []])
+    await dreams.accept(next)
+    assert.deepEqual((await dreams.dream({ taskKey: 'me' })).read, [], 'and once is enough')
+  }
+})
+
+test('what is read again is read even where the next dream may read less than the one before, and a night comes to its end', async (t) => {
+  const memory = memoryOf(t), ask = model((rows) => (rows.length === 4 ? [{ kind: 'topic', text: 'All in one.', evidence: cite(1, 2, 3, 4) }] : [])).ask, dreams = dreaming(memory, { ask }), all = await fill(memory)
+  const { entries: [made] } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+  await memory.end(all[0]!, { taskKey: 'me', reason: 'She flew, and slept.' })
+  const nights = []
+  for await (const night of dreams.night({ taskKey: 'me', entries: 2 })) nights.push(night.dream.read)
+  assert.deepEqual([nights.map((n) => n.length), nights.flat().sort(), (await memory.expand(made!)).items], [[2, 1], all.slice(1), []])
+  // one that may not read all of them reads what it may, and leaves the rest to one that may
+  const { entries: [again] } = await dreams.accept({ ...await dreams.dream({ taskKey: 'me', direction: 'other', check: false }), found: [{ what: 'entry', form: 'topic', text: 'Three in one.', from: all.slice(1) }] })
+  await memory.end(all[1]!, { taskKey: 'me', reason: 'It was water.' })
+  const few = await dreams.dream({ taskKey: 'me', direction: 'other', where: (e) => e.id === all[2] })
+  await dreams.accept(few)
+  assert.deepEqual([few.read, (await memory.expand(again!)).items, (await dreams.dream({ taskKey: 'me', direction: 'other' })).read], [[all[2]], [], [all[3]]])
+})
+
 test('what changed between the dream and the word to accept it is not written, and is read again', async (t) => {
   const memory = memoryOf(t), { ask } = model(() => [{ kind: 'topic', text: 'Tea keeps Mei awake.', evidence: cite(1, 2) }, { kind: 'topic', text: 'The ferry suits Otto.', evidence: cite(3, 4) }]), dreams = dreaming(memory, { ask })
   const [flight, tea, ferry, seat] = await fill(memory), dream = await dreams.dream({ taskKey: 'me' })
@@ -205,6 +232,20 @@ test('each direction reads the memory for itself, with what it wants and what it
   assert.equal((await dreams.dream({ taskKey: 'me', direction: 'log', where: (e) => e.kind === 'log' })).read.length, 2)
   assert.equal((await dreams.dream({ taskKey: 'me', direction: 'own words', wording: 'Say it in verse.' })).read.length, 4)
   assert.equal(calls.findLast((c) => c.what === 'dream')!.system, 'Say it in verse.')
+})
+
+test('what one direction takes back or makes anew, another does not read again', async (t) => {
+  const memory = memoryOf(t), dreams = dreaming(memory, { ask: model((rows) => (rows.length > 3 ? [{ kind: 'topic', text: 'In short.', evidence: cite(1, 2) }] : [])).ask, check: false }), all = await fill(memory)
+  const [, tea] = all, dream = async (direction: string) => dreams.accept(await dreams.dream({ taskKey: 'me', direction })), unread = async (direction: string) => (await dreams.dream({ taskKey: 'me', direction })).read
+  const { id } = await dream('one')
+  await dreams.accept({ ...await dreams.dream({ taskKey: 'me', direction: 'other' }), found: [] })
+  await dreams.undo(id, { taskKey: 'me' })
+  assert.deepEqual([await unread('one'), await unread('other')], [all, []])
+  const { entries: [made] } = await dream('one')
+  await dreams.judge(made!, { taskKey: 'me', outcome: 'wrong' })
+  assert.deepEqual([await unread('one'), await unread('other')], [all.slice(0, 2), []])
+  await dream('one'), await memory.forget('me', [tea!]), await dream('one')
+  assert.deepEqual([await unread('one'), await unread('other')], [[], []])
 })
 
 test('to save room, what a dream wrote can take the place of what it was made from, once nothing of that is missing in it', async (t: TestContext) => {

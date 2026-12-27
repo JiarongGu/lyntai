@@ -6,12 +6,22 @@ import { openMemory, type Embedder, type Memory, type MemoryOptions } from '../s
 export const day = 24 * 60 * 60 * 1000
 export const home = { taskKey: 'me', scope: 'home' }
 
+/** What a test leaves behind, to be cleared up after it, the last first: a file can only be deleted once it is closed. */
+const left = new WeakMap<TestContext, (() => void)[]>()
+function after(t: TestContext, clear: () => void): void {
+  const all = left.get(t)
+  if (all) return void all.push(clear)
+  const first = [clear]
+  left.set(t, first)
+  t.after(() => { for (const one of first.reverse()) one() })
+}
+
 /** A folder for the files of one test, gone after it. */
 export function folder(t: TestContext): string {
   const parent = join(import.meta.dirname, '../.tmp')
   mkdirSync(parent, { recursive: true })
   const path = mkdtempSync(join(parent, 'test-'))
-  t.after(() => rmSync(path, { recursive: true, force: true }))
+  after(t, () => rmSync(path, { recursive: true, force: true }))
   return path
 }
 
@@ -19,7 +29,7 @@ export function folder(t: TestContext): string {
 export function memoryOf(t: TestContext, options: MemoryOptions = {}, path = ':memory:'): Memory & { pass: (time: number) => void; now: () => Date } {
   let at = Date.UTC(2026, 0, 1, 12)
   const now = () => new Date((at += 60_000)), memory = openMemory(path, { now, ...options })
-  t.after(() => { try { memory.close() } catch { /* closed by the test itself */ } })
+  after(t, () => { try { memory.close() } catch { /* closed by the test itself */ } })
   return Object.assign(memory, { pass: (time: number) => void (at += time), now: () => new Date(at) })
 }
 

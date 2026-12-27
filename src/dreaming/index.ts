@@ -77,6 +77,8 @@ export interface Dream {
   found: Finding[]
   /** The entries it read for the first time. None are left when it is empty. */
   read: number[]
+  /** What earlier dreams wrote and holds no longer, whose originals it has read once more: once it is accepted these are gone. */
+  anew: number[]
   /** In which revision it was told of each entry. What rests on one that is another by the time it is accepted is not written, and that one is read again. */
   seen: Record<number, number>
   /** How many are left once this one is accepted. */
@@ -99,6 +101,8 @@ interface DreamRecord {
   direction: string
   read: number[]
   wrote: number[]
+  /** Of each entry it wrote, the originals: they are read again once it is gone, because one of them was forgotten. */
+  made?: Record<string, number[]>
   tied: [from: number, to: number, kind: string][]
   /** What it said of earlier hunches: which it bore out, and which it ended. */
   confirmed?: number[]
@@ -119,6 +123,9 @@ export interface DreamMark {
   reason?: string
 }
 
+/** What dreams wrote that is told no longer, with the entries it was made of. */
+interface Loose { id: number; originals: number[] }
+
 const kind = 'dream', notes = 'dreaming/'
 
 /** What a dream noted of an entry it wrote; nothing where none did. */
@@ -132,13 +139,16 @@ export type Dreaming = ReturnType<typeof dreaming>
 /** Dreams over a memory. What is said here goes for every dream that does not say otherwise. */
 export function dreaming(memory: Memory, settings: DreamSettings) {
   /** What the dreams of a direction have read and written until now. */
-  async function bookOf(taskKey: string, direction: string): Promise<Book & { all: MemoryItem[]; loose: { id: number; originals: number[] }[]; turns: number }> {
+  async function bookOf(taskKey: string, direction: string): Promise<Book & { all: MemoryItem[]; again: Loose[]; turns: number }> {
     const records = (await memory.notes<DreamRecord>(taskKey, notes)).map((n) => n.value).filter((r) => r.direction === direction)
     const all = await memory.entries({ taskKey, kind, where: (e) => e.derived === true && e.metadata?.['dream.direction'] === direction }), dreamt = new Set(all.map((e) => e.id))
-    const standing = all.filter((e) => !e.validity?.end), loose = standing.filter((e) => e.changed).map((e) => ({ id: e.id, originals: e.from!.filter((id) => !dreamt.has(id)) }))
+    const standing = all.filter((e) => !e.validity?.end), again = [
+      ...standing.filter((e) => e.changed).map((e) => ({ id: e.id, originals: e.from!.filter((id) => !dreamt.has(id)) })),
+      ...records.flatMap((r) => Object.entries(r.made ?? {})).filter(([id]) => !dreamt.has(Number(id))).map(([id, originals]) => ({ id: Number(id), originals })),
+    ]
     const read = new Set(records.flatMap((r) => r.read))
-    for (const { originals } of loose) for (const id of originals) read.delete(id)
-    return { read, dreams: standing.filter((e) => !e.changed && e.from), again: loose.map((l) => l.originals), all, loose, turns: records.length }
+    for (const { originals } of again) for (const id of originals) read.delete(id)
+    return { read, dreams: standing.filter((e) => !e.changed && e.from), again, all, turns: records.length }
   }
 
   /**
@@ -158,27 +168,30 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     const proposed = user === undefined ? [] : findingsIn(await ask({ system, user }), reading, fold).filter((f) => f.what === 'verdict' || !before.has(f.text))
     const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed
     if (check && !fold) found.push(...await reviewed(checkedBy!, reading, found))
-    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, read: reading.read, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
+    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
   }
 
   /** Writes what a dream found and notes what it read, so that the next one reads on. With nothing left in `found` it notes that alone. */
-  async function accept({ key, taskKey, direction, fold: isFold, found, read, seen }: Dream): Promise<Accepted> {
+  async function accept({ key, taskKey, direction, fold: isFold, found, read, anew, seen }: Dream): Promise<Accepted> {
     const fold = isFold === true
-    const { loose } = await bookOf(taskKey, direction)
+    const { again: loose } = await bookOf(taskKey, direction)
     return memory.change((change) => {
       const records = change.notes<DreamRecord>(taskKey, notes).map((n) => n.value), id = Math.max(0, ...records.map((r) => r.id)) + 1
       if (records.some((r) => r.key === key)) throw new Error('this dream was accepted before')
       const isAsRead = (entry: number) => seen[entry] !== undefined && change.entry(entry)?.revision === seen[entry]
       const cited = (f: Finding) => [...f.from, ...(f.what === 'entry' ? [...f.builtOn ?? [], ...(f.revises === undefined ? [] : [f.revises])] : f.what === 'verdict' ? [f.of] : [])]
       const sound = found.filter((f) => cited(f).every(isAsRead)), left = found.filter((f) => !sound.includes(f)), again = new Set(left.flatMap((f) => f.from)), now = read.filter((entry) => isAsRead(entry) && !again.has(entry))
-      // what was made of these before and holds no longer is made anew by now
-      const isDone = (entry: number) => now.includes(entry) || change.entry(entry)?.validity?.end !== undefined || !change.entry(entry)
-      const redone = loose.filter(({ originals }) => originals.every(isDone)).map((l) => l.id)
-      if (redone.length > 0) change.forget(taskKey, redone)
+      // what was made of these before and holds no longer is made anew by now, or there is nothing left to make it of
+      const isOver = (entry: number) => change.entry(entry)?.validity?.end !== undefined || !change.entry(entry)
+      clearAway(change, taskKey, direction, loose.filter((l) => l.originals.every((o) => isOver(o) || now.includes(o) || (anew.includes(l.id) && !read.includes(o)))))
 
-      const record: DreamRecord = { id, key, direction, read: now, wrote: [], tied: [], confirmed: [], corrected: [] }
+      const record: DreamRecord = { id, key, direction, read: now, wrote: [], made: {}, tied: [], confirmed: [], corrected: [] }
       for (const f of sound) {
-        if (f.what === 'entry') record.wrote.push(write(change, f, { taskKey, id, direction, fold }))
+        if (f.what === 'entry') {
+          const wrote = write(change, f, { taskKey, id, direction, fold })
+          record.wrote.push(wrote)
+          if (!fold) record.made![wrote] = f.from
+        }
         else if (f.what === 'link') {
           const [from, to] = f.from as [number, number], tie = f.kind ?? 'reminds-of'
           // somebody has tied them so already, and that stays theirs
@@ -219,10 +232,24 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     return resting
   }
 
-  /** Has all dreams not have read what these entries of theirs were made of, for they go or hold no longer. */
+  /** Takes away what dreams wrote and holds no longer, with what they knew of it. What it was made of counts as unread, but for what is read by now. */
+  function clearAway(change: Changes, taskKey: string, direction: string, loose: Loose[]): void {
+    if (loose.length === 0) return
+    const gone = new Set(loose.map((l) => String(l.id))), originals = new Set(loose.flatMap((l) => l.originals))
+    for (const { name, value } of change.notes<DreamRecord>(taskKey, notes).filter((n) => n.value.direction === direction)) {
+      const read = value.read.filter((id) => !originals.has(id)), made = Object.fromEntries(Object.entries(value.made ?? {}).filter(([id]) => !gone.has(id)))
+      if (read.length < value.read.length || Object.keys(made).length < Object.keys(value.made ?? {}).length) change.note(taskKey, name, { ...value, read, made })
+    }
+    change.forget(taskKey, loose.map((l) => l.id))
+  }
+
+  /** Has the dreams that made these entries not have read what they were made of, for they go or hold no longer. What another direction has read it has read. */
   function readAgain(change: Changes, taskKey: string, made: number[]): void {
-    const originals = new Set(change.ties(made, ['comes-from']).filter((t) => made.includes(t.from)).map((t) => t.to))
-    for (const { name, value } of change.notes<DreamRecord>(taskKey, notes)) if (value.read.some((id) => originals.has(id))) change.note(taskKey, name, { ...value, read: value.read.filter((id) => !originals.has(id)) })
+    const directionOf = new Map(made.map((id) => [id, change.entry(id)?.metadata?.['dream.direction']])), sources = Map.groupBy(change.ties(made, ['comes-from']).filter((t) => directionOf.has(t.from)), (t) => directionOf.get(t.from))
+    for (const { name, value } of change.notes<DreamRecord>(taskKey, notes)) {
+      const originals = new Set(sources.get(value.direction)?.map((t) => t.to))
+      if (value.read.some((id) => originals.has(id))) change.note(taskKey, name, { ...value, read: value.read.filter((id) => !originals.has(id)) })
+    }
   }
 
   return {

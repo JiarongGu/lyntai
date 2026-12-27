@@ -12,13 +12,19 @@ const columns = `n.id, n.task_key, n.scope, n.headline, n.content, n.occurrence,
   (SELECT COALESCE(SUM(e.weight), 0) ${ties}) AS strength,
   (SELECT COALESCE(MAX(e.strengthened_position), 0) ${ties}) AS tied_at`
 const inTask = 'n.engine = @engine AND n.task_key = @taskKey AND (@scope IS NULL OR n.scope = @scope)'
-/** The entries one reading is about, or the other wordings these are found by. */
+/** The entries one reading is about. */
 const inQuestion = 'AND n.standing IS @standing AND (@kind IS NULL OR n.entry_kind = @kind)'
 /** The entries of these numbers. What else is asked of them has a `+` before the engine: SQLite would go by its index otherwise, through all there are, to come by a few. */
 const byIds = 'n.id IN (SELECT value FROM json_each(@ids))'
 const isOver = '(n.superseded_at IS NOT NULL OR n.valid_to IS NOT NULL)'
 /** The entry that another wording finds. */
 const ownerOf = 'CAST(substr(n.occurrence, 5) AS INTEGER)'
+/** The rows by which an entry can be found: its own, and those of its other wordings; and the entry each of them means. */
+const inReach = `n.engine IN (@engine, @own) AND n.task_key = @taskKey AND (@scope IS NULL OR n.scope = @scope) AND n.standing IS CASE n.engine WHEN @own THEN @cue ELSE @standing END AND (@kind IS NULL OR n.entry_kind = @kind)`
+const meant = `CASE n.engine WHEN @own THEN ${ownerOf} ELSE n.id END`
+
+/** With more words and pairs than these to go by, a question is not looked through for short words. */
+const enoughTerms = 64
 
 /** Up to this many bytes a file is written anew by a copy in memory. Of a larger one SQLite puts the copy into the system's temporary folder. */
 const copiedInMemory = 100 * 2 ** 20
@@ -68,7 +74,8 @@ export class SqliteStore implements MemoryStore {
   }
 
   transaction<T>(work: () => T): T {
-    return this.#within('BEGIN IMMEDIATE', work)
+    // SQLite lets a write begin in a file that is opened for reading alone, and refuses the first change: so it does with this one, which is none
+    return this.#within('BEGIN IMMEDIATE', () => { this.#db.exec('DELETE FROM main.lyntai_memory_position WHERE 0'); return work() })
   }
 
   attempt<T>(work: () => T, wait = 5000): T | undefined {
@@ -167,60 +174,50 @@ export class SqliteStore implements MemoryStore {
   }
 
   search(text: string, among: Among, limit: number): Hit[] {
-    const said = text.trim()
-    return this.#byEither(among, (values) => this.#matching(said, values, limit))
-  }
-
-  /** What is found by an entry's own words, and by the other wordings there are, whichever says more for it, the best first. */
-  #byEither(among: Among, find: (values: Row) => Hit[]): Hit[] {
-    const own = this.#values(among), wordings: Row = { ...own, cues: true, standing: own.standing === 'beside' ? 'beside-cue' : 'cue' }, hits = find(own)
-    if (!this.#get('SELECT 1 FROM lyntai_memory_node WHERE engine = @own AND task_key = @taskKey AND standing = @standing LIMIT 1', wordings)) return hits
-    const best = new Map(hits.map((h) => [h.id, h]))
-    for (const hit of find(wordings)) if (!(best.get(hit.id)?.score! >= hit.score)) best.set(hit.id, hit)
-    return [...best.values()].sort((a, b) => b.score - a.score)
-  }
-
-  #values({ taskKey, scope, kind }: Among): Row {
-    return { taskKey, scope, kind, standing: this.isApart(kind) ? 'beside' : undefined }
-  }
-
-  #matching(said: string, values: Row, limit: number): Hit[] {
-    const words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256), short = this.#holding(shortIn(said), values, words.length + pairs.length > 0), index = indexOf(values.standing)
+    const said = text.trim(), values = this.#values(among), words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256), terms = words.length + pairs.length, index = indexOf(values.standing)
+    // a long text says enough without its short words, and to look for these takes a look at every entry
+    const short = terms > enoughTerms ? [] : this.#holding(shortIn(said), values, terms > 0)
     const any = (terms: string[]) => terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(' OR ')
-    const matches = [...(words.length > 0 ? ['fts'] : []), ...(pairs.length > 0 ? ['pairs'] : [])].map((part) => `SELECT rowid AS id, rank AS score FROM ${index}_${part} WHERE ${index}_${part} MATCH @${part}`)
+    const matches = [...(words.length > 0 ? ['fts'] : []), ...(pairs.length > 0 ? ['pairs'] : [])].map((part) => `SELECT rowid AS id, -rank AS score FROM ${index}_${part} WHERE ${index}_${part} MATCH @${part}`)
     if (short.length > 0) matches.push('SELECT value ->> 0 AS id, value ->> 1 AS score FROM json_each(@short)')
     const hits = matches.length === 0 ? [] : this.#best(`SELECT id, SUM(score) AS score FROM (${matches.join(' UNION ALL ')}) GROUP BY id`, { ...values, fts: any(words), pairs: any(pairs), short: JSON.stringify(short) }, limit)
     // the index has nothing shorter than three letters, and folds case in fewer scripts
-    const terms = matches.length === 0 ? [bare(said)].filter(Boolean) : words
-    if (hits.length > 0 || terms.length === 0) return hits
-    return this.#best(`SELECT * FROM (SELECT id, -lyntai_held(headline || char(10) || content, @terms) AS score FROM lyntai_memory_node
-      WHERE engine IN (@engine, @own) AND task_key = @taskKey) WHERE score < 0`, { ...values, terms: terms.map((t) => narrow(t).toUpperCase()).join('\n') }, limit)
+    const pieces = matches.length === 0 ? [bare(said)].filter(Boolean) : words
+    if (hits.length > 0 || pieces.length === 0) return hits
+    return this.#best(`SELECT * FROM (SELECT n.id, lyntai_held(n.headline || char(10) || n.content, @terms) AS score FROM lyntai_memory_node n WHERE ${inReach}) WHERE score > 0`,
+      { ...values, terms: pieces.map((t) => narrow(t).toUpperCase()).join('\n') }, limit)
   }
 
-  /** The best of what is authoritative and of all else among those a statement finds, each with a score, the lowest first. */
+  #values({ taskKey, scope, kind }: Among): Row {
+    const isApart = this.isApart(kind)
+    return { taskKey, scope, kind, standing: isApart ? 'beside' : undefined, cue: isApart ? 'beside-cue' : 'cue' }
+  }
+
+  /** The best of what is authoritative and of all else among those whose rows a statement finds, each with the highest score that any of its rows has. */
   #best(found: string, values: Row, limit: number): Hit[] {
-    const of = (grade: string) => `SELECT * FROM (SELECT ${values.cues ? ownerOf : 'n.id'} AS id, -f.score AS score FROM found f CROSS JOIN lyntai_memory_node n ON n.id = f.id
-      WHERE ${values.cues ? inTask.replace('@engine', '@own') : inTask} ${inQuestion} AND n.grade ${grade} 2 ORDER BY f.score, n.salience DESC, n.id DESC LIMIT @limit)`
-    return (this.#all(`WITH found AS MATERIALIZED (${found}) ${of('=')} UNION ALL ${of('<>')}`, { ...values, limit: atMost(limit) }) as Hit[]).sort((a, b) => b.score - a.score)
+    const of = (grade: string) => `SELECT * FROM (SELECT id, score FROM best WHERE grade ${grade} 2 ORDER BY score DESC, salience DESC, id DESC LIMIT @limit)`
+    return (this.#all(`WITH found AS MATERIALIZED (${found}), best AS MATERIALIZED (
+        SELECT ${meant} AS id, MAX(f.score) AS score, MAX(n.grade) AS grade, MAX(n.salience) AS salience FROM found f CROSS JOIN lyntai_memory_node n ON n.id = f.id WHERE ${inReach} GROUP BY 1)
+      ${of('=')} UNION ALL ${of('<>')}`, { ...values, limit: atMost(limit) }) as Hit[]).sort((a, b) => b.score - a.score)
   }
 
   /**
    * The rows that hold any of these short words, each with a score such as the indexes give, a rare word counting for more. That takes a look at every text. What more than ten
-   * and a tenth of those hold that are not over is a little word of the language, and says nothing where there is `more` to go by.
+   * and a tenth of those hold that are not over is a little word of the language, and says nothing where there is `more` to go by. How rare one is among the entries is asked of these
+   * alone, and among their other wordings of those: these are short, and hold few such words.
    */
   #holding(words: string[], values: Row, more: boolean): [id: number, score: number][] {
     if (words.length === 0) return []
-    const which = `FROM lyntai_memory_node n WHERE ${values.cues ? inTask.replace('@engine', '@own') : inTask} ${inQuestion}`, ways = words.flatMap(waysToWrite)
-    const rows = this.#all(`SELECT * FROM (SELECT n.id, ${isOver} AS over, lyntai_words(n.headline || char(10) || n.content, @words) AS held ${which}
-      AND (${ways.map((_, i) => `n.content LIKE @way${i} OR n.headline LIKE @way${i}`).join(' OR ')})) WHERE held > 0`,
-    { ...values, words: words.join('\n'), ...Object.fromEntries(ways.map((way, i) => [`way${i}`, `%${way}%`])) }) as { id: number; held: number; over: number }[]
+    const which = `FROM lyntai_memory_node n WHERE ${inReach}`, ways = words.flatMap(waysToWrite)
+    const rows = this.#all(`SELECT * FROM (SELECT n.id, n.engine = @own AS wording, ${isOver} AS over,
+      CASE WHEN ${ways.map((_, i) => `n.content LIKE @way${i} OR n.headline LIKE @way${i}`).join(' OR ')} THEN lyntai_words(n.headline || char(10) || n.content, @words) ELSE 0 END AS held ${which}) WHERE held > 0`,
+    { ...values, words: words.join('\n'), ...Object.fromEntries(ways.map((way, i) => [`way${i}`, `%${way}%`])) }) as { id: number; wording: number; held: number; over: number }[]
     if (rows.length === 0) return []
-    const { all, over } = this.#get(`SELECT COUNT(*) AS "all", SUM(${isOver}) AS over ${which}`, values) as { all: number; over: number }
-    const weights = words.map((_, i) => {
-      const those = rows.filter((row) => row.held & 2 ** i), now = those.filter((row) => !row.over), [n, of] = now.length > 0 ? [now.length, all - over] : [those.length, all]
+    const weights = new Map(this.#all(`SELECT n.engine = @own AS wording, COUNT(*) AS "all", SUM(${isOver}) AS over ${which} GROUP BY 1`, values).map(({ wording, all, over }) => [wording as number, words.map((_, i) => {
+      const those = rows.filter((row) => row.wording === wording && row.held & 2 ** i), now = those.filter((row) => !row.over), [n, of] = now.length > 0 ? [now.length, all - over] : [those.length, all]
       return more && n > Math.max(of / 10, 10) ? 0 : Math.max(Math.log((of - n + 0.5) / (n + 0.5)), 1e-6)
-    })
-    return rows.map((row): [number, number] => [row.id, -weights.reduce((sum, weight, i) => sum + (row.held & 2 ** i ? weight : 0), 0)]).filter(([, score]) => score < 0)
+    })]))
+    return rows.map((row): [number, number] => [row.id, weights.get(row.wording)!.reduce((sum, weight, i) => sum + (row.held & 2 ** i ? weight : 0), 0)]).filter(([, score]) => score > 0)
   }
 
   latest(among: Among, limit: number): Hit[] {
@@ -238,9 +235,10 @@ export class SqliteStore implements MemoryStore {
     const key = JSON.stringify([among, model])
     if (this.#compared?.vector !== vector || this.#compared.key !== key) {
       const cosine = cosineTo(vector)
-      const hits = this.#byEither(among, (values) => Array.from(this.#prepare(`SELECT ${values.cues ? ownerOf : 'n.id'} AS id, v.vector FROM lyntai_memory_vector v JOIN lyntai_memory_node n ON n.id = v.node_id
-        WHERE ${values.cues ? inTask.replace('@engine', '@own') : inTask} ${inQuestion} AND v.model = @model`).iterate(this.#bound({ ...values, model, cues: undefined })) as Iterable<Row>,
-      (row) => ({ id: row.id as number, score: cosine(row.vector) })))
+      const rows = this.#prepare(`SELECT ${meant} AS id, v.vector FROM lyntai_memory_vector v JOIN lyntai_memory_node n ON n.id = v.node_id WHERE ${inReach} AND v.model = @model`).iterate(this.#bound({ ...this.#values(among), model })) as Iterable<Row>
+      const best = new Map<number, number>()
+      for (const { id, vector: stored } of rows) best.set(id, Math.max(best.get(id) ?? -1, cosine(stored)))
+      const hits = Array.from(best, ([id, score]) => ({ id, score }))
       this.#compared = { vector, key, hits: hits.sort((a, b) => b.score - a.score || b.id - a.id) }
     }
     return this.#compared.hits.slice(0, limit)
@@ -477,8 +475,7 @@ export class SqliteStore implements MemoryStore {
   }
 
   #bound(values: Row): Record<string, SQLInputValue> {
-    const { cues: _, ...named } = values
-    return Object.fromEntries(Object.entries({ ...named, engine: this.#engine, own: ownOf(this.#engine) }).map(([name, value]) => [name, value ?? null]))
+    return Object.fromEntries(Object.entries({ ...values, engine: this.#engine, own: ownOf(this.#engine) }).map(([name, value]) => [name, value ?? null]))
   }
 }
 

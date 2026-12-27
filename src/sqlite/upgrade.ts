@@ -41,7 +41,7 @@ export function upgrade(database: DatabaseSync): void {
   for (const { id, engine, task_key, direction, metadata } of records) {
     const { 'dream.read': read = '[]', 'dream.wrote': wrote = '[]' } = JSON.parse(metadata ?? '{}') as Record<string, string>
     const own = all(`SELECT id FROM lyntai_memory_node WHERE derived = 1 AND id IN (SELECT value FROM json_each('${JSON.stringify((JSON.parse(wrote) as unknown[]).map(Number))}'))`).map((row) => row.id)
-    const tied = has('lyntai_memory_claim') ? all(`SELECT about, successor FROM lyntai_memory_claim WHERE what = 'linked' AND dream = ${Number(id)}`).map((c) => [c.about, c.successor, 'dreamt']) : []
+    const tied = has('lyntai_memory_claim') ? all(`SELECT about, successor FROM lyntai_memory_claim WHERE what = 'linked' AND dream = ${Number(id)}`).flatMap((c) => [[c.about, c.successor, 'dreamt'], [c.successor, c.about, 'dreamt']]) : []
     keep.run(engine, task_key, `dreaming/${id}`, JSON.stringify({ id, direction, read: JSON.parse(read), wrote: own, tied }))
   }
 

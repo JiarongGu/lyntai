@@ -52,8 +52,8 @@ export function admits(reading: Reading, validity: Validity | undefined, now: Da
 
 /** How an entry stands, and what is said of it beside its words, which never change: to be noted by what is written from it. Of a time it goes by the day. */
 export function standOf(entry: MemoryEntry, now: Date): string {
-  const { by, story, note, validity } = entry
-  return `${admits('current', validity, now) ? '' : validity?.supersededBy ?? 'over'}|${sha256(JSON.stringify([by, dayOf(whenOf(entry)), story, note])).slice(0, 16)}`
+  const { by, story, note, validity } = entry, isOver = validity?.end !== undefined && validity.end <= now
+  return `${isOver ? validity.supersededBy ?? 'over' : ''}|${sha256(JSON.stringify([by, dayOf(whenOf(entry)), story, note])).slice(0, 16)}`
 }
 
 /** Whether an entry is over since something was written from it, or is said otherwise. An earlier version had `seen` nothing of it, or only that it was over. */

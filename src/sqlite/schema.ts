@@ -220,7 +220,9 @@ function standIn(database: DatabaseSync, missing: string[], lacking: { table: st
   database.exec('PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = OFF')
   for (const made of missing) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
   for (const [table, columns] of Map.groupBy(lacking, (c) => c.table)) {
-    database.exec(`CREATE TEMP VIEW ${table} AS SELECT n.*, ${columns.map(({ column, type }) => `${column === 'derived' ? `CASE WHEN ${dreamt('n')} THEN 1 END` : /DEFAULT (.+)$/.exec(type)?.[1] ?? 'NULL'} AS ${column}`).join(', ')} FROM main.${table} n`)
+    // before there were kinds there were no dreams
+    const derived = columns.some((c) => c.column === 'entry_kind') ? 'NULL' : `CASE WHEN ${dreamt('n')} THEN 1 END`
+    database.exec(`CREATE TEMP VIEW ${table} AS SELECT n.*, ${columns.map(({ column, type }) => `${column === 'derived' ? derived : /DEFAULT (.+)$/.exec(type)?.[1] ?? 'NULL'} AS ${column}`).join(', ')} FROM main.${table} n`)
   }
 }
 

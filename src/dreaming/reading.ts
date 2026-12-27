@@ -20,6 +20,8 @@ export interface Reading {
   rows: { item: MemoryItem; linked: number[]; originals?: number[] }[]
   /** Those it reads for the first time, or once more since something made of them holds no longer. */
   read: number[]
+  /** Of the earlier dreams that hold no longer, those whose originals it has read once more. */
+  anew: number[]
   unread: number
 }
 
@@ -28,8 +30,8 @@ export interface Book {
   read: Set<number>
   /** What they wrote and is told still. */
   dreams: MemoryItem[]
-  /** Entries to be read again together, since what was made of them holds no longer. */
-  again: number[][]
+  /** What they wrote and holds no longer, or is gone, each with the entries it was made of: these are read again, together where they fit. */
+  again: { id: number; originals: number[] }[]
 }
 
 export async function nextReading(memory: Memory, which: { taskKey: string; scope?: string; where?: Where; entries: number; characters: number; newest: boolean }, { read: known, dreams, again }: Book): Promise<Reading> {
@@ -65,7 +67,12 @@ export async function nextReading(memory: Memory, which: { taskKey: string; scop
     }
   }
 
-  for (const group of again) take(...group.filter((id) => readable.has(id)))
+  const anew: number[] = []
+  for (const { id, originals } of again) {
+    const group = originals.filter((original) => readable.has(original))
+    // where less is read at once than there was then, as much of it as there is room for: what is left stays unread
+    if (group.length > 0 && (take(...group) || (rows.size === 0 && group.filter((original) => take(original)).length > 0))) anew.push(id)
+  }
   let related: number[] = [], isFirst = true
   const next = () => (newest ? undefined : related.find((id) => fresh.has(id) && !rows.has(id))) ?? unread.find((id) => !rows.has(id))
   for (let id = next(); id !== undefined && take(id); id = next()) {
@@ -81,5 +88,5 @@ export async function nextReading(memory: Memory, which: { taskKey: string; scop
   const chosen = inTime([...rows.values()]), ids = new Set(chosen.map((i) => i.id)), ties = (await memory.ties([...ids])).filter((t) => !unsaid.includes(t.kind) && ids.has(t.from) && ids.has(t.to))
   const linked = (id: number) => [...new Set(ties.flatMap((t) => (t.from === id ? [t.to] : t.to === id ? [t.from] : [])))]
   const read = chosen.filter((i) => fresh.has(i.id)).map((i) => i.id)
-  return { rows: [...chosen.map((item) => ({ item, linked: linked(item.id) })), ...reopened], read, unread: fresh.size - read.length }
+  return { rows: [...chosen.map((item) => ({ item, linked: linked(item.id) })), ...reopened], read, anew, unread: fresh.size - read.length }
 }
