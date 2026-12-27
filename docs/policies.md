@@ -171,8 +171,11 @@ Duplicate channel names and competing owners of a tie kind are rejected.
 `usualChannels()` includes the first three. A custom `Channel` needs `name` and synchronous
 `find({ query, vector, model, among, limit, told, prepared, store })`. Return ordered
 `{ id, relevance? }[]` within `among`. Support larger limits and `Infinity`.
-`told?(ids)` returns the `Set` of those IDs that can lead to a result. If you score matches
-against the best one, skip the rest, such as entries that `where` hides.
+Pass your matches to `told?(ids)`, best first. It returns the `Set` of those that become
+candidates. Entries that ended or that `where` hides aren't in it, and neither are matches past
+the size of the pool. If you score matches by place or against the best one, skip the rest.
+**The pool keeps its size.** When ended or hidden entries fill places, recall asks again with
+a larger `limit` and takes only as many visible matches as it wanted at first.
 Optional `prepare(query)` runs asynchronously before the read. Set `embeds: true` to request
 a query vector, `leads: true` to promote hits or `most` to cap the initial window.
 

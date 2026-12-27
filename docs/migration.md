@@ -91,6 +91,9 @@ read-only open does the same in memory.
   other tools.
 - A channel's `find` gets an optional `told`. [Custom channels](policies.md#channels-and-lenses) that ignore it
   work as before.
+- A single ended or hidden match used to double the number of candidates, which could push an
+  exact match off the page. It no longer affects how the other entries rank, in any lens.
+  Order can change where such entries match.
 - A lookup in Chinese now ranks the visible matches when `where` hides the best one. Dreams use
   this to find earlier messages about the same thing.
 - The built-in dream prompt and the tool descriptions say more. A `wording` of your own stays as

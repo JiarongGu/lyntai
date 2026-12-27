@@ -30,8 +30,9 @@ export interface Asked {
   /** Maximum candidates requested. Support `Infinity` for unrestricted comparisons. */
   limit: number
   /**
-   * Tell which of these IDs can lead to a result. Hidden and ended entries can't. Leave the others out if you
-   * measure matches against the best one. Absent when only the order of the matches counts.
+   * Pass your matches, best first. Returns those that become candidates. Hidden and ended entries don't, and neither
+   * do matches past the size of the candidate pool, which stays the same when `limit` grows. Leave the others out
+   * if you score by place or against the best match. Absent when only the order of the matches counts.
    */
   told?: (ids: number[]) => Set<number>
   prepared?: unknown
@@ -55,10 +56,11 @@ const leastShare = 0.25
 export const words = (): Channel => ({
   name: 'words',
   find({ query, among, limit, told, store }) {
-    const hits = query === undefined ? store.latest(among, limit) : store.search(query, among, limit)
-    const isMeasured = query !== undefined && pairsIn(query).length > 0, may = isMeasured ? told?.(hits.map((h) => h.id)) : undefined
-    const least = isMeasured ? leastShare * hits.reduce((most, h) => (may && !may.has(h.id) ? most : Math.max(most, h.score)), 0) : -Infinity
-    return hits.map(({ id, score }, i) => ({ id, relevance: score < least ? undefined : 1 - i / hits.length }))
+    const hits = query === undefined ? store.latest(among, limit) : store.search(query, among, limit), may = told?.(hits.map((h) => h.id)), counted = may ? hits.filter((h) => may.has(h.id)) : hits
+    const least = query !== undefined && pairsIn(query).length > 0 ? leastShare * counted.reduce((most, h) => Math.max(most, h.score), 0) : -Infinity
+    // by its place among those that may be told: one that is over, and how far had to be read for it, say nothing of the others
+    const places = new Map(counted.map((h, i) => [h.id, i]))
+    return hits.map(({ id, score }) => ({ id, relevance: score < least || !places.has(id) ? undefined : 1 - places.get(id)! / counted.length }))
   },
 })
 
@@ -80,9 +82,16 @@ export const meaning = ({ most = 20 } = {}): Channel => ({
  */
 export const subjects = ({ each = 5, among: many = 256 } = {}): Channel => ({
   name: 'subjects',
-  find({ query, among, limit, store }) {
-    const about = query === undefined ? [] : store.subjects(among, many).filter((subject) => names(query, subject))
-    return [...new Set(about.flatMap((subject) => store.about(subject, among, each)))].slice(0, limit).map((id) => ({ id }))
+  find({ query, among, limit, told, store }) {
+    const about = query === undefined ? [] : store.subjects(among, many).filter((subject) => names(query, subject)), most = Math.min(each, limit)
+    /** The latest of a subject, read on for as long as those that are over fill the places of those that hold. */
+    const latest = (subject: string): number[] => {
+      for (let window = most; ; window *= 4) {
+        const ids = store.about(subject, among, window), may = told?.(ids), last = may && [...may][most - 1]
+        if (!may || last !== undefined || ids.length < window) return last === undefined ? ids : ids.slice(0, ids.indexOf(last) + 1)
+      }
+    }
+    return [...new Set(about.flatMap(latest))].slice(0, limit).map((id) => ({ id }))
   },
 })
 

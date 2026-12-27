@@ -671,10 +671,28 @@ export class Memory {
 
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
-      const leading = (ids: number[]): Set<number> => {
-        const nodes = load(ids)
+      /**
+       * Of what a channel found, the best first, that which is looked at: as much as leads to `most` that may be told, and what is passed by on the way there. However far had to be read for
+       * these, no more than that comes to be ranked, or one entry that is over would bring in others that nobody had asked for. A channel that gives more than it was asked for counts what is
+       * authoritative by itself.
+       */
+      const poolOf = (ids: number[]) => {
+        const nodes = load(ids), told = new Set<number>(), room = new Map<string, number>(), looked: { by: Node; all: Told[]; left: Told[] }[] = [], gradeOf = (n: Node) => (isByGrade ? n.grade : 'any')
         if (as === 'sources') originals.load(nodes)
-        return new Set(nodes.filter((n) => tells(n).length > 0).map((n) => n.id))
+        for (const by of nodes) {
+          const taken = room.get(gradeOf(by)) ?? 0
+          if (taken >= most) continue
+          const all = tells(by), left = all.filter(({ node }) => !told.has(node.id))
+          for (const { node } of left) told.add(node.id)
+          room.set(gradeOf(by), taken + left.length)
+          looked.push({ by, all, left })
+        }
+        return { looked, told, isFull: (window: number) => [...Map.groupBy(nodes, gradeOf)].every(([grade, all]) => (room.get(grade) ?? 0) >= most || all.length < window) }
+      }
+      let isByGrade = false, window = most
+      const leading = (ids: number[]): Set<number> => {
+        if (window === most) isByGrade = ids.length > most
+        return new Set(poolOf(ids).looked.filter(({ all }) => all.length > 0).map(({ by }) => by.id))
       }
       const find = (limit: number, isOrderAlone = false): { id: number; relevance?: number }[] => {
         try {
@@ -687,44 +705,43 @@ export class Memory {
           return []
         }
       }
-      let hits: { id: number; relevance?: number }[] = [], nodes: Node[] = []
+      let hits: { id: number; relevance?: number }[] = [], pool: ReturnType<typeof poolOf>
       // it is read further for as long as entries that are not to be told fill the places of those that are
-      for (let window = most; ; window *= 4) {
+      for (; ; window *= 4) {
         hits = find(window)
         // nor is that for a channel of anybody's to keep to itself
         if (broke) throw broke.error
-        nodes = load(hits.map((h) => h.id))
-        if (as === 'sources') originals.load(nodes)
-        const others = nodes.filter((n) => n.grade !== 'authoritative')
-        if (others.length < window || new Set(others.flatMap((n) => tells(n).map((o) => o.node.id))).size >= most) break
+        if (window === most) isByGrade = hits.length > most
+        pool = poolOf(hits.map((h) => h.id))
+        if (pool.isFull(window)) break
       }
-      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Way }>(), groups = nodes.map((by) => ({ by, all: tells(by) }))
+      const { looked, told } = pool, relevance = new Map(hits.map((h) => [h.id, h.relevance]))
       let at = new Map(hits.map((h, i) => [h.id, i]))
       // the sources of one entry stand by how well each answers itself, however far down that is
-      if (groups.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity, true).map((h, i) => [h.id, i]))
+      if (looked.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity, true).map((h, i) => [h.id, i]))
       const own = ({ node }: Told): number => at.get(node.id) ?? Infinity
-      // each stands where it was found first, by itself or by what was made of it
-      for (const { by, all } of groups) {
-        const left = all.filter(({ node }) => !told.has(node.id))
-        // those that do not match themselves at all are alike
-        for (const o of left) told.set(o.node.id, { node: o.node, by, after: left.filter((other) => own(other) < own(o)).length, reach: o.way && { ...o.way, origin: by.id, kind: 'comes-from', weight: 1 } })
-      }
-      const rows = [...told.values()].slice(0, Math.max(most, 0) * 2)
+      // each stands where it was found first, by itself or by what was made of it; and those that do not match themselves at all are alike
+      const rows = looked.flatMap(({ by, left }) => left.map((o) => ({ node: o.node, by, after: left.filter((other) => own(other) < own(o)).length, reach: o.way && { ...o.way, origin: by.id, kind: 'comes-from', weight: 1 } })))
       for (const { node, by, reach } of rows) {
         if (!found.has(node.id)) add(node, 0, relevance.get(by.id) ?? 0, reach)
         // one channel finds by itself what another came to sooner by something else
         else if (!reach) found.get(node.id)!.reach = undefined
       }
       // what is not to be told bars no way: what it is tied to is found through it
-      for (const node of nodes.filter((n) => !told.has(n.id) && leadsOn(n)).slice(0, wanted)) if (!found.has(node.id)) add(node, 0, relevance.get(node.id) ?? 0)
+      for (const { by: node } of looked.filter(({ by }) => !told.has(by.id) && leadsOn(by)).slice(0, wanted)) if (!found.has(node.id)) add(node, 0, relevance.get(node.id) ?? 0)
       const matched = rows.filter((row) => relevance.get(row.by.id) !== undefined)
       for (const { node, by } of matched) found.get(node.id)!.measures[channel.name] = relevance.get(by.id)!
       const byMatch = placesOf(matched.map((row) => -relevance.get(row.by.id)!)), places = placesOf(byMatch.map((place, i) => place + matched[i]!.after))
       // a channel that finds all of them alike has no opinion of their order
       if (new Set(matched.map((row) => row.by)).size === 1 || new Set(byMatch).size > 1) for (const [i, { node }] of matched.entries()) found.get(node.id)!.places[channel.name] = places[i]!
     }
-    // what must not be forgotten comes to be looked at whether or not it matches
-    for (const node of load(this.#store.authoritative(among, wanted))) if (!found.has(node.id) && leadsOn(node)) add(node, 0, 0)
+    // what must not be forgotten comes to be looked at whether or not it matches, and what is over of that takes no place from what holds
+    for (let many = wanted; ; many *= 4) {
+      const all = load(this.#store.authoritative(among, many)), [holding, others] = [true, false].map((is) => all.filter((n) => tellsItself(n) === is)) as [Node[], Node[]]
+      if (all.length === many && holding.length < wanted) continue
+      for (const node of [...holding.slice(0, wanted), ...others.slice(0, wanted)]) if (!found.has(node.id) && leadsOn(node)) add(node, 0, 0)
+      break
+    }
 
     let frontier = [...found.keys()]
     for (let hop = 1; hop <= (lens.recallHops ?? this.#sizes.hops) && frontier.length > 0; hop++) {

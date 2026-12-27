@@ -84,7 +84,9 @@ scopes within that task. Built-in `lookup` stays in scope. SQLite counts word ra
 across the file, so another task can affect close rankings.
 
 Use a synchronous `where(entry)` predicate to filter results. Search can continue through
-a hidden entry to find a visible one. It can widen channel searches to fill the page.
+a hidden entry to find a visible one. It reads further when hidden or ended entries match, and
+then considers as many visible candidates as it would without them. Neither changes the order
+of the others, apart from the word statistics that SQLite counts over all stored text.
 The filter also applies to earlier versions, explanations and story entries.
 A result names no hidden entry. `from`, `changed`, `supersededBy` and `reach` leave its ID
 out, and a tie to it loses its note. `reach.steps` still counts it. An empty `changed`

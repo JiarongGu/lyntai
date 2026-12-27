@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { inPieces, type Changes, type MemoryEntry } from '../src/index.ts'
+import { inPieces, paced, powerLaw, product, type Changes, type MemoryEntry } from '../src/index.ts'
 import { day, embedder, folder, home, ids, memoryOf } from './help.ts'
 
 test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
@@ -603,6 +603,46 @@ test('how well an entry answers is measured by the best that may be told, and no
     const over = await found()
     assert.deepEqual([over[0]?.id, over[0]!.places.words !== undefined, over.findIndex((c) => c.id === farther) > 0], [nearest, true, true])
   }
+})
+
+test('one that is over, or hidden, moves nothing among those that may be told, by words, by meaning, or by both', async (t) => {
+  // how near two texts are is said by the numbers in them, and how well one matches by how little else there is in it
+  const angles = { model: 'angles', embed: async (texts: string[]) => texts.map((text) => { const at = Number(/~(\d+)/.exec(text)?.[1] ?? 0) / 200; return [Math.cos(at), Math.sin(at)] }) }
+  for (const [word, none, filler, query] of [['boiler', 'Nothing of that', ' and so on', 'boiler'], ['锅炉', '别的事情', '，还有很多别的话', '锅炉']] as const) {
+    const fill = async (extra: 'none' | 'over' | 'hidden') => {
+      // nothing fades here, for one more that is written makes all others a little older
+      const memory = memoryOf(t, { embedder: angles, linking: [], salience: false, learning: { recall: false }, forgetting: paced(powerLaw(), () => 0), rankings: { product: product() } }), write = async (content: string, more: object = {}) => (await memory.remember({ ...home, content, ...more })).id
+      // the very words, far off in meaning; twenty that are near and share no word; and ninety that are a little of both
+      const exact = await write(`${word} ~250`)
+      for (let i = 0; i < 20; i++) await write(`${none} ~${i + 5}`)
+      for (let i = 0; i < 90; i++) await write(`${word}${filler.repeat(1 + i)} ~${30 + i}`)
+      if (extra !== 'none') {
+        const id = await write(`${word} ${word} ~1`, extra === 'hidden' ? { metadata: { secret: 'yes' } } : {})
+        if (extra === 'over') await memory.end(id, { taskKey: 'me', reason: 'No more.' })
+      }
+      return { exact, read: async (more: object) => {
+        const { items, candidates } = await memory.recall({ taskKey: 'me', query, explain: true, where: (e) => !e.metadata?.secret, ...more })
+        return { items: items.map((i) => [i.id, i.relevance]), pool: candidates!.filter((c) => c.outcome !== 'outside').map((c) => [c.id, c.places, c.measures]) }
+      } }
+    }
+    const [plain, over, hidden] = [await fill('none'), await fill('over'), await fill('hidden')]
+    for (const lens of ['lookup', 'wander', undefined]) for (const channels of [undefined, ['words'], ['meaning']]) for (const ranking of [undefined, 'product']) for (const limit of [3, 10]) {
+      const how = { lens, channels, ranking, limit }, is = await plain.read(how)
+      for (const [name, other] of [['over', over], ['hidden', hidden]] as const) assert.deepEqual(await other.read(how), is, `${name} ${JSON.stringify(how)}`)
+    }
+    assert.ok((await over.read({ lens: 'lookup' })).items.slice(0, 2).some(([id]) => id === over.exact), 'and who asks by the very words finds them')
+    assert.equal((await over.read({ lens: 'lookup' })).pool.length, 40 + 20, 'as many are looked at as were asked for, and no more')
+  }
+})
+
+test('rules and subjects that are over take no place from those that hold', async (t) => {
+  const memory = memoryOf(t, { annotate: async ({ content }) => (content.includes('Mei') ? ['Mei'] : []) }), rule = await memory.remember({ ...home, content: 'Never open the red valve.', grade: 'authoritative' }), old = await memory.remember({ ...home, content: 'Mei keeps bees.' })
+  for (let i = 0; i < 60; i++) {
+    const { id } = await memory.remember({ ...home, content: `The gate shuts at ${i}.`, grade: 'authoritative' }), said = await memory.remember({ ...home, content: `Mei was away, day ${i}.` })
+    for (const one of [id, said.id]) await memory.end(one, { taskKey: 'me', reason: 'That is over.' })
+  }
+  assert.ok(ids((await memory.recall({ taskKey: 'me', query: 'something else' })).items).includes(rule.id))
+  assert.deepEqual(ids((await memory.recall({ taskKey: 'me', query: 'Mei', channels: ['subjects'] })).items).filter((id) => id !== rule.id), [old.id])
 })
 
 test('what was derived from something derived is told by no way of reading once the words at the bottom hold no longer', async (t) => {
