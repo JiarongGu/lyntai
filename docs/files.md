@@ -15,11 +15,40 @@ read what another process wrote. If a search unexpectedly returns an empty page,
 - Vector search scans the eligible vectors on that thread. One observed search over
   36,000 vectors of 1,024 numbers took about half a second. Measure with your own data.
 - To move the whole database, close all connections and copy the file. While it is
-  open the adjacent `-wal` file may hold the newest writes. Use `backup` from
-  `node:sqlite` on an open SQLite connection for a live backup.
+  open the adjacent `-wal` file may hold the newest writes, so copying the main file
+  alone can lose them. Use a live backup instead.
 - `openMemory('file:memory.db?mode=ro')` opens an existing database without recording
   learning. Writes fail. Use [a file URL](migration.md#open-a-net-database-read-only)
   for paths with special characters.
+
+### Back up while others write
+
+**Copy all pages in one step.** Node's `backup` copies 100 pages at a time by default.
+SQLite starts over whenever another connection writes between two steps, so with a busy
+writer the copy may never finish. In a test with a 34 MB file and a write every few
+milliseconds, the default was still running after 5 seconds. One step took 0.14 seconds.
+
+```js
+import { backup, DatabaseSync } from 'node:sqlite'
+import { openMemory } from 'lyntai'
+
+const memory = openMemory('home.db')
+await memory.remember({ taskKey: 'home', scope: 'people', content: 'Mei has the spare key.' })
+
+const db = new DatabaseSync('home.db', { readOnly: true, timeout: 5000 })
+await backup(db, 'home-backup.db', { rate: 2 ** 31 - 1 }) // More pages than any file has here.
+db.close()
+memory.close()
+
+const copy = openMemory('home-backup.db')
+const kept = await copy.entries({ taskKey: 'home' })
+console.log(kept.map(item => item.content)) // ['Mei has the spare key.']
+copy.close()
+```
+
+The copy holds what was committed when it began. Others can go on writing meanwhile.
+`VACUUM INTO 'home-backup.db'` also makes one consistent copy and compacts it, but it blocks the
+calling thread.
 
 ## Find engine names and task keys
 

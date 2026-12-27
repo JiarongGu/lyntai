@@ -68,6 +68,9 @@ read-only open does the same in memory.
 
 | If you… | In 0.2 | In 0.3, do this |
 | --- | --- | --- |
+| pass an option or field that doesn't exist, for example a misspelled one or an old name | Ignored without a word. | It throws a `TypeError` that names it. Remove or correct it. If you spread a `MemoryItem` into `remember`, pick the fields you want to write. |
+| name a channel in `recall({ channels })` that the memory doesn't have | Skipped. | It throws a `RangeError`. |
+| call `due` of a matter book without `quietDays` from JavaScript | Failed once a matter had been raised. | It throws at once. Pass a number of days or a function. |
 | read `reach.from` or `reach.origin` | Always a number. | It is `undefined` if `where` hides that entry. Check before you open or print it. TypeScript reports these places. |
 | read `from`, `changed`, `validity.supersededBy` or `reach.note` after a call with `where` | Could name a hidden entry. | Hidden IDs and notes are gone. Test `item.changed !== undefined` to learn whether a source changed. An empty array means that only hidden ones did. |
 | use `where` only to pick entries, then follow their references | Worked. | Leave `where` out and filter the returned array. |
@@ -80,12 +83,18 @@ read-only open does the same in memory.
 | read the reply of `memory_remember` or `note_unsettled` when the tool has `where` | Always an `id`. | There is a `message` and no `id` if `where` hides the entry just written. |
 | rely on how the tools read dates | `2026-03-02` meant midnight UTC. | It means local midnight. As `at` of `memory_end`, today means now. An impossible date is an error. |
 | count upcoming entries with `sources` | Included. | Only entries that hold now count. List others with `entries({ taskKey, validity: 'history' })`. |
-| implement `MemoryStore` | No `internal`. | Store and return `internal` like `note`. Leave entries that start later out of `origins`. |
+| implement `MemoryStore` | No `internal`, no `texts`. | Store and return `internal` like `note`. Leave entries that start later out of `origins`. Add `texts(ids)`, and let `list` accept `story: true` for entries that name any story. |
 
 ### New, and no change needed
 
 - `dream.dropped` lists the proposals that were set aside before the check, with the reason.
   A new dream can repeat an earlier one in other words. See [Find a missing result](dreaming.md#find-a-missing-result).
+- [`book.within(change)`](extensions.md#write-a-batch-as-one) opens, raises and settles matters inside
+  `memory.change`. `change` also gained `entries` and `due`.
+- `memory.texts(ids)` reads the content and `foundBy` wordings of entries with their vectors.
+- `fusion` and `lookup` can [weigh channels separately](policies.md#count-words-more-than-meaning).
+- `retrace` no longer reads everything that is connected when no story has a name, and
+  `stories` reads only entries that name one.
 - `remember` takes `internal` for your own bookkeeping. `where` hides it from every result.
 - `matterTool` and `open` of a matter book take `where`. Pass the filter you give to the
   other tools.
@@ -94,6 +103,8 @@ read-only open does the same in memory.
 - A single ended or hidden match used to double the number of candidates, which could push an
   exact match off the page. It no longer affects how the other entries rank, in any lens.
   Order can change where such entries match.
+- A single character such as `了` that is too common in your entries to count no longer counts in
+  their `foundBy` wordings either. Entries used to rank high for holding just that character in a wording.
 - A lookup in Chinese now ranks the visible matches when `where` hides the best one. Dreams use
   this to find earlier messages about the same thing.
 - The built-in dream prompt and the tool descriptions say more. A `wording` of your own stays as
@@ -107,6 +118,16 @@ and version 0.1 can't use the upgraded file. Both paths preserve stored text,
 attribution, dates, kinds, stories, alternate search terms, open matters,
 isolated kinds and dream results.
 
+To back up a file that is in use, [copy it in one step](files.md#back-up-while-others-write). A
+copy in several steps may never finish while something writes.
+
+**Old names stop with an error.** `remember` with `followUp` and `openMemory` with `beside`,
+`fades`, `weight`, `ask` or `scrubOnClose` throw a `TypeError` that says what to use instead, even where
+TypeScript doesn't notice, as in `...(open && { followUp: true })`. Nothing can warn you about
+old names that you only **read**: `item.followUp`, `item.dream` and `page.beside` are `undefined` now, so a
+filter such as `where: e => !e.dream` lets everything through. TypeScript reports these, plain
+JavaScript doesn't. Search your code for them.
+
 The table leads to the names of 0.2, which 0.3 kept. Then read [what 0.3 changed](#upgrade-from-02).
 
 | In 0.1 | Since 0.2 |
@@ -114,6 +135,8 @@ The table leads to the names of 0.2, which 0.3 kept. Then read [what 0.3 changed
 | `memory.retrace(query)`, `memory.stories(taskKey)` | [`retrace(memory, query)`, `stories(memory, taskKey)`](reading.md#reconstruct-a-story) from `lyntai/retrace`. |
 | `memory.dream`, `acceptDream`, `undoDream`, `item.dream` | [`dreaming(memory, { ask })`](dreaming.md) exposes `dream`, `accept`, `undo` and single-entry `judge`. Use `dreamOf(item)`. |
 | `remember({ followUp })`, `followUps`, `raised`, `item.followUp` | [`openMatters(memory)`](extensions.md#open-matters) exposes `open(write, { from })`, `due({ taskKey, quietDays: 3 })` and `raised(matter)`. Supply the old 3-day default explicitly. Use `matterOf(item)`. |
+| `item.occurrence` of a follow-up was your own ID | It reads back [with the prefix `open-matter/`](extensions.md#find-a-matter-by-your-own-event-id), and `entries({ occurrence })` needs the prefix too. Pass your ID without it to `open`. |
+| `wording: 'full'`, `'brief'` for a dream | Leave `wording` out for the usual prompt, or pass your own instructions in full. The old names are an error. |
 | `beside: { feeling: 3, log: 0 }` | `apart: { feeling: true, log: true }`. Query a `kind` or call `feelings(memory).beside` separately. |
 | `lookup` returned dream text | It now returns originals by default. Request `derived: 'itself'` for dream text. |
 | `ask` on `openMemory` | `annotate: subjectsBy(ask)`. |
@@ -147,6 +170,7 @@ The Node API uses functions, options and plain data. These are the remaining dif
 | Built-in language model or scoring judges | Supply `verify.judge`. It adds latency. A small judge hurt performance in .NET at the usual depth. Try a smaller `depth`. |
 | Correction for vectors close to everything | Supply a channel if needed. The measured gain was small and more unrelated entries appeared. |
 | Three age measures, use counts, per-policy numbers and their provenance | The port tracks one age position. Changing `aging` doesn't recompute earlier history. Use entry dates, `metadata`, custom `forgetting` and `onUsed`. |
+| Ranking everything that a widened search finds | When ended entries fill places, both libraries read further. Here the candidate pool keeps its size, so ended entries don't change how the others rank. |
 | Ranking points per candidate | Rankings return order. `explain` exposes `places` and `measures` without a comparable final score. |
 | Defer subject labeling after a failed embedding for a joint retry | Annotation runs independently. `reindex` retries vectors only. |
 | Hunch confirmation counts as of a date | `hunches` reports present groups. Inspect `validity` to see when a hunch was rejected. |

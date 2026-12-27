@@ -171,6 +171,7 @@ test('README and guide examples run independently and give the documented result
   const sorted = await run('classifier/last', 'rules')
   assert.deepEqual(sorted.rules.map((i: MemoryItem) => [i.content, i.by, i.derived]), [['Water the plants on Mondays.', 'Mei', true]])
 
+  assert.deepEqual((await run('await backup(', 'kept')).kept.map((i: MemoryItem) => i.content), ['Mei has the spare key.'])
   let target = ''
   const moved = await run('exportTask', 'moved, repeated', dir => { target = join(dir, 'others.db') })
   assert.deepEqual([moved.moved.entries, moved.moved.there, moved.repeated.entries, moved.repeated.there], [3, 0, 0, 3])
