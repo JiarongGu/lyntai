@@ -78,6 +78,10 @@ test('wandering by a question starts at what answers it best, however old, and g
   const first = async (lens?: 'lookup' | 'wander') => (await memory.recall({ taskKey: 'me', query: 'harbour ferry', lens })).items.map((i) => i.id)
   const [lookup, wander] = [await first('lookup'), await first('wander')]
   assert.deepEqual([lookup[0], wander[0], wander[1], wander.length], [best.id, best.id, best.id + 9, 10])
+
+  // what is authoritative stands after the others in both, however well it matches, and takes nothing from where they start
+  await memory.remember({ ...people, content: 'The harbour ferry leaves at noon.', grade: 'authoritative' })
+  for (const lens of ['lookup', 'wander'] as const) assert.equal((await first(lens))[0], best.id)
 })
 
 test('entries found together are tied, and a later recall of one brings the other', async (t) => {

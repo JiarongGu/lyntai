@@ -140,6 +140,8 @@ play.items   // all three, in the order they happened, each in its own words
 const talk = await memory.around(asked.id, { before: 2, after: 5 })            // what was said there, whether or not it belongs to a story
 ```
 
+- **Where nothing of this was ever stated there is no story to tell**: `retrace` by a topic finds nothing, and by an entry that entry alone. Such a memory is
+  looked back on with `around`, and with `wander`, which go by what was written before and after.
 - **What belongs together is what you state**: the name of the story, `from`, `supersedes`, a follow-up and its outcome, and later a
   `link` of kind `same-story`. What was made of one story alone is part of it; what was made of several is not. `where` narrows what you
   are shown, of a story and of the names `stories` tells, `links: ['reminds-of']` goes on into other stories. What was merely written next to an entry is what `wander` follows; when

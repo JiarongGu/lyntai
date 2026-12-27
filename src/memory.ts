@@ -280,13 +280,13 @@ export class Memory {
     const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
     const ranked = this.#dreamsFirst(this.#ranked(found, way.ages))
-    if (way === lenses.wander && said.trim()) {
-      // a way that starts at what answers best led further, with dreams and without, in all that was measured
-      const [first] = this.#dreamsFirst(this.#ranked(found, false))
-      if (first) ranked.unshift(...ranked.splice(ranked.indexOf(first), 1))
-    }
+    // a way that starts at what answers best led further, with dreams and without, in all that was measured
+    const best = way === lenses.wander && said.trim() ? this.#dreamsFirst(this.#ranked(found, false)) : []
     // authoritative entries have places kept for them, after the others, and leave room for what else was found
-    const [authoritative, others] = [true, false].map((exact) => ranked.filter((c) => (c.node.grade === 'authoritative') === exact)) as [Found[], Found[]]
+    const [authoritative, others] = [true, false].map((exact) => {
+      const isOne = (c: Found) => (c.node.grade === 'authoritative') === exact, first = best.find(isOne), own = ranked.filter(isOne)
+      return first ? [first, ...own.filter((c) => c !== first)] : own
+    }) as [Found[], Found[]]
     const reserved = placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, authoritative.some((c) => c.places.length > 0))
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)]
     const beside = query.kind === undefined ? this.#beside(query, page.map((c) => c.node), vector, reads, now) : []
