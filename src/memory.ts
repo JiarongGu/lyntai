@@ -668,9 +668,14 @@ export class Memory {
 
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
-      const find = (limit: number): { id: number; relevance?: number }[] => {
+      const leading = (ids: number[]): Set<number> => {
+        const nodes = load(ids)
+        if (as === 'sources') originals.load(nodes)
+        return new Set(nodes.filter((n) => tells(n).length > 0).map((n) => n.id))
+      }
+      const find = (limit: number, isOrderAlone = false): { id: number; relevance?: number }[] => {
         try {
-          return channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit, prepared: prepared.get(channel), store: this.#store })
+          return channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit, ...(isOrderAlone ? {} : { told: leading }), prepared: prepared.get(channel), store: this.#store })
         } catch (error) {
           failed.add(channel.name)
           this.#tell(error, 'find')
@@ -689,7 +694,7 @@ export class Memory {
       const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Reach }>(), groups = nodes.map((by) => ({ by, all: tells(by) }))
       let at = new Map(hits.map((h, i) => [h.id, i]))
       // the sources of one entry stand by how well each answers itself, however far down that is
-      if (groups.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity).map((h, i) => [h.id, i]))
+      if (groups.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity, true).map((h, i) => [h.id, i]))
       const own = ({ node }: Told): number => at.get(node.id) ?? Infinity
       // each stands where it was found first, by itself or by what was made of it
       for (const { by, all } of groups) {

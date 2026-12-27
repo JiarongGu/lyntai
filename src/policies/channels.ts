@@ -29,6 +29,11 @@ export interface Asked {
   among: Among
   /** Maximum candidates requested. Support `Infinity` for unrestricted comparisons. */
   limit: number
+  /**
+   * Tell which of these IDs can lead to a result. Hidden and ended entries can't. Leave the others out if you
+   * measure matches against the best one. Absent when only the order of the matches counts.
+   */
+  told?: (ids: number[]) => Set<number>
   prepared?: unknown
   store: MemoryStore
 }
@@ -41,16 +46,18 @@ export interface Found {
 
 /**
  * Asked in a script without spaces, an entry that holds less of the question than this share of what the best one holds is not ranked by it. The words of asking
- * cannot be told from the others there, and so many entries hold one that they would bury the best.
+ * cannot be told from the others there, and so many entries hold one that they would bury the best. That is the best of those that may be told: whoever asks by the very words of an entry, and
+ * hides that one, would be left with none that is ranked.
  */
 const leastShare = 0.25
 
 /** Search words and overlapping character pairs. Without a query, select recent activity. */
 export const words = (): Channel => ({
   name: 'words',
-  find({ query, among, limit, store }) {
+  find({ query, among, limit, told, store }) {
     const hits = query === undefined ? store.latest(among, limit) : store.search(query, among, limit)
-    const least = query !== undefined && pairsIn(query).length > 0 ? leastShare * hits.reduce((most, h) => Math.max(most, h.score), 0) : -Infinity
+    const isMeasured = query !== undefined && pairsIn(query).length > 0, may = isMeasured ? told?.(hits.map((h) => h.id)) : undefined
+    const least = isMeasured ? leastShare * hits.reduce((most, h) => (may && !may.has(h.id) ? most : Math.max(most, h.score)), 0) : -Infinity
     return hits.map(({ id, score }, i) => ({ id, relevance: score < least ? undefined : 1 - i / hits.length }))
   },
 })

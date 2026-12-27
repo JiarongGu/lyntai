@@ -72,6 +72,20 @@ test('a night costs what the day added, and not what the memory holds', async (t
   }
 })
 
+test('a new entry brings along what was said of the same before, in whatever script and however long it is itself', async (t) => {
+  for (const [early, between, later] of [
+    ['我看是地下室太潮了，面粉摸着都发黏。', (i: number) => `今天第${i}位客人买了豆浆。`, '昨晚故意拿一袋面粉放回地下室，今早做出来又塌了；同一个酵种、楼上那袋面粉，好好的。就是潮的事，不怪酵种。'],
+    ['The cellar is damp, and the flour is sticky.', (i: number) => `Guest number ${i} bought soup.`, 'Last night I put one bag of flour back into the cellar, and the loaves collapsed; the bag from upstairs was fine.'],
+  ] as const) {
+    const memory = memoryOf(t), { ask, calls } = model(() => []), dreams = dreaming(memory, { ask })
+    await fill(memory, [early, ...Array.from({ length: 12 }, (_, i) => between(i))])
+    await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+    await fill(memory, [later])
+    await dreams.dream({ taskKey: 'me' })
+    assert.ok(rowsIn(calls.at(-1)!.user).some((r) => r.text === early), early)
+  }
+})
+
 test('what is nearest to an entry is told by the words that were said, not by what dreams made of them', async (t) => {
   const read = async (isDreamt: boolean) => {
     const memory = memoryOf(t), all = await fill(memory, ['The stove smokes.', 'Rain on the roof.', 'A letter came.', 'The stove is old.', 'Otto sings.']), shown: string[] = []

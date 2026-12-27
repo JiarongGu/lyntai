@@ -509,6 +509,23 @@ test('what where hides is in nothing that is told of another', async (t) => {
   }
 })
 
+test('how well an entry answers is measured by the best that may be told, and not by one that is hidden or over', async (t) => {
+  for (const [long, near, far, fill] of [
+    ['昨晚故意拿一袋面粉放回地下室，今早做出来又塌了；同一个酵种、楼上那袋面粉，好好的。就是潮的事，不怪酵种。', '我看是地下室太潮了，面粉摸着都发黏。', '小林今天送面粉晚了两个小时。', (i: number) => `今天第${i}位客人买了豆浆。`],
+    ['Last night I put one bag of flour back into the cellar, and the loaves collapsed; the bag from upstairs was fine.', 'The cellar is damp, and the flour is sticky.', 'The flour came two hours late.', (i: number) => `Guest number ${i} bought soup.`],
+  ] as const) {
+    const memory = memoryOf(t), write = async (content: string) => (await memory.remember({ ...home, content })).id, [nearest, farther] = [await write(near), await write(far)]
+    for (let i = 0; i < 8; i++) await write(fill(i))
+    const own = await write(long), found = async (more: object = {}) => (await memory.recall({ taskKey: 'me', query: long, lens: 'lookup', explain: true, ...more })).candidates!.filter((c) => c.outcome === 'returned')
+    assert.equal((await found())[0]?.id, own)
+    const hidden = await found({ where: (e: MemoryEntry) => e.id !== own })
+    assert.deepEqual([hidden[0]?.id, hidden[0]!.places.words !== undefined], [nearest, true])
+    await memory.end(own, { taskKey: 'me', reason: 'So much for that.' })
+    const over = await found()
+    assert.deepEqual([over[0]?.id, over[0]!.places.words !== undefined, over.findIndex((c) => c.id === farther) > 0], [nearest, true, true])
+  }
+})
+
 test('what was derived from something derived is told by no way of reading once the words at the bottom hold no longer', async (t) => {
   const memory = memoryOf(t), tea = await memory.remember({ ...home, content: 'Mei drank tea.' }), awake = await memory.remember({ ...home, content: 'She lies awake.', from: [tea.id], derived: true }), top = await memory.remember({ ...home, content: 'Caffeine is bad for her.', from: [awake.id], derived: true })
   const found = async (lens?: string, validity?: 'history') => ids((await memory.recall({ taskKey: 'me', query: 'caffeine', lens, validity })).items)

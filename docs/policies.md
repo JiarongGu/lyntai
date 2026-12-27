@@ -169,8 +169,10 @@ Duplicate channel names and competing owners of a tie kind are rejected.
 | `identifiers({ most: 8, probe: 200, leads: true })` | Optional. Searches once per identifier such as D123 or README.md. Matches whole names with case preserved and promotes hits. |
 
 `usualChannels()` includes the first three. A custom `Channel` needs `name` and synchronous
-`find({ query, vector, model, among, limit, prepared, store })`. Return ordered
+`find({ query, vector, model, among, limit, told, prepared, store })`. Return ordered
 `{ id, relevance? }[]` within `among`. Support larger limits and `Infinity`.
+`told?(ids)` returns the `Set` of those IDs that can lead to a result. If you score matches
+against the best one, skip the rest, such as entries that `where` hides.
 Optional `prepare(query)` runs asynchronously before the read. Set `embeds: true` to request
 a query vector, `leads: true` to promote hits or `most` to cap the initial window.
 
