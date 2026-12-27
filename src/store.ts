@@ -3,7 +3,7 @@ import type { Tick } from './decay.ts'
 import type { Claim } from './claims.ts'
 import { dreamKinds, listIn, overIn, partsIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
-import { indexOf, indexPairs, openDatabase, ownOf, scrubs, type Standing } from './schema.ts'
+import { indexOf, indexPairs, insist, isReadOnly, openDatabase, ownOf, scrubs, type Standing } from './schema.ts'
 import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
 import type { Grade, Validity } from './types.ts'
 
@@ -214,18 +214,24 @@ export class Store {
         this.#writeAnew()
         this.#crossOut(owed.forgotten)
       }
-      // whoever closes the file last deletes the log, but until then it holds what was written before
-      return !this.#get('PRAGMA wal_checkpoint(TRUNCATE)', {})!.busy
+      // Whoever closes the file last deletes the log, but until then it holds what was written before. SQLite waits here for those who read, but not for one
+      // who tidies the log as well, as every thread that writes does now and then.
+      this.#db.exec('PRAGMA busy_timeout = 100')
+      return insist(() => !this.#get('PRAGMA wal_checkpoint(TRUNCATE)', {})!.busy)
     } catch (error) {
-      if (!isRefusal(error)) throw error
+      if (!isRefusal(error) || isReadOnly(error)) throw error
       return false
+    } finally {
+      this.#db.exec('PRAGMA busy_timeout = 5000')
     }
   }
 
   /** How often something was forgotten in the file, and up to which of these times it has been scrubbed. Nothing where that never was, or in no file. */
   #forgettings(): { forgotten: number; scrubbed: number } | undefined {
-    if (this.#db.location() === null || !this.#get("SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_scrub'", {})) return undefined
-    return this.#get('SELECT forgotten, scrubbed FROM lyntai_memory_scrub', {}) as { forgotten: number; scrubbed: number } | undefined
+    const has = (table: string) => this.#get('SELECT 1 FROM sqlite_master WHERE name = @table', { table }) !== undefined
+    if (this.#db.location() === null || !has('lyntai_memory_scrub')) return undefined
+    const byOthers = has('lyntai_memory_scrub_mark') ? '(SELECT forgotten FROM lyntai_memory_scrub_mark WHERE rowid = 1)' : 'NULL'
+    return this.#get(`SELECT forgotten, MAX(scrubbed, COALESCE(${byOthers}, 0)) AS scrubbed FROM lyntai_memory_scrub`, {}) as { forgotten: number; scrubbed: number } | undefined
   }
 
   #crossOut(forgotten: number): void {
@@ -963,6 +969,8 @@ export class Store {
       // noted in the file and with the deletion itself, for whoever closes it next, should this process not come to it
       this.#db.exec(scrubs)
       this.#run('INSERT INTO lyntai_memory_scrub (id, forgotten, scrubbed) VALUES (1, 1, 0) ON CONFLICT (id) DO UPDATE SET forgotten = forgotten + 1', {})
+      this.#run('DELETE FROM lyntai_memory_scrub_mark', {})
+      this.#run('INSERT INTO lyntai_memory_scrub_mark (rowid, forgotten) SELECT 2, forgotten FROM lyntai_memory_scrub', {})
     }
     if (ids) {
       this.#dropCues(taskKey)

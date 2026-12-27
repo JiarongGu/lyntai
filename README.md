@@ -366,7 +366,7 @@ index. So `close()` has SQLite write the whole file anew once something was forg
 - **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
   second that `close()` waits, whoever next opens and closes the file does it.
 - **It takes as long as the file is large**, not as much as was forgotten: about a second for each 100 MB, on the thread that calls it. Until then others can read, and
-  their writes wait: they fail after five seconds.
+  their writes wait: they fail after five seconds. This was read on a computer with a solid-state drive and little else to do. On a busy one, 244 MB took 16 seconds once.
 
   | entries | file | `close()` |
   |---|---|---|
@@ -384,12 +384,15 @@ index. So `close()` has SQLite write the whole file anew once something was forg
   const done = await memory.scrub()
   ```
 
-  Say so wherever you open the file, or another `close()` does it after all. You can also call `scrub` in a worker thread, or a process, that opens the same file: then
-  the application goes on reading, and only its writes wait. It wipes the `-wal` file too, so that after it nothing is left even while the file is open.
+  Say so wherever you open the file, or another `close()` does it after all. It wipes the `-wal` file too, so that after it nothing is left even while the file is
+  open. You can also call `scrub` in a worker thread, or a process, that opens the same file, but still do it when nobody is waiting: a write stops the
+  thread that makes it until its turn comes, and with it all that this thread does. With 122 MB, the application's own thread stood still for up to half a second where it only
+  read, and for up to two where it wrote as well.
 - **There has to be room for two more of the file**, for the `-wal` beside it and for a copy. Up to 100 MB the copy is in memory. That of a larger file is in the system's
-  temporary folder until it is done, which on Windows is usually on drive C: set `TMP` to another, or `SQLITE_TMPDIR` on other systems, also by `process.env` before the call.
+  temporary folder until it is done, which on Windows is usually on drive C: set `TMP` to another, also by `process.env` before the call. On other systems it is `SQLITE_TMPDIR`, and has to be set before the
+  process opens its first database, for SQLite reads it once.
 - **`close()` leaves a file alone that has other tables than the memory's**, your application's or those of Lyntai for .NET. Call `scrub` there. It refuses, and names the
-  table, if one has rows without an `INTEGER PRIMARY KEY`, for they may get other numbers: if nothing goes by these, run `VACUUM` yourself.
+  table, if one has rows without an `INTEGER PRIMARY KEY`, for they may get other numbers: if nothing goes by these, run `VACUUM` yourself. That is the same, and `scrub` knows of it.
 
 ## Thanks
 

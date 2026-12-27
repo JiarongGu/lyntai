@@ -148,7 +148,8 @@ export class Memory {
    * last time.
    *
    * True when not a letter is left, in the file or in the `-wal` file beside it. False when another process kept it from that for five seconds, or there
-   * was no room: then try again later. Refuses a file in which a table of yours has rows without an `INTEGER PRIMARY KEY`, for these may get other numbers.
+   * was no room: then try again later. Refuses a file in which a table of yours has rows without an `INTEGER PRIMARY KEY`, for these may get other numbers,
+   * unless you have run `VACUUM` since.
    */
   async scrub(): Promise<boolean> {
     return this.#store.scrub()

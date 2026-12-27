@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import { openMemory, type Dream, type DreamFinding, type Memory, type MemoryOptions } from '../src/index.ts'
 
 // What goes with an entry that is deleted, and what does not: of one in whose place a dream has put another the words go and the place stays, so that
@@ -419,6 +421,16 @@ test('what was forgotten can be wiped while the file is open, and nobody has to 
   assert.deepEqual([await memory.scrub(), touched(path)], [true, before], 'and with nothing forgotten since there is nothing to do')
   await say(memory, 'The lamp is on.')
 
+  // one who tidies the log as well is waited for, here until a third has done reading; SQLite by itself gives up at once
+  const thread = (source: string) => new Worker(`const { DatabaseSync } = require('node:sqlite'), { workerData, parentPort } = require('node:worker_threads'), db = new DatabaseSync(workerData, { timeout: 5000 }); ${source}`, { eval: true, workerData: path })
+  const reading = thread(`db.exec('BEGIN'); db.prepare('SELECT COUNT(*) FROM lyntai_memory_node').get(); parentPort.postMessage(''); setTimeout(() => { db.exec('COMMIT'); db.close() }, 900)`), read = once(reading, 'exit')
+  await once(reading, 'message')
+  const tidying = thread(`parentPort.postMessage(''); db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close()`), tidied = once(tidying, 'exit')
+  await once(tidying, 'message')
+  await new Promise((done) => setTimeout(done, 200))
+  assert.equal(await memory.scrub(), true)
+  await Promise.all([read, tidied])
+
   // whoever closes it while another is writing leaves it to the next
   const second = memoryOf(t, {}, path), rows = () => ({ ...other.prepare('SELECT forgotten, scrubbed FROM lyntai_memory_scrub').get() })
   await second.forget('me', [await say(second, '鸵鸟药在抽屉里。')])
@@ -461,5 +473,13 @@ test('a file in which nothing was forgotten is not touched, nor are the rows tha
   memory.close()
   const kept = [{ id: 2, text: 'two' }, { id: 3, text: 'three' }]
   assert.deepEqual([rows('lists'), rows('names'), rows('notes')], [kept, kept, kept])
+
+  // the application may know that nothing goes by those numbers, and does it itself: that is known, until something else is forgotten
+  file.exec('VACUUM')
+  const again = memoryOf(t, {}, path)
+  assert.equal(await again.scrub(), true)
+  assert.equal(await again.forget('me', [await say(again, 'The key is lost.')]), 1)
+  await assert.rejects(again.scrub(), /the rows of table 'n/)
+  again.close()
   file.close()
 })

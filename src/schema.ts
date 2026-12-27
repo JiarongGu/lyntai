@@ -147,14 +147,21 @@ END;`
 
 /**
  * How often something was forgotten in the file, and up to which of these times its pages have been scrubbed of it. Both only grow, so that whoever has
- * scrubbed them does not cross out what another process had forgotten meanwhile. The table is made when something is first forgotten: a file in which
- * nothing ever was is not touched for it.
+ * scrubbed them does not cross out what another process had forgotten meanwhile. The tables are made when something is first forgotten: a file in which
+ * nothing ever was is not touched for them.
+ *
+ * The second tells whether an application has written the file anew by itself. VACUUM numbers the rows of a table without a key from 1, so that the one row
+ * in it, which is the second as it is written, is the first after that. Should a version of SQLite leave it the second, nothing is known, and no harm done.
  */
 export const scrubs = `CREATE TABLE IF NOT EXISTS lyntai_memory_scrub (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   forgotten INTEGER NOT NULL,
   scrubbed INTEGER NOT NULL
-)`
+);
+CREATE TABLE IF NOT EXISTS lyntai_memory_scrub_mark (forgotten INTEGER NOT NULL);`
+
+/** The columns that are not in every file that opens. */
+const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
 
 export function openDatabase(path: string): DatabaseSync {
   const database = new DatabaseSync(path, { timeout: 5000 })
@@ -166,7 +173,6 @@ export function openDatabase(path: string): DatabaseSync {
     }
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
-    const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
     const claims = database.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_claim'`).get()
     if (!claims || added.some((column) => !held.includes(column))) {
       // whole and by one process, while others that open the file as well wait
@@ -202,16 +208,35 @@ export function openDatabase(path: string): DatabaseSync {
  * at this, and SQLite, which waits otherwise, does not here.
  */
 function writeAhead(database: DatabaseSync): void {
-  for (const until = Date.now() + 5000; ;) {
+  let refused: unknown
+  const turned = insist(() => {
     try {
-      return database.exec('PRAGMA journal_mode = WAL')
+      database.exec('PRAGMA journal_mode = WAL')
     } catch (error) {
-      const isBusy = ((error as { errcode?: number }).errcode ?? 0) % 256 === 5
-      if (!isBusy || Date.now() > until) throw error
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+      // read alone, it is read as it is
+      if (isReadOnly(error)) return true
+      if (codeOf(error) !== 5) throw error
+      refused = error
+      return false
     }
+    return true
+  })
+  if (!turned) throw refused
+}
+
+/** Tries again and again what SQLite itself does not wait for, for five seconds. */
+export function insist(done: () => boolean): boolean {
+  for (const until = Date.now() + 5000; ;) {
+    if (done()) return true
+    if (Date.now() > until) return false
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
   }
 }
+
+const codeOf = (error: unknown): number => ((error as { errcode?: number }).errcode ?? 0) % 256
+
+/** Whether it was refused for the file being opened for reading alone. */
+export const isReadOnly = (error: unknown): boolean => codeOf(error) === 8
 
 /** Notes which pairs of spaceless characters an entry holds. SQL has no good way to say it, so no trigger can. */
 export function indexPairs(database: DatabaseSync, id: number): void {
