@@ -6,7 +6,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 ## What it is
 
 - **One set of data.** Words are kept once, and everything else is a way through them.
-- **`lookup` is the library:** much, whole, in the order of the match, and nothing changes by it. **`wander` is where all sorts of things lie about:** it comes
+- **`lookup` is the library:** much, whole, in the order of the match, and nothing changes by it. It hands out what was said: what is `derived` leads it there, and is told itself only where there is nothing else to give. **`wander` is where all sorts of things lie about:** it comes
   upon a few and goes on by whatever ties them. A tie needs no reason, and straying is no fault. **`retrace`** brings one thing back from beginning to end.
 - **Dreams are for the night.** What takes thinking happens there, and is written into the same data. By day nothing that is looked for waits for a language model.
 - **The core keeps, finds and ties.** Dreams, stories, what is unsettled, feelings and companions stand on it from outside, and so does whatever an application adds.
@@ -23,7 +23,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - **Nothing in the core knows of what stands on it.** `src/dreaming/`, `src/retrace.ts`, `src/matters.ts`, `src/feelings.ts` and `src/companions.ts` use what `Memory` gives to everybody, and import nothing of
   one another. When one of them needs something, it is given to everybody, and said in terms of entries, ties and notes. `test/attached.test.ts` attaches one more of that sort.
 - **No kind of entry is known to the core by name.** An entry has a kind, ties, what it came from and when it held; a feeling or a promise is one use of these.
-- **Its order is not bettered by the way of an exam.** Defaults are the .NET library's, wherever it measured them. Another one comes with readings on more than one set of questions, and
+- **Its order is not bettered by the way of an exam.** Defaults are the .NET library's, wherever it measured them, but for one: `lookup` hands out originals, for that is what a library does. Another one comes with readings on more than one set of questions, and
   beside the old one, as a part to choose.
 - **What a dream asks a model** stands in `src/dreaming/words.ts` word for word as it was measured. Another wording comes beside it, with readings of its own.
 

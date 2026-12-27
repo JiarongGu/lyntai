@@ -34,7 +34,7 @@ export interface MemoryWrite {
   from?: number[]
   /**
    * It is made out of the entries it is `from`, by a model, say, and is nobody's word. So it is told only for as long as all of these hold and are
-   * said as they were then, it comes before them where both are found, and it goes when one of them is forgotten.
+   * said as they were then, it comes before them where both are found, or `lookup` tells them in its place, and it goes when one of them is forgotten.
    */
   derived?: true
   /** Other wordings it is found by, such as how somebody may ask for it. Replaced whole when given again. */
@@ -77,6 +77,13 @@ export interface WriteResult {
   annotated: boolean
 }
 
+/**
+ * What a recall tells where it finds an entry that was `derived` from others: the entry `itself`; or its `sources` in its place, the words it was made of in the end; or `nothing`, as if
+ * nobody had derived any. It stands for its sources itself where none of them can be told here: they are gone, in another scope, or of a kind that is kept apart or was not asked for. One
+ * that `where` hides is there all the same, and is not told in other words.
+ */
+export type DerivedAs = 'itself' | 'sources' | 'nothing'
+
 /** `current` reads what holds now, a date what held then, `history` everything. */
 export type Reading = 'current' | 'history' | Date
 
@@ -109,7 +116,7 @@ export interface MemoryQuery {
   /** `current` when left out. */
   validity?: Reading
   /**
-   * How the memory is read. `lookup` finds and changes nothing. `wander` finds, then `expand` and `walk` follow every tie from there. Without a
+   * How the memory is read. `lookup` finds and changes nothing, and hands out what was said in the place of what was `derived` from it. `wander` finds, then `expand` and `walk` follow every tie from there. Without a
    * lens a recall also brings what is tied to what it found, and what it returns is remembered better for having been used. Or one of your own.
    */
   lens?: string
@@ -117,6 +124,8 @@ export interface MemoryQuery {
   channels?: string[]
   /** One of the `rankings` you gave to `openMemory`, by its name, for this recall alone. */
   ranking?: string
+  /** What to tell where something `derived` is found, for this recall alone. `sources` for `lookup` when left out, else `itself`. */
+  derived?: DerivedAs
   /** Tells in `candidates` what else was found, and why it is not among the items. */
   explain?: boolean
 }
@@ -177,7 +186,7 @@ export interface Validity {
   endedReason?: string
 }
 
-/** The way that led to an entry nothing in the query named. */
+/** The way that led to an entry nothing in the query named: from another that was found, or from the derived one in whose place it stands. */
 export interface Reach {
   steps: number
   /** The entry the way began at. */
@@ -204,7 +213,7 @@ export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
   passage?: Passage
   /** 0 to 1: how much of the query's words the entry holds, a rare word counting for more. It says nothing of meaning. */
   score?: number
-  /** 0 to 1, by place among what the words matched, or by nearness in meaning. 0 for what a tie or a subject brought. */
+  /** 0 to 1, by place among what the words matched, or by nearness in meaning. 0 for what a tie or a subject brought; that of the derived entry for a source that stands in its place. */
   relevance: number
   /** 0 to 1: how well it is still remembered. */
   retrievability: number
@@ -247,8 +256,11 @@ export interface RecallCandidate {
   /** Its place in each channel that has an opinion of it. */
   places: Record<string, number>
   hop: number
-  /** `cut` for want of room, by the limit or the budget; `outside` what does not hold in this reading, or `where` left out; `dropped` by the ranking. */
-  outcome: 'returned' | 'cut' | 'outside' | 'dropped'
+  /**
+   * `cut` for want of room, by the limit or the budget; `sources` where what it was made of stands in its place; `outside` what does not hold in this reading, or `where` left out; `dropped`
+   * by the ranking.
+   */
+  outcome: 'returned' | 'cut' | 'sources' | 'outside' | 'dropped'
 }
 
 export interface WalkOptions {

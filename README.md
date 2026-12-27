@@ -41,7 +41,7 @@ There is one set of data. The words are kept once, and everything below is a way
 
 | | |
 |---|---|
-| **lookup** | the library. What matches, as much of it as you ask for with `limit`, in the order of the match; nothing else comes with it and nothing changes by it. Find nothing, and try another word: `memory.recall({ …, lens: 'lookup' })` |
+| **lookup** | the library. What matches, as much of it as you ask for with `limit`, in the order of the match; nothing else comes with it and nothing changes by it. It hands out what was said: where it finds what a dream wrote, you get the entries that was made from, and the dream's own words only when these are gone. Find nothing, and try another word: `memory.recall({ …, lens: 'lookup' })` |
 | **wander** | the place where all sorts of things lie about. Come upon a few, and go on from there along whatever ties them to others: what was said next, what somebody tied, what a dream saw. A tie needs no reason, and where it strays that is no fault: `memory.walk({ …, lens: 'wander' })` |
 | **retrace** | one thing that went on, brought back whole and in the order it happened: [`lyntai/retrace`](#looking-back) |
 | **dream** | at night a model goes through what the day added, and writes what it makes of it, and the ties it sees, into the same memory. So lookup and wander are better by day, and nobody waits for a model when something is looked for: [`lyntai/dreaming`](#dreams) |
@@ -170,7 +170,7 @@ Dreams, stories and the rest use nothing that you do not have. What they stand o
 
 - **`change((change) => …)`** makes several changes whole or not at all, and asks the models afterwards.
 - **`derived: true`** on a write says that it was made out of the entries it is `from`, by a model, say, and is nobody's word. The memory sees to the rest: it is told before these where both are
-  found; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of.
+  found, and `lookup` tells these in its place; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of.
 - **`note` and `notes`** keep what your part has to know, such as how far it has read, in the same file.
 - **`entries`, `ties`, `recall` with `channels: ['words']`** read without asking a model. `whenOf(entry)` is when it was said, `dayOf` the day of that as it stands in `days`, and `inTime` puts entries in that order.
 
@@ -210,7 +210,10 @@ await dreams.undo(id, { taskKey: 'home' })                                 // an
 A dream reads what was written since the last one of its `direction`, each entry beside the three nearest to it among what was read before. So a night costs what the day added. It hands back entries that say several in one (a `rule` for the next
 time, a `topic` that sums up, a `merge` of what was said twice) and links between two.
 
-- **What it writes stands in the same memory, before what it was made from**, and opens with that. A link is a tie that `wander` follows, with what the dream saw in `reach.note`. `where: (entry) => !entry.derived` reads without any of it.
+- **What it writes stands in the same memory.** `wander`, and a recall without a lens, tell it before what it was made from, and it opens with that. A link is a tie that `wander` follows, with what the dream saw in `reach.note`.
+- **`lookup` hands out the originals.** What a dream wrote only says where they are: they stand in its place, and `reach.from` is the one an entry was found by, unless it was found sooner by itself. The dream's own words come when there are no originals to give: they were deleted by `fold`, are in
+  another scope than you ask for, or are of a kind kept `apart`; or when you ask for its `kind`, or made it `authoritative`. Originals that `where` hides are there all the same, so then nothing is told.
+- **`derived` says otherwise for one recall**, or for a lens of yours: `'itself'` tells what dreams wrote by `lookup` as well, `'sources'` hands out originals by any way of reading, and `'nothing'` finds as if nothing had been written by them.
 - **It never changes what somebody said.** It may better an entry of an earlier dream, or say that one was wrong.
 - **How strictly it is checked is a setting.** `check: 'soft'`, the usual: what contradicts its sources, or says of one thing what they say of another, is left out; a detail may be missing. `'strict'` goes claim by claim, and leaves out a merge that loses what any of its
   entries said. `false` saves the call and puts more together, but nothing tells a guess from what was said.
@@ -332,6 +335,7 @@ differently now:
 | `memory.dream`, `acceptDream`, `undoDream` | `dreaming(memory, { ask })` of `lyntai/dreaming`: `dream`, `accept`, `undo`, and `judge` for one entry alone; `item.dream` is `dreamOf(item)` |
 | `remember({ …, followUp })`, `followUps`, `raised` | `openMatters(memory)` of `lyntai/matters`: `open(write, { from })`, `due` with `quietDays`, `raised(matter)`; `item.followUp` is `matterOf(item)`. It was quiet for 3 days when you did not say |
 | `beside: { feeling: 3, log: 0 }` | `apart: { feeling: true, log: true }`; for what goes beside the items ask by `kind`, or `feelings(memory).beside(…)` |
+| `lookup` told what dreams wrote | it tells what that was made from; `derived: 'itself'` tells it as before |
 | `ask` of `openMemory` | `annotate: subjectsBy(ask)` |
 | `fades`, `weight` | `forgetting: paced(powerLaw(), …)`, a `ranking` of yours |
 | `ranking: 'words'`, `'meaning'`, `'model'`, `wanderFrom` | gone: a `ranking` is a function, `verify` is the place for a model that looks, and `wander` starts where it did at first |
@@ -347,7 +351,7 @@ everything; cutting a long text into entries, and a bound on how long one may be
 Of its dreams this is the seventh, with the ways to check it. Not here: the earlier recipes; several whole dreams side by side of which one is read (give each a `direction`, and choose by `where`); a page of `wander` that opens with what `lookup` finds first (a `ranking` of yours).
 
 What was measured there, in December 2026, each against the originals of its own run. Dreams helped most where a reader was handed one page or one reading, and little where it could search on by itself; in one memory in daily use they broke even or fell a little short. More was right, and more was made up. None of it was read
-with this package, so ask your own questions both ways before you rely on it.
+with this package, so ask your own questions both ways, with `derived: 'nothing'` and without, before you rely on it. And in all of it the page held what the dreams wrote, by `lookup` as well: how much they help there now that it hands out the originals, nobody has measured.
 
 | who dreamt, who read, and what was counted | from the originals | with dreams |
 |---|---|---|

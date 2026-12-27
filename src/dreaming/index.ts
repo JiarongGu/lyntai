@@ -1,7 +1,7 @@
 // Dreams, over a memory and from outside of it. At night a model goes through what the day added, and what it makes of that is written into the same memory: entries that say several in one,
-// and ties between two that nobody had seen. By day `lookup` finds these and `wander` follows them, and nobody waits for a model. It is the seventh dream of the .NET library.
+// and ties between two that nobody had seen. By day `lookup` finds what was said by these and `wander` tells and follows them, and nobody waits for a model. It is the seventh dream of the .NET library.
 //
-// What it writes is `derived`, so the memory itself sees to the rest: it is told before what it was made from, no longer once that is over or said otherwise, and goes when that is forgotten.
+// What it writes is `derived`, so the memory itself sees to the rest: it is told before what it was made from, or says to `lookup` where that is, no longer once that is over or said otherwise, and goes when that is forgotten.
 // No dream ever changes what somebody said.
 
 import { randomUUID } from 'node:crypto'

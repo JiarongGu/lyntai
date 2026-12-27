@@ -48,10 +48,10 @@ export async function nextReading(memory: Memory, which: { taskKey: string; scop
     for (const item of items) rows.set(item.id, item), spent += cost(item)
     return true
   }
-  /** What shares words with an entry, or is tied to it, the nearest first. No model is asked. */
+  /** What shares words with an entry, or is tied to it, the nearest first. No model is asked, and nothing that a dream made of an entry brings it nearer. */
   async function near(id: number): Promise<number[]> {
     const found = new Map<number, number>(), add = (other: number, weight: number) => { if (weight > 0) found.set(other, (found.get(other) ?? 0) + weight) }
-    const { items } = await memory.recall({ taskKey, scope, query: rows.get(id)!.content, lens: 'lookup', channels: ['words'], limit: nearestToEach * 4, where: (e) => e.id !== id && readable.has(e.id) })
+    const { items } = await memory.recall({ taskKey, scope, query: rows.get(id)!.content, lens: 'lookup', derived: 'nothing', channels: ['words'], limit: nearestToEach * 4, where: (e) => e.id !== id && readable.has(e.id) })
     for (const i of items) add(i.id, i.relevance)
     for (const { from, to, kind } of await memory.ties([id])) if (from === id) add(to, nearness[kind] ?? 1)
     return [...found].filter(([other]) => other !== id && readable.has(other)).sort((a, b) => b[1] - a[1]).map(([other]) => other)

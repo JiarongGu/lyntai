@@ -138,7 +138,7 @@ export async function retrace(memory: Memory, { taskKey, query, id, limit = Infi
 
 /** The entries a topic is about, the best match first: those that name a story, and any other. What holds one word of a topic is about something else where another entry holds the topic. */
 async function matching(memory: Memory, taskKey: string, query: string): Promise<number[]> {
-  const find = async (where?: Where) => (await memory.recall({ taskKey, query, where, lens: 'lookup', validity: 'history', limit: mostMatches })).items
+  const find = async (where?: Where) => (await memory.recall({ taskKey, query, where, lens: 'lookup', derived: 'nothing', validity: 'history', limit: mostMatches })).items
   const found = [...new Map([...await find((e) => e.story !== undefined), ...await find((e) => !e.derived)].map((i) => [i.id, i])).values()], best = found.reduce((most, i) => Math.max(most, i.score ?? 0), 0)
   if (best === 0) return found.slice(0, 3).map((i) => i.id)
   return found.filter((i) => i.score! >= (best * 2) / 3).sort((a, b) => b.score! - a.score!).slice(0, mostMatches).map((i) => i.id)

@@ -66,7 +66,8 @@ test('what dreams made in it is told as it was, and can be taken back', async (t
   for (const name of ['middle', 'main']) {
     const memory = memoryOf(t, { embedder }, fileOf(t, name)), all = await inWords(memory, 'history'), made = all.get('Tea at night keeps Mei awake before a flight.')!
     assert.deepEqual([made.derived, made.from?.length, dreamOf(made)], [true, 2, { id: 15, direction: 'default', form: 'topic', hunch: true, reason: 'she says so' }])
-    assert.equal((await memory.recall({ taskKey: 'me', query: 'Mei flight tea', lens: 'lookup' })).items[0]?.id, made.id)
+    assert.equal((await memory.recall({ taskKey: 'me', query: 'Mei flight tea' })).items[0]?.id, made.id)
+    assert.deepEqual(ids((await memory.recall({ taskKey: 'me', query: 'at night keeps awake', lens: 'lookup' })).items).filter((id) => made.from!.includes(id) || id === made.id).sort(), made.from, 'lookup hands out what it was made of')
 
     // one that stood in the place of others, whose words were deleted, tells them alone: it is an entry like any other, with what each had said beside its words
     const beans = all.get('豆子 beans: loose soil, after the last frost.')!, bought = all.get('So I bought beans.')!

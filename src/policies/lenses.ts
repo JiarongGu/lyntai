@@ -1,5 +1,6 @@
 // One memory, read in several ways. A lens says which channels a reading uses, how it ranks, which ties it follows and how far, and what it leaves behind.
 
+import type { DerivedAs } from '../types.ts'
 import type { Channel } from './channels.ts'
 import { fusion, derivedFirst, type Ranking } from './ranking.ts'
 import { everything, type Traversal } from './traversal.ts'
@@ -9,6 +10,8 @@ export interface Lens {
   channels?: (channel: Channel) => boolean
   ranking?: Ranking
   traversal?: Traversal
+  /** What a recall tells where it finds something that was derived. The entry `itself` when left out. */
+  derived?: DerivedAs
   /** How many ties away a recall itself goes, and an expansion may go. */
   recallHops?: number
   expandHops?: number
@@ -28,9 +31,12 @@ export interface Learning {
   walked: boolean
 }
 
-/** The library: what matches, as much of it as you ask for, in the order of the match. Nothing else comes with it, and nothing changes by it. Find nothing, and try another word. */
+/**
+ * The library: what matches, as much of it as you ask for, in the order of the match. Nothing else comes with it, and nothing changes by it. Find nothing, and try another word. It hands out
+ * the words themselves: what a dream wrote says where they are, and is told only where they are gone.
+ */
 export const lookup = (): Lens => ({
-  channels: ({ name }) => name !== 'subjects', ranking: derivedFirst(fusion({ fresh: 0, near: 0 })), recallHops: 0, expandHops: 0, learns: { recall: false, expand: false },
+  channels: ({ name }) => name !== 'subjects', ranking: derivedFirst(fusion({ fresh: 0, near: 0 })), derived: 'sources', recallHops: 0, expandHops: 0, learns: { recall: false, expand: false },
 })
 
 /**

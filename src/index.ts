@@ -22,6 +22,6 @@ export * from './policies/index.ts'
 export { SqliteStore } from './sqlite/store.ts'
 export type { Among, Hit, Identity, MemoryStore, Neighbour, NewNode, NewTie, Node, Source, Stated, Which } from './store.ts'
 export type {
-  Amendment, AroundOptions, Ask, Detail, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
+  Amendment, AroundOptions, Ask, DerivedAs, Detail, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
   MemoryTie, MemoryWrite, Passage, Reach, Reading, RecallCandidate, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'

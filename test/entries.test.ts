@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { MemoryEntry } from '../src/index.ts'
 import { day, embedder, home, ids, memoryOf } from './help.ts'
 
 test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
@@ -152,16 +153,16 @@ test('what is derived stands on what it was made of: before it, as long as that 
     const memory = memoryOf(t), a = await memory.remember({ ...home, content: one, by: 'Mei' }), b = await memory.remember({ ...home, content: other, by: 'Mei' })
     const make = () => memory.remember({ ...home, kind: 'summary', content: both, from: [a.id, b.id], derived: true }), { id } = await make()
     const told = async (lens?: string, validity?: 'history') => ids((await memory.recall({ taskKey: 'me', query, lens, validity })).items)
-    for (const lens of [undefined, 'lookup', 'wander']) assert.equal((await told(lens))[0], id)
+    for (const lens of [undefined, 'wander']) assert.equal((await told(lens))[0], id)
     assert.deepEqual(ids((await memory.expand(id, { lens: 'lookup' })).items), [id, a.id, b.id], 'it opens with what it was made of')
 
     // said otherwise, it is another matter; a wording, a pin or having been found is not
     await memory.amend(a.id, { taskKey: 'me', foundBy: ['nights'], metadata: { pinned: 'yes' } })
-    assert.ok((await told('lookup')).includes(id))
+    assert.ok((await told('wander')).includes(id))
     await memory.amend(a.id, { taskKey: 'me', by: 'Lin' })
-    assert.deepEqual([(await told('lookup')).includes(id), (await told('lookup', 'history')).includes(id), (await memory.expand(id)).items[0]?.changed], [false, true, [a.id]])
+    assert.deepEqual([(await told('wander')).includes(id), (await told('wander', 'history')).includes(id), (await memory.expand(id)).items[0]?.changed], [false, true, [a.id]])
     await memory.amend(a.id, { taskKey: 'me', by: 'Mei' })
-    assert.ok((await told('lookup')).includes(id))
+    assert.ok((await told('wander')).includes(id))
     const lin = await memory.remember({ ...home, content: `${one}!`, supersedes: [a.id] })
     assert.equal((await told()).includes(id), false)
     await memory.forget('me', [lin.id])
@@ -170,11 +171,77 @@ test('what is derived stands on what it was made of: before it, as long as that 
 
     // it is nobody's word: what it took the place of holds again when it goes, and what was made of it goes along
     const better = await memory.remember({ ...home, kind: 'summary', content: `${both} (2)`, from: [a.id, b.id], derived: true, supersedes: [id] }), on = await memory.remember({ ...home, content: 'So no tea.', from: [better.id], derived: true })
-    assert.deepEqual([(await told('lookup')).includes(id), await memory.forget('me', [better.id]), (await told('lookup')).includes(id), (await memory.expand(on.id)).items], [false, 2, true, []])
+    assert.deepEqual([(await told('wander')).includes(id), await memory.forget('me', [better.id]), (await told('wander')).includes(id), (await memory.expand(on.id)).items], [false, 2, true, []])
     assert.equal(await memory.forget('me', [b.id]), 2)
     assert.deepEqual(await told(undefined, 'history'), [a.id])
   }
   await assert.rejects(memoryOf(t).remember({ ...home, content: 'So.', derived: true }), /from which entries/)
+})
+
+test('lookup hands out the words themselves: what was derived leads to the entries it was made of, and wander tells it as it is', async (t) => {
+  for (const [said, made, query, own, other] of [
+    [['Mei cannot sleep before a flight.', 'Mei drank tea at ten.', 'The ferry is cheap.'], 'Caffeine keeps her awake.', 'caffeine awake', 'drank tea', 'Otto says caffeine is a word of six consonants.'],
+    [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船便宜。'], '咖啡因让人失眠。', '咖啡因 失眠', '喝了茶', '小鹿说咖啡因这个词很长，写起来麻烦。'],
+  ] as const) {
+    const memory = memoryOf(t), [flight, tea] = [await memory.remember({ ...home, content: said[0] }), await memory.remember({ ...home, content: said[1] })]
+    await memory.remember({ ...home, content: said[2] })
+    const { id } = await memory.remember({ ...home, kind: 'summary', content: made, from: [flight.id, tea.id], derived: true }), { id: word } = await memory.remember({ ...home, content: other })
+    const recall = (more: object = {}) => memory.recall({ taskKey: 'me', query, lens: 'lookup', ...more })
+    // none of the two holds a word of the question: the summary says where they are, and stands behind them
+    const { items } = await recall({ detail: 'full' })
+    assert.deepEqual(items.map((i) => [i.id, i.content, i.reach?.from, i.reach?.kind, i.score]), [[flight.id, said[0], id, 'comes-from', 0], [tea.id, said[1], id, 'comes-from', 0], [word, other, undefined, undefined, items[2]!.score]])
+    assert.deepEqual([ids((await recall({ limit: 1 })).items), ids((await recall({ derived: 'nothing' })).items), ids((await recall({ derived: 'itself' })).items)], [[flight.id], [word], [id, word]])
+    assert.deepEqual([ids((await recall({ lens: 'wander' })).items).sort(), ids((await recall({ lens: undefined })).items).includes(id)], [[id, word], true])
+    for (const lens of ['wander', undefined]) assert.ok(!ids((await recall({ lens, derived: 'sources' })).items).includes(id), 'by any other way of reading, if you ask for it')
+    assert.equal((await recall({ explain: true })).candidates?.find((c) => c.id === id)?.outcome, 'sources')
+    // of these what matches by itself comes first
+    const both = (await recall({ query: `${made} ${own}` })).items.filter((i) => i.id !== word)
+    assert.deepEqual([both.map((i) => [i.id, i.reach?.from]), both[0]!.score! > both[1]!.score!], [[[tea.id, id], [flight.id, id]], true])
+  }
+})
+
+test('found by its meaning, what was derived leads to its sources as well, and what was found sooner by itself says so', async (t) => {
+  const memory = memoryOf(t, { embedder }), sold = await memory.remember({ ...home, content: 'Otto sold it.' }), key = await memory.remember({ ...home, content: 'The key of the car hangs by the door.' }), old = await memory.remember({ ...home, content: 'It was rusty.' })
+  const { id } = await memory.remember({ ...home, kind: 'summary', content: 'The automobile had gone to a dealer.', from: [sold.id, key.id], derived: true })
+  const found = async (query: string, channels?: string[]) => new Map((await memory.recall({ taskKey: 'me', query, lens: 'lookup', channels })).items.map((i) => [i.id, i.reach?.from]))
+  assert.deepEqual([(await found('vehicle', ['meaning'])).get(sold.id), (await found('vehicle')).has(id)], [id, false])
+  const both = await found('door vehicle')
+  assert.deepEqual([both.get(sold.id), both.get(key.id), [...both.keys()].indexOf(old.id) > 1], [id, undefined, true])
+})
+
+test('what was derived stands for its sources only where there are none to hand out', async (t) => {
+  const memory = memoryOf(t, { apart: { log: true } }), log = await memory.remember({ ...home, kind: 'log', content: '12:01 opened' }), far = await memory.remember({ taskKey: 'me', scope: 'work', content: 'Otto resigned.', by: 'Otto' }), near = await memory.remember({ ...home, content: 'Mei moved out.', by: 'Mei' })
+  const derive = async (content: string, from: number[], more: object = {}) => (await memory.remember({ ...home, kind: 'summary', content, from, derived: true, ...more })).id
+  const found = async (query: string, more: object = {}) => ids((await memory.recall({ taskKey: 'me', query, lens: 'lookup', ...more })).items)
+  const quiet = await derive('Quiet morning.', [log.id]), changes = await derive('Upheaval everywhere.', [far.id, near.id]), distant = await derive('Vacancy looming.', [far.id])
+  assert.deepEqual([await found('quiet morning'), await found('upheaval'), await found('vacancy')], [[quiet], [far.id, near.id], [far.id]], 'kept apart, a source is not told for that')
+  assert.deepEqual([await found('upheaval', { scope: 'home' }), await found('vacancy', { scope: 'home' })], [[near.id], [distant]], 'nothing of another scope comes')
+  assert.deepEqual(await found('upheaval', { kind: 'summary' }), [changes], 'asked for by its kind it is what was asked for')
+  // where bars no way, and what it hides is not told in other words
+  assert.deepEqual([await found('upheaval', { where: (e: MemoryEntry) => e.by === 'Mei' }), await found('upheaval', { where: (e: MemoryEntry) => e.by !== 'Otto' }), await found('vacancy', { where: (e: MemoryEntry) => e.by !== 'Otto' })], [[near.id], [near.id], []])
+
+  // built on another, it leads to the words at the bottom of both, each once
+  const top = await derive('Turmoil summarised.', [changes, near.id])
+  assert.deepEqual([await found('turmoil'), await found('turmoil', { derived: 'itself' })], [[far.id, near.id], [top]])
+  // what must not be forgotten is told, whoever made it, and its sources beside it
+  await memory.amend(top, { taskKey: 'me', grade: 'authoritative' })
+  assert.deepEqual([await found('turmoil'), (await found('resigned')).includes(top)], [[far.id, near.id, top], true])
+  // over, or said otherwise, one of them is no longer what it was made of: it leads nowhere, and each is found by itself
+  await memory.end(near.id, { taskKey: 'me', reason: 'She is back.' })
+  assert.deepEqual([await found('upheaval', { where: (e: MemoryEntry) => e.id !== top }), await found('upheaval', { where: (e: MemoryEntry) => e.id !== top, validity: 'history' }), (await found('resigned'))[0]], [[], [far.id, near.id], far.id])
+  await assert.rejects(memory.recall({ taskKey: 'me', derived: 'all' as never }), /neither 'itself' nor 'sources' nor 'nothing'/)
+})
+
+test('however much was derived from the same, it takes no place from what else is found, and without any of it nothing is different', async (t) => {
+  for (const [line, made, query] of [[(i: number) => `Boiler note ${i}.`, (i: number) => `Boiler boiler boiler, once more ${'ab'[i % 2]}${i}.`, 'boiler'], [(i: number) => `锅炉记录第${i}条。`, (i: number) => `锅炉锅炉锅炉，再说一遍${i}。`, '锅炉']] as const) {
+    const [plain, other] = [memoryOf(t), memoryOf(t)]
+    for (const memory of [plain, other]) for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: line(i) })
+    const page = async (memory: typeof plain, more: object = {}) => (await memory.recall({ taskKey: 'me', query, ...more })).items.map((i) => [i.id, i.relevance, i.score])
+    for (const lens of ['lookup', 'wander', undefined]) for (const derived of ['itself', 'sources', 'nothing']) assert.deepEqual(await page(plain, { lens, derived }), await page(other, { lens }))
+    for (let i = 0; i < 60; i++) await other.remember({ ...home, kind: 'summary', content: made(i), from: [3, 5], derived: true })
+    const found = (await page(other, { lens: 'lookup' })).map(([id]) => id)
+    assert.deepEqual([found.length, new Set(found).size, found.slice(0, 2).sort()], [10, 10, [3, 5]])
+  }
 })
 
 test('what somebody wrote from an entry outlives it, and says what has changed', async (t) => {

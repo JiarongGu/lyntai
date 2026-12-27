@@ -3,6 +3,7 @@
 
 import { admits, daysWith, headlineOf, inTime, isOtherwise, occurrenceOf, overlaps, standOf, startOf, whenOf, dayOf, within } from './entries.ts'
 import { matcherOf } from './matching.ts'
+import { Originals, type Original } from './originals.ts'
 import { inBursts, type Aging } from './policies/aging.ts'
 import { named, type Annotate } from './policies/annotation.ts'
 import { usualChannels, type Channel } from './policies/channels.ts'
@@ -188,6 +189,7 @@ export class Memory {
   async recall(query: MemoryQuery): Promise<MemoryRecall> {
     const lens = this.#lens(query.lens ?? (query.kind === undefined ? undefined : 'lookup')), said = query.query?.trim() || undefined
     if (query.ranking !== undefined && !Object.hasOwn(this.#options.rankings ?? {}, query.ranking)) throw new RangeError(`there is no ranking '${query.ranking}'`)
+    if (query.derived !== undefined && !['itself', 'sources', 'nothing'].includes(query.derived)) throw new RangeError(`derived: '${query.derived}' is neither 'itself' nor 'sources' nor 'nothing'`)
     if ((query.limit ?? defaultLimit) <= 0) return { items: [] }
     const channels = this.#parts.channels.filter((channel) => (query.channels ? query.channels.includes(channel.name) : lens.channels?.(channel) ?? true))
     const asked: Prepared = {
@@ -553,12 +555,25 @@ export class Memory {
   // ——— reading ———
 
   /** What the way of reading finds, put in order; what is authoritative apart, for it has places of its own. */
-  #ordered({ taskKey, scope, kind, where, validity = 'current', limit = defaultLimit, ranking: name }: MemoryQuery, lens: Lens, { said, vector, channels, prepared }: Prepared, now: Date) {
-    const here = this.#here(now), wanted = limit * candidatesPerItem, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
+  #ordered({ taskKey, scope, kind, where, validity = 'current', limit = defaultLimit, ranking: name, derived: asked }: MemoryQuery, lens: Lens, { said, vector, channels, prepared }: Prepared, now: Date) {
+    const as = asked ?? lens.derived ?? 'itself', here = this.#here(now), wanted = limit * candidatesPerItem, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
+    const isHere = (n: Node): boolean => admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind)
     const reads = (n: Node): boolean => {
-      if (!judged.has(n.id)) judged.set(n.id, admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind) && isWanted(where, n))
+      if (!judged.has(n.id)) judged.set(n.id, isHere(n) && isWanted(where, n))
       return judged.get(n.id)!
     }
+    const originals = new Originals(this.#store, (sources) => validity !== 'history' && this.#isLoose(sources, now))
+    /** What is told where an entry is found: that one, or in its place what it was made of. That `where` hides the one it was found by bars no way to these. */
+    const tells = (n: Node): Told[] => {
+      const own = reads(n) ? [{ node: n }] : []
+      if (!n.derived || as === 'itself') return own
+      const made = as === 'sources' && admits(validity, n.validity, now) ? originals.of(n) : undefined
+      if (!made) return []
+      const here = made.filter(({ node }) => (scope === undefined || node.scope === scope) && isHere(node)), told = here.filter(({ node }) => reads(node))
+      // what must not be forgotten is told itself, whoever made it
+      return here.length === 0 ? own : n.grade === 'authoritative' ? [...own, ...told] : told
+    }
+    const tellsItself = (n: Node): boolean => tells(n).some((o) => o.node.id === n.id)
     const load = (ids: number[]): Node[] => {
       const missing = ids.filter((id) => !known.has(id))
       if (missing.length > 0) for (const node of this.#store.get(missing)) known.set(node.id, node)
@@ -578,15 +593,29 @@ export class Memory {
           hits = []
         }
         nodes = load(hits.map((h) => h.id))
+        if (as === 'sources') originals.load(nodes)
         const others = nodes.filter((n) => n.grade !== 'authoritative')
-        if (others.length < window || others.filter(reads).length >= most) break
+        if (others.length < window || new Set(others.flatMap((n) => tells(n).map((o) => o.node.id))).size >= most) break
       }
-      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = nodes.filter(reads).slice(0, Math.max(most, 0) * 2)
+      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), at = new Map(nodes.map((n, i) => [n.id, i])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Reach }>()
+      // each stands where it was found first, by itself or by what was made of it; of what one was made of, those come first that match themselves
+      for (const by of nodes) {
+        let after = 0
+        for (const { node, way } of tells(by).sort((a, b) => (at.get(a.node.id) ?? at.size) - (at.get(b.node.id) ?? at.size))) {
+          if (!told.has(node.id)) told.set(node.id, { node, by, after: after++, reach: way && { ...way, origin: by.id, kind: 'comes-from', weight: 1 } })
+        }
+      }
+      const rows = [...told.values()].slice(0, Math.max(most, 0) * 2)
+      for (const { node, by, reach } of rows) {
+        if (!found.has(node.id)) add(node, 0, relevance.get(by.id) ?? 0, reach)
+        // one channel finds by itself what another came to sooner by something else
+        else if (!reach) found.get(node.id)!.reach = undefined
+      }
       // what is not to be told bars no way: what it is tied to is found through it
-      for (const node of [...told, ...nodes.filter((n) => !reads(n)).slice(0, wanted)]) if (!found.has(node.id)) add(node, 0, relevance.get(node.id) ?? 0)
-      const matched = told.filter((n) => relevance.get(n.id) !== undefined), places = placesOf(matched.map((n) => -relevance.get(n.id)!))
+      for (const node of nodes.filter((n) => !told.has(n.id)).slice(0, wanted)) if (!found.has(node.id)) add(node, 0, relevance.get(node.id) ?? 0)
+      const matched = rows.filter((row) => relevance.get(row.by.id) !== undefined), byMatch = placesOf(matched.map((row) => -relevance.get(row.by.id)!)), places = placesOf(byMatch.map((place, i) => place + matched[i]!.after))
       // a channel that finds all of them alike has no opinion of their order
-      if (matched.length === 1 || new Set(places).size > 1) for (const [i, node] of matched.entries()) found.get(node.id)!.places[channel.name] = places[i]!
+      if (new Set(matched.map((row) => row.by)).size === 1 || new Set(byMatch).size > 1) for (const [i, { node }] of matched.entries()) found.get(node.id)!.places[channel.name] = places[i]!
     }
     // what must not be forgotten comes to be looked at whether or not it matches
     for (const node of load(this.#store.authoritative(among, wanted))) if (!found.has(node.id)) add(node, 0, 0)
@@ -598,11 +627,13 @@ export class Memory {
       frontier = []
       for (const next of reached) {
         if (found.has(next.id) || !known.has(next.id) || !this.#follows(traversal, known.get(next.id)!, here)) continue
-        add(known.get(next.id)!, hop, 0, reachOf(next, hop, found.get(next.from)!.reach?.origin ?? next.from))
+        const node = known.get(next.id)!, reach = reachOf(next, hop, found.get(next.from)!.reach?.origin ?? next.from)
+        add(node, hop, 0, reach)
         frontier.push(next.id)
+        for (const { node: other, way } of tells(node)) if (way && !found.has(other.id)) add(other, hop, 0, { steps: hop + way.steps, origin: reach.origin, from: way.from, kind: 'comes-from', weight: 1 })
       }
     }
-    const admitted = [...found.values()].filter((c) => reads(c.entry as Node)), derived = this.#store.sources(admitted.filter((c) => c.entry.derived).map((c) => c.entry.id))
+    const admitted = [...found.values()].filter((c) => tellsItself(c.entry as Node)), derived = this.#store.sources(admitted.filter((c) => c.entry.derived).map((c) => c.entry.id))
     const stands = admitted.filter((c) => !c.entry.derived || validity === 'history' || !this.#isLoose(derived.get(c.entry.id), now))
     for (const c of stands) c.madeOf = derived.get(c.entry.id)?.map((s) => s.node.id) ?? []
     const ranked = (name === undefined ? lens.ranking ?? this.#parts.ranking : this.#options.rankings![name]!)(stands, { limit }) as Found[]
@@ -610,6 +641,8 @@ export class Memory {
     const order = [...new Set([...leading, ...ranked])], isExact = (c: Found) => c.entry.grade === 'authoritative', kept = new Set(order)
     return {
       all: [...found.values()], stands, here, limit,
+      /** Whether what an entry was made of was told in its place. */
+      isStoodFor: (c: Found) => as === 'sources' && c.entry.derived === true && !tellsItself(c.entry as Node) && tells(c.entry as Node).length > 0,
       others: order.filter((c) => !isExact(c)),
       // a ranking may drop what it holds too weak, but not what must not be forgotten
       authoritative: [...order.filter(isExact), ...stands.filter((c) => isExact(c) && !kept.has(c))],
@@ -628,7 +661,7 @@ export class Memory {
   }
 
   #read(query: MemoryQuery, lens: Lens, asked: Prepared, verdict: number[] | undefined): { recall: MemoryRecall; used: Node[] } {
-    const { detail, passageLength = defaultPassage, charBudget, where } = query, now = this.#now(), ordered = this.#ordered(query, lens, asked, now), { stands, all, limit, here, authoritative } = ordered
+    const { detail, passageLength = defaultPassage, charBudget, where } = query, now = this.#now(), ordered = this.#ordered(query, lens, asked, now), { stands, all, limit, here, authoritative, isStoodFor } = ordered
     const { verdict: worth = 'first' } = this.#options.verify ?? {}, chosen = (verdict ?? []).flatMap((id) => ordered.others.find((c) => c.entry.id === id) ?? [])
     const others = !verdict ? ordered.others : worth === 'only' ? chosen : worth === 'first' ? [...new Set([...chosen, ...ordered.others])] : voted(ordered.others, chosen)
     // authoritative entries have places kept for them, after the others, and leave room for what else was found unless they are told otherwise
@@ -637,7 +670,7 @@ export class Memory {
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)], matcher = asked.said === undefined ? undefined : matcherOf(asked.said, stands.map((c) => c.entry))
     const rows = page.map((c) => ({ node: c.entry as Node, relevance: c.relevance, reach: c.reach, score: matcher?.score(c.entry), passage: detail === 'matching' ? matcher?.passage(c.entry.content, passageLength) : undefined }))
     const items = within(charBudget, this.#items(rows, { full: detail === 'full', where, now, here })), told = new Set(items.map((i) => i.id)), kept = new Set([...others, ...authoritative])
-    const outcomeOf = (c: Found): RecallCandidate['outcome'] => (told.has(c.entry.id) ? 'returned' : !stands.includes(c) ? 'outside' : kept.has(c) ? 'cut' : 'dropped')
+    const outcomeOf = (c: Found): RecallCandidate['outcome'] => (told.has(c.entry.id) ? 'returned' : isStoodFor(c) ? 'sources' : !stands.includes(c) ? 'outside' : kept.has(c) ? 'cut' : 'dropped')
     return {
       recall: {
         items, ...(verdict ? { answered: verdict.length > 0 } : {}),
@@ -820,6 +853,9 @@ interface Prepared {
   channels: Channel[]
   prepared: Map<Channel, unknown>
 }
+
+/** What is told, and how one comes to it from what was found, where that is another. */
+type Told = Pick<Original, 'node'> & Partial<Original>
 
 interface Found extends Candidate {
   reach?: Reach
