@@ -41,9 +41,12 @@ export class Given {
 
   /** One that cannot be read is said to be so. Taken for none, it would be thought to have been noted. A day by itself is a day here, where it begins, as every day is that is told. */
   date(name: string): Date | undefined {
-    const text = this.text(name), [, year, month, day = '01'] = /^(\d{4})-(\d\d)(?:-(\d\d))?$/.exec(text ?? '') ?? []
-    const date = text === undefined ? undefined : year === undefined ? new Date(text) : new Date(Number(year), Number(month) - 1, Number(day)), isNone = year !== undefined && date!.getDate() !== Number(day)
-    return date && (isNone || Number.isNaN(date.getTime()) || !/^\d{4}-\d\d/.test(text!)) ? fail(`'${name}' is '${text!.slice(0, 64)}', and no date such as 2026-11-15 or 2026-11-15T09:30:00Z; put it right or leave it out`) : date
+    const text = this.text(name)
+    if (text === undefined) return undefined
+    const [, year, month, day = '01', time = ''] = /^(\d{4})-(\d\d)(?:-(\d\d))?(?!\d)([^]*)$/.exec(text) ?? [], own = [Number(year), Number(month) - 1, Number(day)] as const
+    // where there is no such month, or no such day in it, JavaScript goes on counting into the next
+    const there = new Date(Date.UTC(...own)), isThere = there.getUTCFullYear() === own[0] && there.getUTCMonth() === own[1] && there.getUTCDate() === own[2], date = time === '' ? new Date(...own) : new Date(text)
+    return isThere && !Number.isNaN(date.getTime()) ? date : fail(`'${name}' is '${text.slice(0, 64)}', and no date such as 2026-11-15 or 2026-11-15T09:30:00Z; put it right or leave it out`)
   }
 
   list(name: string, most: number): unknown[] {

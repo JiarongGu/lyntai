@@ -129,8 +129,10 @@ code. It shares `prefix`, `where` and `scopes` with the read tools.
   takes a plain ID array instead.
 - `memory_end` requires `id`, `revision` and `reason`. Supply `by` for an existing
   replacement ID, `at` for a nonfuture date or `evidence` for the reviewer.
-- A date without a time, such as `2026-03-02`, starts at local midnight. As `at` for
-  `memory_end`, today's date means now.
+- A date without a time, such as `2026-03-02`, starts at local midnight. A date that isn't
+  in the calendar, such as `2025-13-04`, is an error. As `at` for `memory_end`, today's
+  date means now, with or without `by`. Without `at`, an entry ends now, or when the
+  entry in `by` began. If that is still to come, the reply names the day.
 - `approve({ entries, by?, reason, evidence?, at? })` receives full target items and
   the proposed successor item, if any. Return `true` to approve, `false` or a message
   to decline. A promise works too. Missing or failed approval leaves targets unchanged.

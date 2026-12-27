@@ -166,7 +166,10 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
     // whoever cannot answer has not approved
     try { said = await approve({ entries, reason, ...(evidence ? { evidence } : {}), ...(taker ? { by: taker } : {}), ...(at ? { at } : {}) }) } catch { said = undefined }
     if (said !== true) return { status: 'not-approved', message: `${typeof said === 'string' && said ? said : said === false ? 'It was not approved' : 'Nobody answered whether it is right'}. Nothing was ended.${isWritten}` }
-    return await memory.change((change) => isAsRead(change) && endAll(change)) ? { status: 'ended', message: targets.length === 1 ? 'It is history now, and can still be read.' : 'They are history now, and can still be read.' } : hasChanged()
+    const until = await memory.change((change) => (isAsRead(change) && endAll(change) ? change.entry(targets[0]!.id)!.validity!.end! : undefined)), isOne = targets.length === 1
+    if (!until) return hasChanged()
+    // what takes the place may begin on a day to come
+    return { status: 'ended', message: until > now() ? `${isOne ? 'It holds' : 'They hold'} until ${dayOf(until)}, when the other begins, and can still be read after that.` : `${isOne ? 'It is' : 'They are'} history now, and can still be read.` }
   }
 
   return [
@@ -207,15 +210,15 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
       parameters: {
         type: 'object', required: ['id', 'revision', 'reason'], properties: {
           id: id('The \'id\' of the entry.'), revision: id('Its \'revision\', as you read it.'), reason: text('Why it holds no longer.'), by: id('The \'id\' of the entry that took its place, where there is one.'),
-          at: text('When it stopped holding, such as 2026-11-15, where that was not now. Not a day to come.'), evidence: text('What speaks for it, for whoever decides.'),
+          at: text('When it stopped holding, such as 2026-11-15; today\'s date is now, and it is no day to come. Left out, it is now, or with \'by\' when that one began.'), evidence: text('What speaks for it, for whoever decides.'),
         },
       },
       run: (given) => answered(async () => {
         const asked = new Given(given), own = asked.number('id') ?? NaN, revision = asked.number('revision') ?? NaN, reason = asked.needed('reason', 'why it holds no longer', longest)
-        // today is now, and not when the day began: what is ended may have begun since
-        const at = asked.text('at') === dayOf(now()) ? undefined : asked.date('at')
+        // today is now, and not when the day began: what is ended may have begun since. It is said as such, for with nothing said an entry gives way when that which took its place began
+        const today = now(), at = asked.text('at') === dayOf(today) ? today : asked.date('at')
         if (Number.isNaN(own) || Number.isNaN(revision)) throw new Mistake('give the \'id\' and the \'revision\' of the entry, as you read them')
-        if (at && at > now()) throw new Mistake(`'at' is after today (${dayOf(now())}): say when it stopped holding, which has happened, or leave it out for now`)
+        if (at && at > today) throw new Mistake(`'at' is after today (${dayOf(today)}): say when it stopped holding, which has happened, or leave it out for now`)
         const by = asked.number('by')
         await areThere([own, ...(by === undefined ? [] : [by])])
         return propose([{ id: own, revision }], { by, at, reason, evidence: asked.text('evidence', longest) })

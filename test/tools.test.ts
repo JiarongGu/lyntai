@@ -132,6 +132,38 @@ test('a model that says today, or another day, means the day where it is', async
   }
 })
 
+test('that something ends today ends it now, whenever that which took its place began', async (t) => {
+  for (const [east, west, why] of [['We meet at the east gate.', 'We meet at the west gate.', 'She said so just now.'], ['今天在东门见。', '改在西门见。', '她刚说的。']] as const) {
+    const at = new Date(2026, 11, 28, 9), now = () => at, day = (date: number) => new Date(2026, 11, date)
+    for (const began of [day(26), day(29), undefined]) {
+      const memory = memoryOf(t, { now }), asked: Proposal[] = [], call = writer(memory, { approve: (proposal) => { asked.push(proposal); return true }, now }), end = async (more: object) => call('end', { id: old.id, revision: (await memory.entries({ taskKey: 'me', ids: [old.id] }))[0]!.revision, reason: why, ...more })
+      const old = await memory.remember({ ...home, content: east, validFrom: day(20) }), next = await memory.remember({ ...home, content: west, ...(began ? { validFrom: began } : {}) }), ended = async () => (await memory.entries({ taskKey: 'me', ids: [old.id] }))[0]?.validity?.end
+      assert.deepEqual([(await end({ by: next.id, at: '2026-12-28' })).status, await ended(), asked[0]?.at], ['ended', at, at])
+      assert.ok(!(await memory.entries({ taskKey: 'me', validity: 'current' })).some((e) => e.id === old.id))
+      // with no day it gives way when the other begins, and where that is a day to come nobody is told that it is over
+      await memory.reopen(old.id, { taskKey: 'me' })
+      const said = await end({ by: next.id })
+      assert.deepEqual([said.status, await ended()], ['ended', began ?? at])
+      assert.match(said.message, began && began > at ? /holds until 2026-12-29/ : /is history now/)
+    }
+  }
+})
+
+test('a day that is in no calendar is refused, and not taken for another', async (t) => {
+  for (const [content, reason] of [['The fee is ten.', 'It is six.'], ['费用是十块。', '现在六块。']] as const) {
+    const memory = memoryOf(t, { now: () => new Date(2026, 11, 28, 9) }), call = writer(memory, { approve: () => true, times: true, now: () => new Date(2026, 11, 28, 9) }), { id } = await memory.remember({ ...home, content, validFrom: new Date(2020, 0, 1) })
+    for (const at of ['2025-13-04', '2025-00-04', '2025-02-30', '2025-02-30T10:00:00', '2025-13-04T10:00:00Z', '2025-04-31 08:00', '2025-06-00', '2025-13']) {
+      assert.match((await call('end', { id, revision: 0, reason, at })).error, /'at' is '2025-.*and no date such as/, at)
+      assert.match((await call('remember', { content: `${content} (2)`, validFrom: at })).error, /'validFrom' is '2025-.*and no date such as/, at)
+    }
+    const note = matterTool(openMatters(memory), home)
+    for (const from of ['2026-13-01', '2026-02-30', '2026-13', '2026-02-30T08:00:00']) assert.ok(JSON.parse(await note.run({ matter: content, from })).error, from)
+    assert.deepEqual([(await memory.count('me')).entries, (await memory.entries({ taskKey: 'me' }))[0]?.validity?.end], [1, undefined])
+    assert.equal((await call('end', { id, revision: 0, reason, at: '2024-02-29T10:00:00Z' })).status, 'ended')
+    assert.deepEqual((await memory.entries({ taskKey: 'me' }))[0]?.validity?.end, new Date('2024-02-29T10:00:00Z'))
+  }
+})
+
 test('what is hidden from a model it cannot name either, and what goes wrong with the file is not told to it as its own mistake', async (t) => {
   const memory = memoryOf(t), secret = await memory.remember({ ...home, content: 'A present for Mei.', metadata: { secret: 'yes' } }), call = writer(memory, { where: (e) => !e.metadata?.secret, approve: () => true })
   for (const given of [{ disputes: [secret.id] }, { supersedes: [{ id: secret.id, revision: 0 }], reason: 'so' }]) assert.match((await call('remember', { content: 'No present for Mei.', ...given })).error, /there is no entry 1 here/)
