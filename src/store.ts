@@ -3,7 +3,7 @@ import type { Tick } from './decay.ts'
 import type { Claim } from './claims.ts'
 import { dreamKinds, listIn, overIn, partsIn, sha256 } from './notes.ts'
 import { placesReserved } from './ranking.ts'
-import { indexOf, indexPairs, openDatabase, ownOf, type Standing } from './schema.ts'
+import { indexOf, indexPairs, openDatabase, ownOf, scrubs, type Standing } from './schema.ts'
 import { narrow, pairsAsked, wordsIn } from './search-terms.ts'
 import type { Grade, Validity } from './types.ts'
 
@@ -160,13 +160,18 @@ export interface Outline {
 
 type Row = Record<string, any>
 
+/** Up to this many bytes a file is written anew by a copy in memory. Of a larger one SQLite puts the copy into the system's temporary folder. */
+const copiedInMemory = 100 * 2 ** 20
+/** Which tables are not the memory's own. */
+const ofOthers = "name NOT GLOB 'lyntai_memory_*' AND name NOT GLOB 'sqlite_*'"
+/** Whether it is SQLite that would not: since another process has the file, or there is no room. Then nothing was done, and the file is sound. */
+const isRefusal = (error: unknown): boolean => (error as { code?: string }).code === 'ERR_SQLITE_ERROR'
+
 export class Store {
   readonly #db: DatabaseSync
   readonly #engine: string
   readonly #statements = new Map<string, StatementSync>()
   readonly #beside: Map<string, boolean>
-  /** Whether anything was forgotten since the file was opened here. */
-  #hasForgotten = false
 
   /** `beside` says of some kinds whether they stand beside the items. */
   constructor(path: string, engine: string, beside: Map<string, boolean>) {
@@ -176,24 +181,67 @@ export class Store {
     for (const kind of beside.keys()) this.#arrange(kind)
   }
 
-  close(): void {
-    if (this.#hasForgotten && this.#db.isOpen) this.#writeAnew()
-    this.#db.close()
+  /**
+   * Closes the file, and scrubs it before that if something was forgotten in it, by whichever process, and `may` says so by its size. Not where others
+   * have tables in it: nobody knows how much there is of them.
+   */
+  close(may: (bytes: number) => boolean): void {
+    try {
+      const owed = this.#db.isOpen ? this.#forgettings() : undefined
+      if (owed && owed.forgotten > owed.scrubbed && !this.#get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND ${ofOthers} LIMIT 1`, {}) && may(this.#bytes())) {
+        // who closes is about to go, and waits for others no longer than a second: what is not done now is done another time
+        this.#db.exec('PRAGMA busy_timeout = 1000')
+        this.#writeAnew()
+        this.#crossOut(owed.forgotten)
+      }
+    } catch (error) {
+      if (!isRefusal(error)) throw error
+    } finally {
+      this.#db.close()
+    }
+  }
+
+  /** Scrubs the file of what was forgotten in it, whoever else has tables there, and the log beside it. False when that could not be done now. */
+  scrub(): boolean {
+    const owed = this.#forgettings()
+    if (!owed) return true
+    try {
+      if (owed.forgotten > owed.scrubbed) {
+        // a primary key that has an index is not the number of the row
+        const loose = this.#get(`SELECT name FROM pragma_table_list t WHERE schema = 'main' AND type = 'table' AND wr = 0 AND ${ofOthers}
+          AND (NOT EXISTS (SELECT 1 FROM pragma_table_info(t.name) WHERE pk > 0) OR EXISTS (SELECT 1 FROM pragma_index_list(t.name) WHERE origin = 'pk')) LIMIT 1`, {})
+        if (loose) throw new Error(`the rows of table '${loose.name}' have no INTEGER PRIMARY KEY and may get other numbers when the file is written anew; if nothing goes by these, run VACUUM yourself`)
+        this.#writeAnew()
+        this.#crossOut(owed.forgotten)
+      }
+      // whoever closes the file last deletes the log, but until then it holds what was written before
+      return !this.#get('PRAGMA wal_checkpoint(TRUNCATE)', {})!.busy
+    } catch (error) {
+      if (!isRefusal(error)) throw error
+      return false
+    }
+  }
+
+  /** How often something was forgotten in the file, and up to which of these times it has been scrubbed. Nothing where that never was, or in no file. */
+  #forgettings(): { forgotten: number; scrubbed: number } | undefined {
+    if (this.#db.location() === null || !this.#get("SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_scrub'", {})) return undefined
+    return this.#get('SELECT forgotten, scrubbed FROM lyntai_memory_scrub', {}) as { forgotten: number; scrubbed: number } | undefined
+  }
+
+  #crossOut(forgotten: number): void {
+    this.#run('UPDATE lyntai_memory_scrub SET scrubbed = MAX(scrubbed, @forgotten)', { forgotten })
+  }
+
+  #bytes(): number {
+    return this.#get('SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size', {})!.bytes
   }
 
   /**
-   * SQLite overwrites what is deleted, but not the copy that a row leaves on its page when it is moved to another. A file written anew has none. Not where
-   * others have tables in it: their rows may be numbered by it alone, and would get other numbers, and nobody knows how much there is of them.
+   * SQLite overwrites what is deleted, but not the copy that a row leaves on its page when it is moved to another. A file written anew has none. To wipe
+   * those pages alone would be faster, but SQLite gives no way to them, and what is written past its log can cost a page of the memory when the power fails.
    */
   #writeAnew(): void {
-    const others = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT GLOB 'lyntai_memory_*' AND name NOT GLOB 'sqlite_*' LIMIT 1"
-    if (this.#db.location() === null || this.#get(others, {})) return
-    try {
-      this.#db.exec('VACUUM')
-    } catch (error) {
-      // while another process writes, or without the room for it, the file stays as it is, and is sound
-      if ((error as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw error
-    }
+    this.#db.exec(`PRAGMA temp_store = ${this.#bytes() > copiedInMemory ? 'FILE' : 'MEMORY'}; VACUUM`)
   }
 
   /** Runs `work` over one state of the file, whatever another process does meanwhile. Waits for nobody. */
@@ -208,7 +256,7 @@ export class Store {
     try {
       return this.transaction(work)
     } catch (error) {
-      if ((error as { code?: string }).code !== 'ERR_SQLITE_ERROR') throw error
+      if (!isRefusal(error)) throw error
       return undefined
     } finally {
       this.#db.exec('PRAGMA busy_timeout = 5000')
@@ -911,7 +959,11 @@ export class Store {
     const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND n.engine = @engine`, values)!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
     if (emptied.length > 0) this.#empty(emptied)
-    this.#hasForgotten ||= removed + emptied.length > 0
+    if (removed + emptied.length > 0 && this.#db.location() !== null) {
+      // noted in the file and with the deletion itself, for whoever closes it next, should this process not come to it
+      this.#db.exec(scrubs)
+      this.#run('INSERT INTO lyntai_memory_scrub (id, forgotten, scrubbed) VALUES (1, 1, 0) ON CONFLICT (id) DO UPDATE SET forgotten = forgotten + 1', {})
+    }
     if (ids) {
       this.#dropCues(taskKey)
       this.#run('UPDATE lyntai_memory_claim SET said = NULL WHERE about IN (SELECT value FROM json_each(@ids))', values)

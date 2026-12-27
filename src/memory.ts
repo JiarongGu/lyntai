@@ -106,6 +106,12 @@ export interface MemoryOptions {
   weight?: (entry: MemoryEntry) => number
   /** The metadata key that names a conversation, so that `wander` can follow one. What was ended in it is only passed in `history`. */
   threadKey?: string
+  /**
+   * Whether `close` scrubs the file when something was forgotten in it: always when left out, `false` never, or by how large the file is, such as
+   * `(bytes) => bytes < 100e6`. It takes about a second for each 100 MB, on the thread that calls it. What `close` leaves is not lost sight of: the file
+   * says so, and `scrub` does it at a time that suits you, or the next `close` that may.
+   */
+  scrubOnClose?: boolean | ((bytes: number) => boolean)
   /** Told when a model function failed, and the memory went on without it. A warning of the process when left out. */
   onModelError?: (error: unknown, during: 'embed' | 'ask') => void
   /** What time it is, for tests. */
@@ -130,8 +136,22 @@ export class Memory {
     this.#options = options
   }
 
+  /** Closes the file. If something was forgotten in it, now or before, by this process or another, it scrubs it first, unless `scrubOnClose` says no. */
   close(): void {
-    this.#store.close()
+    const { scrubOnClose = true } = this.#options
+    this.#store.close(typeof scrubOnClose === 'function' ? scrubOnClose : () => scrubOnClose)
+  }
+
+  /**
+   * Wipes what is left of what was forgotten: SQLite overwrites what is deleted, but a few letters may stay where a row had been before it was moved. The file is
+   * written anew for that, which takes about a second for each 100 MB, and others cannot write meanwhile. Does nothing if nothing was forgotten since the
+   * last time.
+   *
+   * True when not a letter is left, in the file or in the `-wal` file beside it. False when another process kept it from that for five seconds, or there
+   * was no room: then try again later. Refuses a file in which a table of yours has rows without an `INTEGER PRIMARY KEY`, for these may get other numbers.
+   */
+  async scrub(): Promise<boolean> {
+    return this.#store.scrub()
   }
 
   /**
@@ -627,8 +647,8 @@ export class Memory {
    * wrote that holds words of any of them. Says how many entries went. What a dream had put away for an entry that goes so comes back. What an
    * entry replaced is an entry of its own, and stays. Where a dream has put another in the place of one that is named by its id, that one alone
    * goes, and nothing is told less for it: its words are still told by the other, which has to be named if they are to go, and then takes them all
-   * along. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` writes the file anew after this, unless it
-   * has tables of others.
+   * along. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` or `scrub` wipes them, and should the process
+   * not come to that, the next `close` does.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
     return this.#store.transaction(() => {

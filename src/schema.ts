@@ -44,7 +44,8 @@ export const indexOf = (standing: Standing | null | undefined): string =>
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
 // Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, the index of what stands beside
 // the items, and the claims: what the entries of a dream say of others, in which `about` and `successor` may name what is deleted by now. So are
-// three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on which it came up.
+// three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on which it came up. One more table is
+// made when it is first needed, by `scrubs`.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -143,6 +144,17 @@ CREATE TRIGGER IF NOT EXISTS lyntai_memory_node_meta_au AFTER UPDATE OF metadata
   DELETE FROM lyntai_memory_node_meta WHERE node_id = old.id;
   INSERT INTO lyntai_memory_node_meta (node_id, key, value) SELECT new.id, j.key, j.value FROM json_each(new.metadata) j;
 END;`
+
+/**
+ * How often something was forgotten in the file, and up to which of these times its pages have been scrubbed of it. Both only grow, so that whoever has
+ * scrubbed them does not cross out what another process had forgotten meanwhile. The table is made when something is first forgotten: a file in which
+ * nothing ever was is not touched for it.
+ */
+export const scrubs = `CREATE TABLE IF NOT EXISTS lyntai_memory_scrub (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  forgotten INTEGER NOT NULL,
+  scrubbed INTEGER NOT NULL
+)`
 
 export function openDatabase(path: string): DatabaseSync {
   const database = new DatabaseSync(path, { timeout: 5000 })

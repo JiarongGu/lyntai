@@ -69,9 +69,10 @@ give them a time limit of your own, or do not wait for it.
 | `dream`, `acceptDream`, `undoDream` | has a model put together what is new; writes what it found; takes that back, all or some of it |
 | `link` | ties two entries afterwards |
 | `end` | ends an entry nothing replaces, with the reason |
-| `forget` | deletes some entries, a scope or a task; once the file is closed, their words are [nowhere in it](#the-file) |
+| `forget` | deletes some entries, a scope or a task; once the file is closed, their words are [nowhere in it](#what-is-forgotten) |
 | `prune` | deletes what has surely faded, or was last written before a date |
 | `sources` | where the entries come from, and how recent each source is |
+| `scrub` | wipes what is left in the file of what was forgotten, at a time of your choosing: else [`close` does](#what-is-forgotten) |
 | `count`, `reindex`, `close` | |
 
 ## One thing, and your use of it
@@ -350,17 +351,45 @@ Several processes can share it. A write waits up to five seconds for another's a
 Everything is in the one SQLite file. To back it up or move it, `close()` and copy it; while it is open the newest writes are in
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
 
-What you `forget` is overwritten, but SQLite leaves a copy behind where it had moved a row to another page. So `close()` writes the file anew once something
-was forgotten, which takes a tenth of a second for ten thousand entries. **It does not where the file has other tables than the memory's**, your application's or
-those of Lyntai for .NET, for that may give new numbers to rows that have no `INTEGER PRIMARY KEY`; nor while another process keeps it from writing. A few letters of what was forgotten may be left then, in no row
-and no index: run `VACUUM` yourself where that matters.
-
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
 dreams stay where they were and are not read. Such a file goes back and forth between the two. What this package keeps in it for itself, such as the record of a
 dream, other wordings to find an entry by and the places of what was deleted, stands apart under an `engine` of its own. That library neither sees it nor deletes
 it, so have what is to be gone forgotten here. **One that this package made is of no use to that
 library**: it lacks columns the library needs, so that it finds nothing there, and may do so without an error, and cannot write. The file takes no harm by it.
+
+### What is forgotten
+
+What you `forget` is overwritten, but SQLite leaves a copy behind where it had moved a row to another page, and a few letters may stay there, in no row and no
+index. So `close()` has SQLite write the whole file anew once something was forgotten in it. A file in which nothing was is not touched.
+
+- **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
+  second that `close()` waits, whoever next opens and closes the file does it.
+- **It takes as long as the file is large**, not as much as was forgotten: about a second for each 100 MB, on the thread that calls it. Until then others can read, and
+  their writes wait: they fail after five seconds.
+
+  | entries | file | `close()` |
+  |---|---|---|
+  | 10,000 | 10 MB | 0.15 s |
+  | 10,000 with vectors of 768 numbers | 49 MB | 0.4 to 0.8 s |
+  | 50,000 with vectors | 244 MB | 2 s |
+  | 110,000 with vectors | 540 MB | 3.5 to 8 s |
+
+- **You can choose the time.** `scrubOnClose: false` leaves it to you, and a function decides by the size, for a window that has to be gone at once:
+
+  ```js
+  const memory = openMemory('companion.db', { scrubOnClose: (bytes) => bytes < 100e6 })
+
+  // when nobody is waiting: at once if there is nothing to do, and false if another program was in the way
+  const done = await memory.scrub()
+  ```
+
+  Say so wherever you open the file, or another `close()` does it after all. You can also call `scrub` in a worker thread, or a process, that opens the same file: then
+  the application goes on reading, and only its writes wait. It wipes the `-wal` file too, so that after it nothing is left even while the file is open.
+- **There has to be room for two more of the file**, for the `-wal` beside it and for a copy. Up to 100 MB the copy is in memory. That of a larger file is in the system's
+  temporary folder until it is done, which on Windows is usually on drive C: set `TMP` to another, or `SQLITE_TMPDIR` on other systems, also by `process.env` before the call.
+- **`close()` leaves a file alone that has other tables than the memory's**, your application's or those of Lyntai for .NET. Call `scrub` there. It refuses, and names the
+  table, if one has rows without an `INTEGER PRIMARY KEY`, for they may get other numbers: if nothing goes by these, run `VACUUM` yourself.
 
 ## Thanks
 

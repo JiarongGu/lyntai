@@ -26,6 +26,9 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   place stays, `gone` by its `standing`: its times, its ties, and what was made of it. None of that is ever written over to be of the other; a reading that
   comes upon the place is told what stands there. No word of it may be left in the row, nor a digest. With it deleted, every way of reading tells what it told
   with it there, which `test/twice.test.ts` tries.
+- Of what was forgotten not a letter may be on any page of the file, once it has been opened and closed as usual, whatever became of the process that forgot it;
+  but where others have tables in it, or the application has said that it sees to it itself. What is still to be done for that is noted in the file, in the
+  transaction that deletes, and crossed out only when done. A file in which nothing was forgotten does not change by a byte.
 - Whatever is in the file and is no entry stands under the engine that `ownOf` names, so that a program that does not know it never sees it.
 - People write in Chinese as much as in English, and the index of pairs that finds it is another part of SQLite: what is tried in the one is tried in the other.
 - Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
@@ -368,26 +368,98 @@ test('no vector is made of what is deleted while vectors are made anew', async (
   file.close()
 })
 
-test('once the file is closed not a letter of what was forgotten is on any page of it', async (t) => {
-  const word = '鸵鸟药', things = ['大门几点关', '护照在书房抽屉里', '彩排改到下午'], tails = ['记得带伞', '早上再说一遍']
-  // rows grow as dreams and people speak of them, and are moved for it: how many there are decides which, and what is left where they were
-  for (let size = 36; size <= 60; size += 4) {
-    const path = fileIn(t), memory = memoryOf(t, {}, path)
-    for (let i = 0; i < size; i++) await say(memory, `第${i}句，${things[i % 3]}，${tails[i % 2]}。`, { scope: 'other' })
-    const [drops, lamp, cook] = await write(memory, `妹妹八点吃${word}，别忘了。`, '灯八点还亮着，记得关。', '周五奥托做饭，早上买菜。')
-    await memory.acceptDream(dreamt('before', entry(`周五：奥托做饭，妹妹吃${word}。`, [drops, cook])))
-    await memory.forget('me', (await fold(memory, dreamt('one', entry(`八点：吃${word}，还要关灯。`, [drops, lamp])))).entries)
-    memory.close()
-    const bytes = readFileSync(path)
-    assert.deepEqual(['鸵', '鸵鸟', '鸟药'].filter((left) => bytes.includes(Buffer.from(left))), [], `${size} before it`)
-  }
+const pieces = ['鸵', '鸵鸟', '鸟药']
+/** What is left of a word that was forgotten, in the file or the log beside it. */
+const leftIn = (path: string) => [path, `${path}-wal`].filter((p) => existsSync(p)).flatMap((p) => { const bytes = readFileSync(p); return pieces.filter((piece) => bytes.includes(piece)) })
+/** A memory in which it was told, by people and by dreams, and is forgotten. Rows grow as these speak of them, and are moved for it: `size` decides which. */
+async function forgotten(t: TestContext, path: string, size: number, options: MemoryOptions = {}) {
+  const memory = memoryOf(t, options, path), things = ['大门几点关', '护照在书房抽屉里', '彩排改到下午'], tails = ['记得带伞', '早上再说一遍']
+  for (let i = 0; i < size; i++) await say(memory, `第${i}句，${things[i % 3]}，${tails[i % 2]}。`, { scope: 'other' })
+  const [drops, lamp, cook] = await write(memory, '妹妹八点吃鸵鸟药，别忘了。', '灯八点还亮着，记得关。', '周五奥托做饭，早上买菜。')
+  await memory.acceptDream(dreamt('before', entry('周五：奥托做饭，妹妹吃鸵鸟药。', [drops, cook])))
+  await memory.forget('me', (await fold(memory, dreamt('one', entry('八点：吃鸵鸟药，还要关灯。', [drops, lamp])))).entries)
+  return memory
+}
+const touched = (path: string) => [statSync(path).mtimeMs, readFileSync(path).toString('latin1')]
 
-  // where the application has tables in it, their rows keep the numbers they have
-  const path = fileIn(t), file = new DatabaseSync(path)
-  file.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes VALUES ('one'), ('two'), ('three'); DELETE FROM notes WHERE text = 'one'")
-  const memory = memoryOf(t, {}, path)
-  assert.equal(await memory.forget('me', [await say(memory, 'The key is under the stone.')]), 1)
+test('once the file is closed not a letter of what was forgotten is on any page of it, then or the next time', async (t) => {
+  const seen = { left: 0, killed: 0 }
+  for (let size = 36; size <= 60; size += 4) {
+    const path = fileIn(t), memory = await forgotten(t, path, size), killed = `${path}.killed`, later = `${path}.later`
+    // as the file is where the process ends without closing it
+    for (const copy of [killed, later]) for (const end of ['', '-wal']) copyFileSync(path + end, copy + end)
+    memory.close()
+    assert.deepEqual(leftIn(path), [], `${size} before it`)
+    if (leftIn(killed).length > 0) seen.killed++
+    memoryOf(t, {}, killed).close()
+    assert.deepEqual(leftIn(killed), [], `${size} before it, and killed`)
+
+    // put off, by an application that has no time for it
+    memoryOf(t, { scrubOnClose: false }, later).close()
+    if (leftIn(later).length > 0) seen.left++
+    const sizes: number[] = [], put = memoryOf(t, { scrubOnClose: (bytes) => { sizes.push(bytes); return false } }, later)
+    put.close()
+    assert.deepEqual(sizes, [statSync(later).size])
+    memoryOf(t, {}, later).close()
+    assert.deepEqual(leftIn(later), [], `${size} before it, and put off`)
+    // and once that is done it is not done again
+    const before = touched(later)
+    memoryOf(t, { scrubOnClose: () => assert.fail('there is nothing to scrub') }, later).close()
+    assert.deepEqual(touched(later), before)
+  }
+  assert.ok(seen.left > 0 && seen.killed > 0, 'and without that something would have been left')
+})
+
+test('what was forgotten can be wiped while the file is open, and nobody has to wait long who closes it', async (t) => {
+  const path = fileIn(t), memory = await forgotten(t, path, 40, { scrubOnClose: false }), other = new DatabaseSync(path)
+  assert.ok(leftIn(path).length > 0)
+  assert.equal(await memory.scrub(), true)
+  assert.deepEqual(leftIn(path), [])
+  const before = touched(path)
+  assert.deepEqual([await memory.scrub(), touched(path)], [true, before], 'and with nothing forgotten since there is nothing to do')
+  await say(memory, 'The lamp is on.')
+
+  // whoever closes it while another is writing leaves it to the next
+  const second = memoryOf(t, {}, path), rows = () => ({ ...other.prepare('SELECT forgotten, scrubbed FROM lyntai_memory_scrub').get() })
+  await second.forget('me', [await say(second, '鸵鸟药在抽屉里。')])
+  other.exec('BEGIN IMMEDIATE')
+  const start = performance.now()
+  second.close()
+  assert.ok(performance.now() - start < 4000)
+  other.exec('ROLLBACK')
+  assert.ok(leftIn(path).length > 0)
+  // and what one forgets while another is about to scrub is not crossed out by that
+  const { scrubbed } = rows()
+  memoryOf(t, { scrubOnClose: () => { void memory.forget('me', 'other'); return true } }, path).close()
+  assert.deepEqual([Number(rows().forgotten) - Number(rows().scrubbed), Number(rows().scrubbed) > Number(scrubbed)], [1, true])
+  other.close()
   memory.close()
-  assert.deepEqual(file.prepare('SELECT rowid AS id, text FROM notes').all().map((row) => ({ ...row })), [{ id: 2, text: 'two' }, { id: 3, text: 'three' }])
+  memoryOf(t, {}, path).close()
+  assert.deepEqual(leftIn(path), [])
+  const all = memoryOf(t, {}, path)
+  assert.deepEqual(await texts(all), ['The lamp is on.', '周五奥托做饭，早上买菜。'])
+  all.close()
+})
+
+test('a file in which nothing was forgotten is not touched, nor are the rows that others have in it numbered anew', async (t) => {
+  const path = fileIn(t), file = new DatabaseSync(path), rows = (table: string) => file.prepare(`SELECT rowid AS id, text FROM ${table}`).all().map((row) => ({ ...row }))
+  const plain = memoryOf(t, {}, path)
+  await say(plain, 'The key is under the stone.')
+  await plain.forget('me', 'nowhere')
+  assert.equal(await plain.scrub(), true)
+  plain.close()
+  assert.deepEqual(file.prepare("SELECT name FROM sqlite_master WHERE name = 'lyntai_memory_scrub'").all(), [])
+
+  file.exec("CREATE TABLE lists (id INTEGER PRIMARY KEY, text TEXT); INSERT INTO lists VALUES (2, 'two'), (3, 'three')")
+  const memory = memoryOf(t, {}, path), forget = async () => assert.equal(await memory.forget('me', [await say(memory, 'The key is in the shed.')]), 1)
+  await forget()
+  assert.equal(await memory.scrub(), true)
+  file.exec("CREATE TABLE names (text TEXT PRIMARY KEY); INSERT INTO names VALUES ('one'), ('two'), ('three'); DELETE FROM names WHERE text = 'one'")
+  await forget()
+  await assert.rejects(memory.scrub(), /the rows of table 'names' have no INTEGER PRIMARY KEY/)
+  file.exec("CREATE TABLE notes (text TEXT); INSERT INTO notes (rowid, text) SELECT rowid, text FROM names")
+  memory.close()
+  const kept = [{ id: 2, text: 'two' }, { id: 3, text: 'three' }]
+  assert.deepEqual([rows('lists'), rows('names'), rows('notes')], [kept, kept, kept])
   file.close()
 })
