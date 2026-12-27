@@ -2,7 +2,7 @@
 
 import type { DerivedAs } from '../types.ts'
 import type { Channel } from './channels.ts'
-import { fusion, derivedFirst, type Ranking } from './ranking.ts'
+import { usualRanking, type FusionOptions, type Ranking } from './ranking.ts'
 import { everything, type Traversal } from './traversal.ts'
 
 /**
@@ -40,10 +40,11 @@ export interface Learning {
 
 /**
  * Search without learning or normal tie traversal. Rank by match and substitute originals for derived results.
- * Try another query to search further.
+ * Try another query to search further. Pass fusion options to change the ranking, for example
+ * `{ relevance: { words: 2 } }` to count words twice as much as meaning.
  */
-export const lookup = (): Lens => ({
-  channels: ({ name }) => name !== 'subjects', ranking: derivedFirst(fusion({ fresh: 0, near: 0 })), derived: 'sources', recallHops: 0, expandHops: 0, learns: { recall: false, expand: false },
+export const lookup = (options?: FusionOptions): Lens => ({
+  channels: ({ name }) => name !== 'subjects', ranking: usualRanking({ fresh: 0, near: 0, ...options }), derived: 'sources', recallHops: 0, expandHops: 0, learns: { recall: false, expand: false },
 })
 
 /**

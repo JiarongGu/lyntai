@@ -61,7 +61,9 @@ memory.close()
 
 ## Write a ranking
 
-A `Ranking` is a synchronous `(found: Candidate[], asked: { limit: number }) => Candidate[]`.
+A `Ranking` is a synchronous
+`(found: Candidate[], asked: { limit: number, channels?: string[] }) => Candidate[]`.
+`channels` names the channels configured in the memory.
 Return the original candidate objects in the desired order. You can omit weak ordinary
 matches. Let recall apply the page limit after ranking.
 
@@ -101,6 +103,7 @@ factories on this page from `lyntai`.
 - `fusion({ k: 60, relevance: 1, fresh: 1, near: 1, salience: 0, few: 0, floor: 0 })`
   combines ranks. Each signal contributes its weight divided by `k + place`.
   `relevance` counts channel ranks, `fresh` favors retained entries and `near` fewer hops.
+  Pass an object to [weigh channels separately](#count-words-more-than-meaning).
   `salience` favors novelty and `few` fewer ties. Both hurt in the original measurements.
 - `product({ hop: 0.5, salience: 0, floor: 0.02 })` multiplies relevance by retention,
   a novelty factor and `hop` raised to the number of hops.
@@ -115,6 +118,41 @@ direct ordinary matches can keep half the page (rounded down). At limit 1 a dire
 ordinary match beats an unmatched authoritative entry. `reserve: 0` excludes authoritative
 items from the page. `Infinity` lets them take the whole page. To get every current rule,
 use `memory.entries({ taskKey, validity: 'current', where: e => e.grade === 'authoritative' })`.
+
+### Count words more than meaning
+
+People who search for something they once said often remember its exact words. By default an
+entry that is somewhat alike in both words and meaning can rank above one that holds the words.
+`lookup(options)` accepts the options of `fusion`, so you can weigh the channels.
+
+```js
+import { lookup, openMemory } from 'lyntai'
+
+// Stand-in vectors: only the last two are about a car.
+const embedder = {
+  model: 'demo-v1',
+  embed: async texts => texts.map(text => [/car|vehicle/i.test(text) ? 1 : 0, 0.1]),
+}
+const memory = openMemory(':memory:', {
+  embedder,
+  lenses: { exact: lookup({ relevance: { words: 2 } }) },
+})
+const here = { taskKey: 'home', scope: 'notes' }
+for (const content of ['Blue, blue.', 'The car is blue, and much more is said of it here.', 'A car.']) {
+  await memory.remember({ ...here, content })
+}
+const query = { taskKey: 'home', query: 'blue vehicle' }
+const even = await memory.recall({ ...query, lens: 'lookup' })
+const exact = await memory.recall({ ...query, lens: 'exact' })
+console.log(even.items[0].headline) // The car is blue, and much more is said of it here.
+console.log(exact.items[0].headline) // Blue, blue.
+memory.close()
+```
+
+Use `lenses: { lookup: lookup({ relevance: { words: 2 } }) }` to change every lookup, or
+`ranking: usualRanking({ relevance: { words: 2 } })` for ordinary recall and `wander`. Channels
+that you don't name count 1. A search fails if you weigh a channel that the memory doesn't have.
+A lower `k` gives the first places more say. **Nothing here is a recommended value.** Try your own searches.
 
 ## Configure an archive or a project
 
@@ -182,7 +220,7 @@ a query vector, `leads: true` to promote hits or `most` to cap the initial windo
 A `Lens` can override `channels` (a predicate on each channel), `ranking`, `traversal`,
 `derived`, `recallHops`, `expandHops` and `learns`. Omitted policies inherit the memory
 settings. A lens can only reduce learning. Both built-ins skip `subjects` and start with
-zero recall hops. `lookup()` uses `usualRanking({ fresh: 0, near: 0 })`, substitutes
+zero recall hops. `lookup(options)` uses `usualRanking({ fresh: 0, near: 0, ...options })`, substitutes
 originals, disables learning and sets `expandHops` to 0. Opening a derived entry
 can still [show its direct sources](api.md#expand-and-walk). `wander()` uses `everything()`
 and allows learning on chosen opens only.

@@ -760,7 +760,7 @@ export class Memory {
     originals.load(admitted.map((c) => c.entry as Node))
     const stands = admitted.filter((c) => !c.entry.derived || originals.of(c.entry as Node) !== undefined)
     for (const c of stands) c.madeOf = derived.get(c.entry.id)?.map((s) => s.node.id) ?? []
-    const ranked = (name === undefined ? lens.ranking ?? this.#parts.ranking : this.#options.rankings![name]!)(stands, { limit }) as Found[]
+    const ranked = (name === undefined ? lens.ranking ?? this.#parts.ranking : this.#options.rankings![name]!)(stands, { limit, channels: this.#parts.channels.map((c) => c.name) }) as Found[]
     const leading = channels.filter((c) => c.leads).flatMap(({ name }) => ranked.filter((c) => c.places[name] !== undefined).sort((a, b) => a.places[name]! - b.places[name]!))
     const order = [...new Set([...leading, ...ranked])], isExact = (c: Found) => c.entry.grade === 'authoritative', kept = new Set(order)
     return {

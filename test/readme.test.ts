@@ -115,6 +115,8 @@ test('README and guide examples run independently and give the documented result
     await pinned.amend(1, { taskKey: query.taskKey, grade: 'authoritative' })
     assert.equal((await pinned.recall({ ...query, lens: 'lookup' })).items.at(-1)?.id, 1)
   } finally { plain.close(); pinned.close() }
+  const weighed = await run('relevance: { words: 2 }', 'even, exact')
+  assert.deepEqual([weighed.even, weighed.exact].map((page) => page.items[0].headline), ['The car is blue, and much more is said of it here.', 'Blue, blue.'])
   const policies = await run('identifiers()', 'decision, later')
   assert.equal(policies.decision.items[0].headline, 'D123 sets the fee.')
   assert.deepEqual(policies.later.map((item: MemoryItem) => item.retrievability), [1, 0.5])

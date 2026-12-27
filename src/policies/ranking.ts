@@ -24,15 +24,18 @@ export interface Candidate {
 
 /**
  * Return the candidate objects in the desired order. You can drop weak matches. Authoritative entries have
- * separate slots and can still appear.
+ * separate slots and can still appear. `channels` lists the channels configured in the memory.
  */
-export type Ranking = (found: Candidate[], asked: { limit: number }) => Candidate[]
+export type Ranking = (found: Candidate[], asked: { limit: number; channels?: string[] }) => Candidate[]
 
 export interface FusionOptions {
   /** Rank offset. Larger values favor agreement between signals. Defaults to 60. */
   k?: number
-  /** Weight for each channel rank. Defaults to 1. Use 0 to disable. */
-  relevance?: number
+  /**
+   * Weight for each channel rank. Defaults to 1. Use 0 to disable. Pass an object to weigh channels by name, for
+   * example `{ words: 2 }`. A channel that it doesn't name counts 1.
+   */
+  relevance?: number | Record<string, number>
   /** Retention weight. Defaults to 1. */
   fresh?: number
   /** Weight for fewer hops. Defaults to 1. */
@@ -50,16 +53,19 @@ export interface FusionOptions {
 
 /** Combine signals by reciprocal rank. Each votes by position so different raw scales can be combined. */
 export function fusion({ k = 60, relevance = 1, fresh = 1, near = 1, salience = 0, few = 0, floor = 0 }: FusionOptions = {}): Ranking {
-  if ([relevance, fresh, near, salience, few].some((weight) => !(weight >= 0)) || !(k > 0)) throw new RangeError('what a signal counts for is a number from 0 up, and k is above 0')
+  const each = typeof relevance === 'number' ? {} : relevance, usual = typeof relevance === 'number' ? relevance : 1, weightOf = (channel: string) => (Object.hasOwn(each, channel) ? each[channel]! : usual)
+  if ([usual, ...Object.values(each), fresh, near, salience, few].some((weight) => !(weight >= 0)) || !(k > 0)) throw new RangeError('what a signal counts for is a number from 0 up, and k is above 0')
   isShare(floor)
-  return (found) => {
+  return (found, asked) => {
+    const missing = asked?.channels && Object.keys(each).find((name) => !asked.channels!.includes(name))
+    if (missing !== undefined) throw new RangeError(`relevance: there is no channel '${missing}'`)
     const by = (weight: number, value: (c: Candidate) => number) => {
       const places = weight > 0 ? placesOf(found.map(value)) : undefined
       return (i: number) => (places ? weight / (k + places[i]!) : 0)
     }
     const matched = found.some((c) => Object.keys(c.places).length > 0)
-    const [match, freshness, nearness, unusual, unconnected] = [by(matched ? 0 : relevance, (c) => -c.relevance), by(fresh, (c) => -c.retrievability), by(near, (c) => c.hop), by(salience, (c) => -c.salience), by(few, (c) => c.degree)]
-    const votes = (c: Candidate) => Object.values(c.places).reduce((sum, place) => sum + relevance / (k + place), 0)
+    const [match, freshness, nearness, unusual, unconnected] = [by(matched ? 0 : usual, (c) => -c.relevance), by(fresh, (c) => -c.retrievability), by(near, (c) => c.hop), by(salience, (c) => -c.salience), by(few, (c) => c.degree)]
+    const votes = (c: Candidate) => Object.entries(c.places).reduce((sum, [channel, place]) => sum + weightOf(channel) / (k + place), 0)
     return inOrder(found, (c, i) => votes(c) + match(i) + freshness(i) + nearness(i) + unusual(i) + unconnected(i), floor)
   }
 }

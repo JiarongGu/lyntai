@@ -56,6 +56,21 @@ test('what comes first is for the ranking to say, for all recalls or for one by 
   assert.throws(() => fusion({ fresh: -1 }), /a number from 0 up/)
 })
 
+test('fusion weighs channels separately, in a lens or in a named ranking', async (t) => {
+  const fill = async (options: MemoryOptions) => {
+    const memory = memoryOf(t, { embedder, linking: [], ...options })
+    // the first matches by words alone, the second a little by both, the third by meaning alone
+    for (const content of ['Blue, blue.', 'The automobile is blue, and much else is said of it here.', 'A car.']) await memory.remember({ ...home, content })
+    return async (more: object = {}) => ids((await memory.recall({ taskKey: 'me', query: 'blue vehicle', lens: 'lookup', ...more })).items)
+  }
+  const usual = await fill({ lenses: { words: lookup({ relevance: { words: 2 } }) }, rankings: { words: fusion({ fresh: 0, near: 0, relevance: { words: 2, meaning: 1 } }), meaning: fusion({ fresh: 0, near: 0, relevance: { words: 0 } }), all: fusion({ fresh: 0, near: 0, relevance: 2 }) } })
+  assert.deepEqual([(await usual())[0], (await usual({ lens: 'words' }))[0], (await usual({ ranking: 'words' }))[0], (await usual({ ranking: 'meaning' })), (await usual({ ranking: 'all' }))[0]], [2, 1, 1, [3, 2, 1], 2])
+  assert.equal((await (await fill({ lenses: { lookup: lookup({ relevance: { words: 2 } }) } }))())[0], 1, 'replacing the lens changes every lookup')
+  await assert.rejects((await fill({ lenses: { lookup: lookup({ relevance: { word: 2 } }) } }))(), /relevance: there is no channel 'word'/)
+  assert.deepEqual(await (await fill({ lenses: { lookup: lookup({ relevance: { meaning: 2 } }) } }))({ channels: ['words'] }), [1, 2], 'a weight for a configured channel is fine when this recall skips it')
+  for (const relevance of [-1, { words: -1 }, { words: NaN }]) assert.throws(() => fusion({ relevance }), /a number from 0 up/)
+})
+
 test('a ranking can be told from where on what it holds weak is not worth a place', async (t) => {
   const told = async (ranking: Ranking) => {
     const memory = memoryOf(t, { ranking })
