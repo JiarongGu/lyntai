@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn, wholeWord } from '../search-terms.ts'
-import { dreamt, upgrade } from './upgrade.ts'
+import { dreamt, putAway, stoodFor, upgrade } from './upgrade.ts'
 
 /**
  * Where a row stands: an entry that every recall may tell when there is nothing here, or one that is kept apart, `beside`. A `cue` is another wording that finds an entry
@@ -220,11 +220,16 @@ function standIn(database: DatabaseSync, missing: string[], lacking: { table: st
   database.exec('PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = OFF')
   for (const made of missing) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
   for (const [table, columns] of Map.groupBy(lacking, (c) => c.table)) {
-    // before there were kinds there were no dreams
-    const derived = columns.some((c) => c.column === 'entry_kind') ? 'NULL' : `CASE WHEN ${dreamt('n')} THEN 1 END`
-    database.exec(`CREATE TEMP VIEW ${table} AS SELECT n.*, ${columns.map(({ column, type }) => `${column === 'derived' ? derived : /DEFAULT (.+)$/.exec(type)?.[1] ?? 'NULL'} AS ${column}`).join(', ')} FROM main.${table} n`)
+    // before there were kinds there were no dreams; and what these had put away holds, as it does once the file is brought up to date
+    const isPut = table === 'lyntai_memory_node' && isPlaced(database), derived = columns.some((c) => c.column === 'entry_kind') ? 'NULL' : `CASE WHEN ${dreamt('n')}${isPut ? ` OR ${stoodFor('n')}` : ''} THEN 1 END`
+    const held = database.prepare(`SELECT name FROM pragma_table_info('${table}', 'main')`).all().map(({ name }) => (isPut && /^superseded_(by|at)$/.test(String(name)) ? `CASE WHEN ${putAway('n')} THEN NULL ELSE n.${name} END AS ${name}` : `n.${name}`))
+    database.exec(`CREATE TEMP VIEW ${table} AS SELECT ${held.join(', ')}, ${columns.map(({ column, type }) => `${column === 'derived' ? derived : /DEFAULT (.+)$/.exec(type)?.[1] ?? 'NULL'} AS ${column}`).join(', ')} FROM main.${table} n`)
   }
 }
+
+/** Whether a dream had put one entry in the place of others. */
+const isPlaced = (database: DatabaseSync): boolean => database.prepare("SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'lyntai_memory_claim'").get() !== undefined
+  && database.prepare("SELECT 1 FROM main.lyntai_memory_claim WHERE what = 'placed' LIMIT 1").get() !== undefined
 
 /** Gives SQLite what the reading needs of it and it does not have. */
 function teach(database: DatabaseSync): void {

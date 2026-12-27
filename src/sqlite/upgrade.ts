@@ -2,12 +2,28 @@
 // lacks. Nothing that anybody said is lost by it. All of this can go once no such file is left.
 //
 // They kept the record of a dream as a row of its own, wrote into the metadata of what a dream made what the memory had to know of it, and could put one entry in the
-// place of others. Of an entry whose words had been deleted for that, a row without words had stayed.
+// place of others. Of an entry whose words had been deleted for that, a row without words had stayed. No dream puts away today what somebody said: where the words are there they hold
+// again, and what had stood in their place stands on them, as all does that a dream makes. Where words are gone it is all there is of them, and has become an entry like any other. And
+// where somebody has replaced or ended since what stood in their place, that was said of them as well, and they stay history.
 
 import type { DatabaseSync } from 'node:sqlite'
 
-/** What a dream wrote that stands on what it was made of. What had taken the place of others has their kind, and has become an entry like any other. */
+/** What a dream wrote that stands on what it was made of. */
 export const dreamt = (row: string): string => `${row}.entry_kind IN ('dream', 'dream-note')`
+const placed = "main.lyntai_memory_claim c WHERE c.what = 'placed'", isLost = "(o.id IS NULL OR o.standing = 'gone')"
+/** That an entry holds, or was put away itself, in the end for one that does. */
+const holds = (id: string): string => `EXISTS (WITH RECURSIVE up(id, successor) AS (
+    SELECT s.id, s.superseded_by FROM main.lyntai_memory_node s WHERE s.id = ${id} AND COALESCE(s.ended_reason, s.valid_to) IS NULL
+    UNION SELECT s.id, s.superseded_by FROM up JOIN ${placed.replace(' WHERE ', ' ON ')} AND c.about = up.id AND c.successor = up.successor
+      JOIN main.lyntai_memory_node s ON s.id = up.successor WHERE COALESCE(s.ended_reason, s.valid_to) IS NULL)
+  SELECT 1 FROM up WHERE successor IS NULL)`
+/** That a dream had put it away, for one that holds, and its words are there. */
+export const putAway = (row: string): string => `(${row}.superseded_by IS NOT NULL AND COALESCE(${row}.standing, '') <> 'gone' AND EXISTS (SELECT 1 FROM ${placed} AND c.about = ${row}.id AND c.successor = ${row}.superseded_by)
+  AND ${holds(`${row}.superseded_by`)})`
+/** That it had stood in the place of others and holds, and none of the words it was made of are gone. */
+export const stoodFor = (row: string): string => `(EXISTS (SELECT 1 FROM ${placed} AND c.successor = ${row}.id) AND ${holds(`${row}.id`)}
+  AND NOT EXISTS (SELECT 1 FROM (SELECT c.about AS id FROM ${placed} AND c.successor = ${row}.id UNION SELECT value FROM json_each(json_extract(${row}.metadata, '$."dream.holds"'))) h
+    LEFT JOIN main.lyntai_memory_node o ON o.id = h.id WHERE ${isLost}))`
 
 /** What the metadata of an entry held for the memory alone. */
 const inner = ['dream.what', 'dream.holds', 'dream.through', 'dream.heard', 'dream.own', 'dream.out', 'dream.again', 'dream.anew', 'dream.kept', 'dream.said', 'dream.unsure', 'from.over']
@@ -17,6 +33,12 @@ export function upgrade(database: DatabaseSync): void {
   const has = (table: string) => all(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = '${table}'`).length > 0
 
   database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${dreamt('n')}`)
+  if (has('lyntai_memory_claim')) {
+    database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${stoodFor('n')}`)
+    // first all of them are found, for one that is put back changes how another stands
+    const back = all(`SELECT n.id FROM lyntai_memory_node n WHERE ${putAway('n')}`).map((row) => Number(row.id))
+    database.exec(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL WHERE id IN (SELECT value FROM json_each('${JSON.stringify(back)}'))`)
+  }
 
   // what had ended by the time something was written from it is no news to that
   const seen = database.prepare("UPDATE lyntai_memory_edge SET seen = ? WHERE from_id = ? AND to_id = ? AND kind = 'comes-from'")

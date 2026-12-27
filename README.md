@@ -196,7 +196,7 @@ Dreams, stories and the rest use nothing that you do not have. What they stand o
 
 - **`change((change) => …)`** makes several changes whole or not at all, and asks the models afterwards.
 - **`derived: true`** on a write says that it was made out of the entries it is `from`, by a model, say, and is nobody's word. The memory sees to the rest: it is told before these where both are
-  found, and `lookup` tells these in its place; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of.
+  found, and `lookup` tells these in its place; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of. That can be another that was derived, but none of those it was made of: what somebody said is not put away for it.
 - **`note` and `notes`** keep what your part has to know, such as how far it has read, in the same file.
 - **`entries`, `ties`, `recall` with `channels: ['words']`** read without asking a model. `whenOf(entry)` is when it was said, `dayOf` the day of that as it stands in `days`, and `inTime` puts entries in that order.
 
@@ -237,8 +237,9 @@ A dream reads what was written since the last one of its `direction`, each entry
 time, a `topic` that sums up, a `merge` of what was said twice) and links between two.
 
 - **What it writes stands in the same memory.** `wander`, and a recall without a lens, tell it before what it was made from, and it opens with that. A link is a tie that `wander` follows, with what the dream saw in `reach.note`.
-- **`lookup` hands out the originals.** What a dream wrote only says where they are: they stand in its place, and `reach.from` is the one an entry was found by, unless it was found sooner by itself. The dream's own words come when there are no originals to give: they were deleted by `fold`, are in
-  another scope than you ask for, or are of a kind kept `apart`; or when you ask for its `kind`, or made it `authoritative`. Originals that `where` hides are there all the same, so then nothing is told.
+- **`lookup` hands out the originals.** It looks through what dreams wrote and what was said alike; but what a dream wrote only says where its originals are. They stand in its place, those first that answer best themselves, and `reach.from` is the one an entry was found by, unless it was found
+  sooner by itself. The dream's own words come when there are no originals to give: they were deleted by `fold`, are in another scope than you ask for, or are of a kind kept `apart`; or when you ask for its `kind`, or made it `authoritative`.
+- **What `where` hides is not told in a dream's words either**, by `lookup`: of a dream made from it you get those of the others that you may see, and never the dream.
 - **`derived` says otherwise for one recall**, or for a lens of yours: `'itself'` tells what dreams wrote by `lookup` as well, `'sources'` hands out originals by any way of reading, and `'nothing'` finds as if nothing had been written by them.
 - **It never changes what somebody said.** It may better an entry of an earlier dream, or say that one was wrong.
 - **How strictly it is checked is a setting.** `check: 'soft'`, the usual: what contradicts its sources, or says of one thing what they say of another, is left out; a detail may be missing. `'strict'` goes claim by claim, and leaves out a merge that loses what any of its
@@ -365,7 +366,8 @@ differently now:
 | `ask` of `openMemory` | `annotate: subjectsBy(ask)` |
 | `fades`, `weight` | `forgetting: paced(powerLaw(), …)`, a `ranking` of yours |
 | `ranking: 'words'`, `'meaning'`, `'model'`, `wanderFrom` | gone: a `ranking` is a function, `verify` is the place for a model that looks, and `wander` starts where it did at first |
-| corrections by a dream, `originals: 'replace'` | gone: a dream changes nothing that somebody said. What was corrected or replaced so stays as it is, and what stood in the place of others is an entry like any other. `fold` deletes what a dream made one of |
+| corrections by a dream | gone: a dream changes nothing that somebody said. What was corrected so stays as it is |
+| `originals: 'replace'` | gone, for the same reason. What it had put away holds again where its words are there, and what stood in its place is told as any dream is. Where words had been deleted, that is all there is of them, and is an entry like any other; and what somebody has replaced since stays history, with all it was made of. `fold` deletes what a dream made one of |
 | `scrubOnClose` | gone: `close()` never writes the file anew; call `scrub()` |
 
 ## Beside the .NET library
@@ -377,7 +379,10 @@ everything; cutting a long text into entries, and a bound on how long one may be
 Of its dreams this is the seventh, with the ways to check it. Not here: the earlier recipes; several whole dreams side by side of which one is read (give each a `direction`, and choose by `where`); a page of `wander` that opens with what `lookup` finds first (a `ranking` of yours).
 
 What was measured there, in December 2026, each against the originals of its own run. Dreams helped most where a reader was handed one page or one reading, and little where it could search on by itself; in one memory in daily use they broke even or fell a little short. More was right, and more was made up. None of it was read
-with this package, so ask your own questions both ways, with `derived: 'nothing'` and without, before you rely on it. And in all of it the page held what the dreams wrote, by `lookup` as well: how much they help there now that it hands out the originals, nobody has measured.
+with this package, so ask your own questions both ways, with `derived: 'nothing'` and without, before you rely on it.
+
+**In all of it the page held what the dreams wrote, by `lookup` as well.** Now it hands out the originals, so the 282 that became 347 below says nothing of how much dreams help it today, and that was not measured again. Others have measured a way much like it, on other data and with one thing drawn from each turn: in
+[LongMemEval](https://arxiv.org/abs/2410.10813) (table 3, single turns) 69.2 % of what was wanted was among the first ten when only the words themselves were looked through, 78.4 % when facts drawn from them were as well, and 65.4 % by the facts alone. What was handed out was the words each time.
 
 | who dreamt, who read, and what was counted | from the originals | with dreams |
 |---|---|---|

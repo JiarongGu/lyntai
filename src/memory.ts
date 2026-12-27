@@ -401,6 +401,11 @@ export class Memory {
     const replaced = [...new Set(write.supersedes)], from = [...new Set(write.from)]
     if (derived && from.length === 0) throw new TypeError('what is derived says from which entries it is')
     const start = startOf(write, now, this.#store.get(replaced)), sources = from.map((id) => this.#own(id, taskKey))
+    if (derived && replaced.length > 0) {
+      // it is told for as long as these hold: over, they would be gone, and it with them
+      const back = new Originals(this.#store, () => false), made = new Set([...from, ...sources.filter((n) => n.derived).flatMap((n) => back.of(n)!.map((o) => o.node.id))]), own = replaced.find((id) => made.has(id))
+      if (own !== undefined) throw new RangeError(`what is derived is made of entry ${own}, and cannot replace it; both can stand, or name in \`from\` what that one was made of itself`)
+    }
     const identity = { taskKey, scope, content, kind, occurrence: occurrenceOf(write) }, same = this.#store.inWords(identity), held = same.find((n) => overlaps(n.validity, start, validTo))
     if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
     // what stands apart, or is made of what is there, buries nothing that was known, and is tied to nothing by itself
@@ -557,11 +562,11 @@ export class Memory {
   /** What the way of reading finds, put in order; what is authoritative apart, for it has places of its own. */
   #ordered({ taskKey, scope, kind, where, validity = 'current', limit = defaultLimit, ranking: name, derived: asked }: MemoryQuery, lens: Lens, { said, vector, channels, prepared }: Prepared, now: Date) {
     const as = asked ?? lens.derived ?? 'itself', here = this.#here(now), wanted = limit * candidatesPerItem, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
-    const isHere = (n: Node): boolean => admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind)
-    const reads = (n: Node): boolean => {
-      if (!judged.has(n.id)) judged.set(n.id, isHere(n) && isWanted(where, n))
+    const wants = (n: Node): boolean => {
+      if (!judged.has(n.id)) judged.set(n.id, isWanted(where, n))
       return judged.get(n.id)!
     }
+    const reads = (n: Node): boolean => admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind) && wants(n)
     const originals = new Originals(this.#store, (sources) => validity !== 'history' && this.#isLoose(sources, now))
     /** What is told where an entry is found: that one, or in its place what it was made of. That `where` hides the one it was found by bars no way to these. */
     const tells = (n: Node): Told[] => {
@@ -569,9 +574,9 @@ export class Memory {
       if (!n.derived || as === 'itself') return own
       const made = as === 'sources' && admits(validity, n.validity, now) ? originals.of(n) : undefined
       if (!made) return []
-      const here = made.filter(({ node }) => (scope === undefined || node.scope === scope) && isHere(node)), told = here.filter(({ node }) => reads(node))
-      // what must not be forgotten is told itself, whoever made it
-      return here.length === 0 ? own : n.grade === 'authoritative' ? [...own, ...told] : told
+      const told = made.filter(({ node }) => (scope === undefined || node.scope === scope) && reads(node))
+      // it speaks for its sources where none can be told here, and as well where it must not be forgotten; but not of one that is hidden
+      return (told.length === 0 || n.grade === 'authoritative') && made.every(({ node }) => wants(node)) ? [...own, ...told] : told
     }
     const tellsItself = (n: Node): boolean => tells(n).some((o) => o.node.id === n.id)
     const load = (ids: number[]): Node[] => {
@@ -583,27 +588,33 @@ export class Memory {
 
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
+      const find = (limit: number): { id: number; relevance?: number }[] => {
+        try {
+          return channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit, prepared: prepared.get(channel), store: this.#store })
+        } catch (error) {
+          this.#tell(error, 'find')
+          return []
+        }
+      }
       let hits: { id: number; relevance?: number }[] = [], nodes: Node[] = []
       // it is read further for as long as entries that are not to be told fill the places of those that are
       for (let window = most; ; window *= 4) {
-        try {
-          hits = channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit: window, prepared: prepared.get(channel), store: this.#store })
-        } catch (error) {
-          this.#tell(error, 'find')
-          hits = []
-        }
+        hits = find(window)
         nodes = load(hits.map((h) => h.id))
         if (as === 'sources') originals.load(nodes)
         const others = nodes.filter((n) => n.grade !== 'authoritative')
         if (others.length < window || new Set(others.flatMap((n) => tells(n).map((o) => o.node.id))).size >= most) break
       }
-      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), at = new Map(nodes.map((n, i) => [n.id, i])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Reach }>()
-      // each stands where it was found first, by itself or by what was made of it; of what one was made of, those come first that match themselves
-      for (const by of nodes) {
-        let after = 0
-        for (const { node, way } of tells(by).sort((a, b) => (at.get(a.node.id) ?? at.size) - (at.get(b.node.id) ?? at.size))) {
-          if (!told.has(node.id)) told.set(node.id, { node, by, after: after++, reach: way && { ...way, origin: by.id, kind: 'comes-from', weight: 1 } })
-        }
+      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Reach }>(), groups = nodes.map((by) => ({ by, all: tells(by) }))
+      let at = new Map(hits.map((h, i) => [h.id, i]))
+      // the sources of one entry stand by how well each answers itself, however far down that is
+      if (groups.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity).map((h, i) => [h.id, i]))
+      const own = ({ node }: Told): number => at.get(node.id) ?? Infinity
+      // each stands where it was found first, by itself or by what was made of it
+      for (const { by, all } of groups) {
+        const left = all.filter(({ node }) => !told.has(node.id))
+        // those that do not match themselves at all are alike
+        for (const o of left) told.set(o.node.id, { node: o.node, by, after: left.filter((other) => own(other) < own(o)).length, reach: o.way && { ...o.way, origin: by.id, kind: 'comes-from', weight: 1 } })
       }
       const rows = [...told.values()].slice(0, Math.max(most, 0) * 2)
       for (const { node, by, reach } of rows) {

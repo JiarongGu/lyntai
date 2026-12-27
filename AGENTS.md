@@ -30,7 +30,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 
 ## What has to stay so
 
-- Nobody's words are changed or lost but by whoever wrote them, or by `forget`. What is made of others is `derived`: it says from which entries it is, is told only while these are as they were, and goes when one of
+- Nobody's words are changed or lost but by whoever wrote them, or by `forget`. What is made of others is `derived`: it says from which entries it is, puts none of them away, is told only while these are as they were, and goes when one of
   them is forgotten. The core sees to that for all, whoever made it.
 - An entry goes on changing after something was read of it. So whoever writes later than it read says which `revision` it saw, within one `change`.
 - What an application writes is never taken for something the memory noted: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`.

@@ -1,4 +1,5 @@
-// Files that earlier versions of the package wrote, as SQL in `files/`: `first.sql` by the one that had the core alone, `main.sql` by the last one before this, and `middle.sql` by one between them. All of it is made up.
+// Files that earlier versions of the package wrote, as SQL in `files/`: `first.sql` by the one that had the core alone, `main.sql` by the last one before this, and `middle.sql` by one between them. In `replaced.sql`, by the last
+// one, a dream had put what it wrote in the place of others. All of it is made up.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -83,8 +84,31 @@ test('what dreams made in it is told as it was, and can be taken back', async (t
   }
 })
 
+test('what a dream had put away holds again where its words are there, and what stood in its place leads to it', async (t) => {
+  const read = async (memory: Memory) => {
+    const all = await inWords(memory), made = all.get('Caffeine keeps her up 咖啡因让人失眠.')!, tea = all.get('Mei drank tea at ten.')!, awake = all.get('小梅躺着睡不着。')!, legumes = all.get('Legumes 豆类: loose soil, no frost.')!, soil = all.get('豆子要松土。')!
+    const found = async (query: string, lens?: string) => ids((await memory.recall({ taskKey: 'me', query, lens })).items)
+    assert.deepEqual([made.derived, made.from, made.changed, awake.validity], [true, [tea.id, awake.id], undefined, undefined])
+    for (const query of ['caffeine', '咖啡因 失眠']) assert.deepEqual([await found(query, 'lookup'), (await found(query, 'wander'))[0]], [[awake.id, tea.id], made.id])
+    // of one of the other two the words are gone: what stands in its place is all there is of them, and the other says its own
+    assert.deepEqual([legumes.derived, soil.validity, await found('legumes', 'lookup'), await found('松土', 'lookup')], [undefined, undefined, [legumes.id], [soil.id]])
+    // what somebody has replaced since does not come back with it
+    const before = await inWords(memory, 'history'), nine = ['The fee is nine.', '费用是九块。', 'Charge: nine 九块钱.']
+    assert.deepEqual([nine.map((text) => [all.has(text), before.has(text)]), await found('九块', 'lookup'), all.get('It costs ten now.')!.earlier?.length], [nine.map(() => [false, true]), [], 3])
+    // and where one was put away for another, all that was said at the bottom of it holds
+    const bottom = ['He planted a tree.', '小鹿天天吃。', 'Otto likes fruit.'].map((text) => all.get(text)!.id)
+    assert.deepEqual([all.get('Orchard 果园 in full.')!.derived, all.get('Otto, orchard 果园.')!.derived, (await found('orchard', 'lookup')).sort(), (await found('果园', 'lookup')).sort()], [true, true, [...bottom].sort(), [...bottom].sort()])
+    return [made, tea, awake, legumes] as const
+  }
+  const path = fileOf(t, 'replaced'), now = () => new Date(Date.UTC(2026, 5, 1)), old = memoryOf(t, { now }, alone(fileOf(t, 'replaced')))
+  await read(old)
+  const memory = memoryOf(t, { now }, path), [made, tea, awake, legumes] = await read(memory), dreams = dreaming(memory, { ask: async () => '{"changes": []}' })
+  assert.equal(await dreams.undo(dreamOf(made)!.id, { taskKey: 'me' }), true)
+  assert.deepEqual(ids(await memory.entries({ taskKey: 'me', ids: [made.id, tea.id, awake.id, legumes.id] })), [tea.id, awake.id, legumes.id], 'taken back, it is gone, and what they had said is there')
+})
+
 test('opened once it is brought up to date for good, and opened for reading alone it tells the same and does not change by a byte', async (t) => {
-  for (const [name, options] of [['first', {}], ['middle', { embedder, threadKey: 'thread' }], ['main', { embedder, threadKey: 'thread' }]] as [string, MemoryOptions][]) {
+  for (const [name, options] of [['first', {}], ['middle', { embedder, threadKey: 'thread' }], ['main', { embedder, threadKey: 'thread' }], ['replaced', {}]] as [string, MemoryOptions][]) {
     const [path, other] = [fileOf(t, name), fileOf(t, name)], now = () => new Date(Date.UTC(2026, 5, 1)), learning = { recall: false, expand: false }, bytes = readFileSync(path)
     for (let time = 0; time < 2; time++) openMemory(other, options).close()
     const old = openMemory(alone(path), { ...options, now }), brought = openMemory(other, { ...options, now, learning })

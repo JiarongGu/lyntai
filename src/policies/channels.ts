@@ -27,6 +27,7 @@ export interface Asked {
   vector?: Float32Array
   model?: string
   among: Among
+  /** `Infinity` for all it finds: where it has to be told which of a few answers best, however far down they are. */
   limit: number
   prepared?: unknown
   store: MemoryStore

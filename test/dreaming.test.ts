@@ -51,7 +51,7 @@ test('a dream hands back what it made of several entries, and nothing is written
   const [first] = await find(memory, 'Mei tea flight')
   assert.deepEqual([first?.id, first?.from, dreamOf(first!)], [entries[0], [flight, tea], { id: 1, direction: 'default', form: 'topic', reason: 'she lies awake' }])
   // by day lookup hands out what was said, found through it, and wander follows what it saw and says it
-  assert.deepEqual((await lookup(memory, 'costs')).map((i) => [i.id, i.reach?.from]), [[flight, entries[0]], [tea, entries[0]]])
+  assert.deepEqual((await lookup(memory, 'costs')).map((i) => [i.id, i.reach?.from]), [[tea, entries[0]], [flight, entries[0]]])
   assert.equal((await memory.expand(flight!, { lens: 'wander', kinds: ['reminds-of'] })).items[1]?.reach?.note, 'Both are about getting to the island.')
   assert.equal((await dreams.dream({ taskKey: 'me' })).read.length, 0)
   await assert.rejects(dreams.accept(dream), /accepted before/)

@@ -12,7 +12,7 @@ function sorting(memory: Memory, { kinds, ask }: { kinds: Record<string, string>
   async function sort(taskKey: string, id: number): Promise<number[]> {
     const [said] = await memory.entries({ taskKey, ids: [id] })
     if (!said) return []
-    const before = (await memory.recall({ taskKey, query: said.content!, lens: 'lookup', detail: 'full', where: (e) => e.kind !== undefined && e.kind in kinds })).items
+    const before = (await memory.recall({ taskKey, query: said.content!, lens: 'lookup', derived: 'itself', detail: 'full', where: (e) => e.kind !== undefined && e.kind in kinds })).items
     const { keep } = JSON.parse(await ask({ system: `Kinds: ${JSON.stringify(kinds)}`, user: JSON.stringify({ said: said.content, before: before.map((b) => ({ id: b.id, text: b.content })) }) })) as { keep: { kind: string; text: string; instead?: number }[] }
     return memory.change((change) => {
       // the words may have gone, or be somebody else's, while the model was thinking
