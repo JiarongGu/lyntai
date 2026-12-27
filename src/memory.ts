@@ -85,12 +85,15 @@ export interface Changes {
   link(from: number, to: number, how: Omit<MemoryLink, 'to'> & { weight?: number }): void
   unlink(from: number, to: number, how: Pick<MemoryLink, 'kind' | 'symmetric'>): void
   end(id: number, how: { taskKey: string; reason: string; at?: Date }): boolean
+  reopen(id: number, how: { taskKey: string }): void
   confirm(id: number, how: { taskKey: string; at?: Date }): void
   forget(taskKey: string, what?: string | number[]): number
   note(taskKey: string, name: string, value: unknown): void
-  /** An entry as it is by now. */
+  /** How things stand by now, with what was changed here already. */
   entry(id: number): MemoryEntry | undefined
-  /** What was derived from these entries and still stands on them. */
+  ties(ids: number[], kinds?: string[]): MemoryTie[]
+  notes<T = unknown>(taskKey: string, prefix?: string): { name: string; value: T }[]
+  /** What was derived from these entries. */
   derivedFrom(ids: number[]): number[]
 }
 
@@ -168,7 +171,10 @@ export class Memory {
       confirm: (id, { taskKey, at = this.#now() }) => this.#store.confirm(this.#own(id, taskKey).id, at),
       forget: (taskKey, what) => this.#forget(taskKey, what),
       note: (taskKey, name, value) => this.#store.note(taskKey, name, value === undefined ? undefined : JSON.stringify(value)),
+      reopen: (id, { taskKey }) => this.#store.reopen(this.#own(id, taskKey).id),
       entry: (id) => this.#entry(id),
+      ties: (ids, kinds) => this.#store.ties(ids, kinds),
+      notes: <T>(taskKey: string, prefix = '') => this.#notes<T>(taskKey, prefix),
       derivedFrom: (ids) => this.#store.derivedFrom(ids),
     }
   }
@@ -178,9 +184,9 @@ export class Memory {
     const lens = this.#lens(query.lens ?? (query.kind === undefined ? undefined : 'lookup')), said = query.query?.trim() || undefined
     if (query.ranking !== undefined && !Object.hasOwn(this.#options.rankings ?? {}, query.ranking)) throw new RangeError(`there is no ranking '${query.ranking}'`)
     if ((query.limit ?? defaultLimit) <= 0) return { items: [] }
-    const channels = this.#parts.channels.filter((channel) => lens.channels?.(channel) ?? true)
+    const channels = this.#parts.channels.filter((channel) => (query.channels ? query.channels.includes(channel.name) : lens.channels?.(channel) ?? true))
     const asked: Prepared = {
-      said, channels, vector: said === undefined ? undefined : await this.#embed(said, 'query'),
+      said, channels, vector: said === undefined || !channels.some((c) => c.embeds) ? undefined : await this.#embed(said, 'query'),
       prepared: said === undefined ? new Map() : new Map(await Promise.all(channels.filter((c) => c.prepare).map(async (c) => [c, await this.#without('find', () => c.prepare!(said))] as const))),
     }
     const verdict = this.#options.verify && said !== undefined ? await this.#judged(query, lens, asked) : undefined
@@ -258,6 +264,11 @@ export class Memory {
   /** Ends an entry nothing replaces, now or at another time. It stays as history. False when it had been ended before. */
   async end(id: number, how: { taskKey: string; reason: string; at?: Date }): Promise<boolean> {
     return this.change((change) => change.end(id, how))
+  }
+
+  /** Takes back that an entry was ended or replaced: it was a mistake, and the entry holds as if nobody had said so. */
+  async reopen(id: number, how: { taskKey: string }): Promise<void> {
+    await this.change((change) => change.reopen(id, how))
   }
 
   /** The entries that hold now and may be what this write is a new version of, the likeliest first. Changes nothing. */
@@ -360,7 +371,11 @@ export class Memory {
 
   /** What something that stands on the memory keeps beside it, whose names begin so: never found, never told, and gone when the task is forgotten. */
   async notes<T = unknown>(taskKey: string, prefix = ''): Promise<{ name: string; value: T }[]> {
-    return this.#store.reading(() => this.#store.notes(taskKey, prefix)).map(({ name, value }) => ({ name, value: JSON.parse(value) as T }))
+    return this.#store.reading(() => this.#notes<T>(taskKey, prefix))
+  }
+
+  #notes<T>(taskKey: string, prefix: string): { name: string; value: T }[] {
+    return this.#store.notes(taskKey, prefix).map(({ name, value }) => ({ name, value: JSON.parse(value) as T }))
   }
 
   /** Keeps such a note, in place of the one of that name; or takes it away, when the value is left out. */
@@ -381,7 +396,7 @@ export class Memory {
     const identity = { taskKey, scope, content, kind, occurrence: occurrenceOf(write) }, same = this.#store.inWords(identity), held = same.find((n) => overlaps(n.validity, start, validTo))
     if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
     // what stands apart, or is made of what is there, buries nothing that was known, and is tied to nothing by itself
-    const apart = this.#store.isApart(kind), isQuiet = apart || derived === true, among = { taskKey, scope }
+    const apart = this.#store.isApart(kind) || undefined, isQuiet = apart === true || derived === true, among = { taskKey, scope }
     const context = isQuiet || !this.#options.annotate ? undefined : { known: this.#store.subjects(among, knownToAnnotate), recent: this.#store.get(this.#store.latest(among, recentToAnnotate).slice(0, recentToAnnotate).map((h) => h.id)).reverse().map((n) => n.content) }
 
     const { at, moved } = this.#store.position(), tick = isQuiet ? undefined : this.#parts.aging.tick(write, now, moved), here = tick ? at + tick.advance : this.#here(now)
@@ -411,8 +426,10 @@ export class Memory {
     notBlank(stated, ['by', 'source', 'story'])
     const node = this.#own(id, taskKey), now = this.#now(), { scope, content, kind } = node
     // the day it was written stood for the day it was said, for as long as nobody told that
-    const days = stated.at && [...new Set([...node.days.filter((day) => day !== dayOf(whenOf(node))), dayOf(stated.at)])].sort()
-    const isStatedSo = node.occurrence === happeningOf(node), occurrence = isStatedSo ? happeningOf({ ...node, ...JSON.parse(JSON.stringify(stated)), at: stated.at ?? node.at }) : node.occurrence
+    const days = stated.at && [...new Set([...node.days.filter((day) => day !== dayOf(node.said.at ?? node.written)), dayOf(stated.at)])].sort()
+    // worked out as it was before, from what was stated as such, or by a sample of the .NET library from all there is
+    const how = [node.said, node].find((way) => happeningOf(way) === node.occurrence), { by = how?.by, at = how?.at, story = how?.story, source = how?.source } = stated
+    const occurrence = how ? happeningOf({ by, at, story, source }) : node.occurrence
     const identity = occurrence === node.occurrence ? undefined : { taskKey, scope, content, kind, occurrence }, [same] = identity ? this.#store.inWords(identity) : []
     if (same) throw new RangeError(`entry ${same.id} says this already, in the same words`)
     this.#store.state(id, { ...stated, days }, { now, identity })
@@ -528,7 +545,7 @@ export class Memory {
   #ordered({ taskKey, scope, kind, where, validity = 'current', limit = defaultLimit, ranking: name }: MemoryQuery, lens: Lens, { said, vector, channels, prepared }: Prepared, now: Date) {
     const here = this.#here(now), wanted = limit * candidatesPerItem, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
     const reads = (n: Node): boolean => {
-      if (!judged.has(n.id)) judged.set(n.id, admits(validity, n.validity, now) && (kind === undefined || n.kind === kind) && isWanted(where, n))
+      if (!judged.has(n.id)) judged.set(n.id, admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind) && isWanted(where, n))
       return judged.get(n.id)!
     }
     const load = (ids: number[]): Node[] => {
@@ -624,7 +641,7 @@ export class Memory {
       const [node] = this.#store.get([id]), now = this.#now(), here = this.#here(now)
       if (!node || (taskKey !== undefined && taskKey !== node.taskKey)) return { items: [], opened: [] }
       const rows: Row[] = isWanted(where, node) ? [{ node, relevance: 1, full: true }] : [], seen = new Set([id]), traversal = kinds ? byKind() : lens.traversal ?? this.#parts.traversal
-      const reads = (n: Node) => admits(validity, n.validity, now) && isWanted(where, n)
+      const reads = (n: Node) => admits(validity, n.validity, now) && !n.apart && isWanted(where, n)
       // what was derived opens with all it was made of, by any lens and whether or not that still holds
       if (node.derived && !kinds && hops > 0) {
         for (const { node: source } of this.#store.sources([id]).get(id) ?? []) {
@@ -666,7 +683,7 @@ export class Memory {
     const stated = Map.groupBy(ids.length > 1 ? this.#store.ties(ids).filter((t) => among.has(t.from) && among.has(t.to) && !this.#reserved.has(t.kind)) : [], (t) => t.from)
     const sources = this.#store.sources(ids), earlier = this.#store.earlier(ids), isWhole = (row: Row) => full || row.full === true || row.node.grade === 'authoritative', wordings = this.#store.wordings(rows.filter(isWhole).map((row) => row.node.id))
     return rows.map((row) => {
-      const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, apart: _a, content, ...entry } = node
+      const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, content, ...entry } = node
       const from = sources.get(node.id) ?? [], changed = from.filter((s) => isOtherwise(s.node, s.seen, now)).map((s) => s.node.id)
       const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end! }))
       return {

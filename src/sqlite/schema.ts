@@ -83,7 +83,7 @@ CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_kind ON lyntai_memory_node(engi
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_standing ON lyntai_memory_node(engine, task_key, standing, entry_kind) WHERE standing IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_successor ON lyntai_memory_node(superseded_by) WHERE superseded_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_authoritative ON lyntai_memory_node(engine, task_key) WHERE grade = 2;
-CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_occurrence ON lyntai_memory_node(engine, occurrence) WHERE standing IN ('cue', 'beside-cue');
+CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_occurrence ON lyntai_memory_node(engine, occurrence) WHERE occurrence IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS lyntai_memory_edge (
   from_id INTEGER NOT NULL REFERENCES lyntai_memory_node(id) ON DELETE CASCADE,

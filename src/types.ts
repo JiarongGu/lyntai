@@ -113,6 +113,8 @@ export interface MemoryQuery {
    * lens a recall also brings what is tied to what it found, and what it returns is remembered better for having been used. Or one of your own.
    */
   lens?: string
+  /** Finds by these channels alone, by their names, such as `['words']`: then no model is asked for what the question means. */
+  channels?: string[]
   /** One of the `rankings` you gave to `openMemory`, by its name, for this recall alone. */
   ranking?: string
   /** Tells in `candidates` what else was found, and why it is not among the items. */
@@ -154,6 +156,8 @@ export interface MemoryEntry {
   story?: string
   note?: string
   derived?: true
+  /** It is of a kind that a recall tells only when it is asked for that kind. */
+  apart?: true
   recheck?: string
   /** When you last looked at it, by `confirm`. */
   confirmed?: Date
@@ -269,8 +273,11 @@ export interface WalkStep {
 /** Which entries `entries` goes through. All that is stated has to be so. */
 export interface EntriesQuery {
   taskKey: string
+  ids?: number[]
   scope?: string
   kind?: string
+  /** The happening its writer named: whether it is held already, ended or not. */
+  occurrence?: string
   story?: string
   source?: string
   /** Under each of these keys the value given. */

@@ -19,7 +19,7 @@ export function openMemory(kept: string | MemoryStore, options: MemoryOptions = 
 export type { Changes, Memory, MemoryOptions } from './memory.ts'
 export * from './policies/index.ts'
 export { SqliteStore } from './sqlite/store.ts'
-export type { Among, Hit, Identity, MemoryStore, Neighbour, NewNode, NewTie, Node, Source, Stated } from './store.ts'
+export type { Among, Hit, Identity, MemoryStore, Neighbour, NewNode, NewTie, Node, Source, Stated, Which } from './store.ts'
 export type {
   Amendment, AroundOptions, Ask, Detail, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
   MemoryTie, MemoryWrite, Passage, Reach, Reading, RecallCandidate, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,

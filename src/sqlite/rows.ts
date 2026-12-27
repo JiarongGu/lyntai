@@ -82,7 +82,8 @@ export function nodeOf(row: Row): Node {
     degree: row.degree,
     strength: row.strength,
     tiedAt: row.tied_at,
-    apart: row.standing === 'beside',
+    said: saidIn(Object.fromEntries(Object.entries(metadata).filter(([key]) => own.test(key)))),
+    apart: row.standing === 'beside' ? true : undefined,
   }
 }
 

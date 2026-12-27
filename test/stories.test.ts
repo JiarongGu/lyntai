@@ -1,0 +1,122 @@
+// Looking back, what is unsettled, how it felt, and several who heard the same: all of it stands on the memory from outside.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { sharedWords } from '../src/companions.ts'
+import { feelings } from '../src/feelings.ts'
+import { matterOf, openMatters, tellMatters } from '../src/matters.ts'
+import { retrace, stories, tellStories } from '../src/retrace.ts'
+import type { Memory } from '../src/index.ts'
+import { day, folder, home, ids, memoryOf } from './help.ts'
+
+const on = (date: number) => new Date(2025, 10, date, 12)
+
+/** Six moments of one play, told between other things, in the order they were written and not that in which they happened. */
+async function play(memory: Memory): Promise<number[]> {
+  const told: number[] = [], small = async (i: number) => { await memory.remember({ ...home, content: `Small talk number ${i}, of the weather.` }) }
+  for (const [i, [content, date]] of ([['I fear I forget my lines.', 2], ['The rehearsal went well.', 5], ['I look forward to it.', 8], ['The night of the play passed.', 9], ['The costume went back.', 12], ['We read it aloud before all that.', 1]] as const).entries()) {
+    await small(i)
+    told.push((await memory.remember({ ...home, content, at: on(date), by: 'Mei', story: 'the play', note: i === 0 ? 'Her voice shook.' : undefined })).id)
+  }
+  return told
+}
+
+test('one thing that went on is brought back whole and in the order it happened, by a topic, its name, or any entry of it', async (t) => {
+  const memory = memoryOf(t), told = await play(memory), inOrder = [told[5], ...told.slice(0, 5)]
+  for (const query of [{ query: 'rehearsal' }, { query: 'the play' }, { id: told[4] }]) {
+    const found = await retrace(memory, { taskKey: 'me', ...query })
+    assert.deepEqual(found.map((s) => [s.name, ids(s.items), s.more]), [['the play', inOrder, 0]])
+  }
+  assert.deepEqual(await retrace(memory, { taskKey: 'me', query: 'small talk weather' }), [], 'what belongs to nothing is no story')
+  const [cut] = await retrace(memory, { taskKey: 'me', query: 'rehearsal', limit: 3 })
+  assert.deepEqual([ids(cut!.items), cut?.more], [[told[0], told[1], told[4]], 3], 'what matched, how it ended, and what lies nearest')
+  assert.deepEqual((await stories(memory, 'me')).map((s) => [s.name, s.entries, s.first, s.latest]), [['the play', 6, on(1), on(12)]])
+  assert.ok(tellStories(await retrace(memory, { taskKey: 'me', query: 'the play' })).includes('- 2025-11-02 Mei: I fear I forget my lines. (the play; Her voice shook.)'))
+})
+
+test('a story goes on through what came from its entries, what replaced them, and what somebody said belongs to it', async (t) => {
+  const memory = memoryOf(t), dread = await memory.remember({ ...home, content: 'I fear I forget my lines.', at: on(2) }), advice = await memory.remember({ ...home, content: 'We go through them on Sunday.', at: on(3), from: [dread.id] })
+  const monday = await memory.remember({ ...home, content: 'On Monday, then.', at: on(4), supersedes: [advice.id] }), song = await memory.remember({ ...home, content: 'She hummed all day.', at: on(5) })
+  await memory.link(song.id, dread.id, { kind: 'same-story' })
+  const other = await memory.remember({ ...home, content: 'The trip to Oslo.', at: on(1), story: 'Oslo', links: [{ to: dread.id, kind: 'reminds-of' }] })
+  await memory.remember({ ...home, content: 'All in all a good month.', at: on(30), from: [dread.id, other.id] })
+  assert.deepEqual((await retrace(memory, { taskKey: 'me', id: monday.id })).map((s) => [s.name, ids(s.items)]), [[undefined, [dread.id, advice.id, monday.id, song.id]]])
+  assert.deepEqual((await retrace(memory, { taskKey: 'me', id: dread.id, links: ['reminds-of'], where: (e) => e.id !== song.id })).map((s) => s.name), [undefined, 'Oslo'])
+  assert.deepEqual((await retrace(memory, { taskKey: 'me', id: other.id })).map((s) => ids(s.items)), [[other.id]])
+  assert.deepEqual(await retrace(memory, { taskKey: 'other', id: dread.id }), [])
+})
+
+test('what is unsettled comes back by itself on its day, until somebody says how it ended', async (t) => {
+  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), due = async (quietDays = 3) => ids(await book.due({ taskKey: 'me', quietDays }))
+  const quarrel = await memory.remember({ ...home, content: 'Argued with the landlord.' }), deposit = await book.open({ ...home, content: 'The landlord owes the deposit.', from: [quarrel.id] })
+  const interview = await book.open({ ...home, content: 'How the interview went.' }, { from: new Date(memory.now().getTime() + 4 * day) })
+  assert.deepEqual([await due(), (await book.all({ taskKey: 'me' })).length], [[deposit.id], 2])
+  assert.equal(tellMatters(await book.due({ taskKey: 'me', quietDays: 3 })).split('\n')[1], '- The landlord owes the deposit.')
+
+  // told again while it is open it is the same one, and brought up it is left alone for a while
+  assert.equal((await book.open({ ...home, content: 'The landlord owes the deposit.' })).id, deposit.id)
+  assert.equal(await book.raised({ id: deposit.id, taskKey: 'me' }), true)
+  assert.deepEqual([await due(), await due(0)], [[], [deposit.id]])
+  memory.pass(5 * day)
+  assert.deepEqual(await due(), [interview.id, deposit.id], 'what was never brought up comes first')
+
+  // settled, it is over, and how it ended is what is found
+  const [matter] = (await book.all({ taskKey: 'me' })).filter((m) => m.id === deposit.id), paid = await book.settle(matter!, { scope: 'home', content: 'The landlord paid the deposit back.' })
+  assert.deepEqual([await due(), ids((await memory.recall({ taskKey: 'me', query: 'landlord deposit', lens: 'lookup' })).items).includes(deposit.id), await book.settle(matter!, { scope: 'home', content: 'Again.' }), await book.raised(matter!)], [[interview.id], false, undefined, false])
+  assert.deepEqual(ids((await retrace(memory, { taskKey: 'me', id: quarrel.id }))[0]!.items), [quarrel.id, deposit.id, paid])
+  assert.equal(await book.drop({ id: interview.id, taskKey: 'me' }, 'she took another job'), true)
+  assert.notEqual((await book.open({ ...home, content: 'The landlord owes the deposit.' })).id, deposit.id, 'it can come back')
+  assert.equal(await memory.prune('me', { before: new Date(9e12) }) > 0 && (await book.all({ taskKey: 'me' })).length, 1, 'and is not pruned away')
+})
+
+test('two who say it in the same words have two matters, and one that was numbered is that one alone', async (t) => {
+  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), call = { ...home, content: 'Call me back.' }
+  const [mei, lin] = [await book.open({ ...call, by: 'Mei' }), await book.open({ ...call, by: 'Lin' })]
+  assert.notEqual(mei.id, lin.id)
+  assert.equal((await book.open({ ...call, by: 'Mei' })).id, mei.id)
+  const event = await memory.remember({ ...call, occurrence: 'm1' }), first = await book.open({ ...call, occurrence: 'm1' }, { from: '2025-12-24' }), again = await book.open({ ...call, occurrence: 'm1' })
+  assert.deepEqual([first.id === event.id, first.id === again.id, (await book.all({ taskKey: 'me' })).find((m) => m.id === first.id)?.opens], [false, true, new Date(2025, 11, 24)])
+  await book.drop({ id: first.id, taskKey: 'me' }, 'done')
+  await assert.rejects(book.open({ ...call, occurrence: 'm1' }), /'m1' is over/)
+  await assert.rejects(book.open({ ...call }, { from: '2025-02-30' }), /is no day such as/)
+  assert.equal(matterOf((await memory.expand(event.id)).items[0]!), undefined)
+})
+
+test('a feeling goes with what was said, and takes no place from what was asked for', async (t) => {
+  const memory = memoryOf(t, { apart: { feeling: true } }), heart = feelings(memory), dread = await memory.remember({ ...home, content: 'I fear I forget my lines.' })
+  const shook = await heart.keep({ ...home, content: 'Her voice shook, and I wanted to stay.', from: [dread.id] }), glad = await heart.keep({ ...home, content: 'Glad about the lines of the new song.' })
+  const { items } = await memory.recall({ taskKey: 'me', query: 'forget my lines' })
+  assert.deepEqual(ids(items), [dread.id])
+  assert.deepEqual([ids((await memory.expand(dread.id, { lens: 'wander' })).items), ids((await memory.recall({ taskKey: 'me', kind: 'feeling', query: 'voice' })).items)], [[dread.id], [shook.id]])
+  assert.deepEqual([ids(await heart.beside({ taskKey: 'me', items })), ids(await heart.beside({ taskKey: 'me', items, query: 'lines' })), await heart.beside({ taskKey: 'me', items: [] })], [[shook.id], [shook.id, glad.id], []])
+})
+
+test('several heard the same words, each made its own of them, and a correction changes nobody\'s mind', async (t) => {
+  const path = `${folder(t)}/home.db`
+  // each time the application tells all of its events again, over the same file
+  for (const round of [1, 2, 3]) {
+    const memory = memoryOf(t, {}, path)
+    memory.pass(round * day)
+    const words = sharedWords(memory, 'said'), ahe = words.companionOf('companion/ahe'), shitou = words.companionOf('companion/shitou')
+    const said = await words.keep("Let's stop here", { by: 'xiaoman', source: 'table-7/12' }), remark = await words.keep('Xiaoman gets short when tired, not cross', { by: 'shitou', source: 'table-7/14' })
+    assert.notEqual((await words.keep("Let's stop here", { by: 'lin', source: 'table-7/12' })).id, said.id, 'the same sentence of two people is two')
+    const door = await ahe.remember('last time Xiaoman said that and shut the door', { source: 'table-3/8' }), alone = await ahe.understand('Xiaoman wants to be alone', [{ on: said, took: 'I heard a goodbye' }], { source: 'table-7/13', why: 'that is how it went last time', because: [door] })
+    await shitou.understand('Xiaoman is worn out', [{ on: said, took: 'the voice was low' }], { source: 'table-7/16' })
+    const tired = await ahe.change(alone, 'Xiaoman is tired, and not sending me away', { source: 'table-7/15', why: 'Shitou has seen this more often', of: [{ on: said }, { on: remark, took: 'short is not cross' }] })
+    if (round === 1) {
+      assert.deepEqual([tired?.before[0]?.text, tired?.before[0]?.influences[0]?.took, tired?.before[0]?.because.map((e) => e.id), await ahe.toReconsider()], ['Xiaoman wants to be alone', 'I heard a goodbye', [door], []])
+      await words.correct(said, "Let's stop the chapter here, and do stay", { by: 'xiaoman', source: 'table-9/2', why: 'too few words' })
+      const [mine] = await ahe.toReconsider(), [theirs] = await shitou.toReconsider()
+      assert.deepEqual([mine?.text, mine?.influences.map((i) => [i.changed, i.words.at(-1)?.text]), theirs?.text], ['Xiaoman is tired, and not sending me away', [[true, "Let's stop the chapter here, and do stay"], [false, remark.text]], 'Xiaoman is worn out'])
+      await ahe.change(mine!, 'Xiaoman wants company and no more writing', { source: 'table-9/3', why: 'stay was the word left out' })
+      assert.equal((await shitou.keep(theirs!, { source: 'table-9/3', why: 'the tiredness was real' }))?.kept[0]?.why, 'the tiredness was real')
+    }
+    // told again nothing is written; and the topic leads to what each thinks now, by the first words too
+    assert.deepEqual([await ahe.toReconsider(), await shitou.toReconsider(), (await memory.count('companion/ahe')).entries, (await memory.count('said')).entries], [[], [], 4, 4])
+    const [held] = await ahe.recall('stop here')
+    assert.deepEqual([held?.text, held?.before.map((u) => u.text), held?.influences[0]?.words[0]?.text, (await words.read(said.id))?.because], ['Xiaoman wants company and no more writing', ['Xiaoman is tired, and not sending me away', 'Xiaoman wants to be alone'], "Let's stop the chapter here, and do stay", 'too few words'])
+    assert.equal((await ahe.find('table-7/13'))?.text, 'Xiaoman wants to be alone')
+    await assert.rejects(ahe.understand('Something else', [{ on: remark }], { source: 'table-7/13' }), /One source is one act/)
+    memory.close()
+  }
+})

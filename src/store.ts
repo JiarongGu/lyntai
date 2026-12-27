@@ -16,8 +16,8 @@ export interface Node extends MemoryEntry {
   degree: number
   strength: number
   tiedAt: number
-  /** Kept out of a recall that does not ask for its kind. */
-  apart: boolean
+  /** What was stated of it as such, and not only put into the metadata: by this one happening is told from another. */
+  said: Pick<MemoryEntry, 'by' | 'at' | 'source' | 'story'>
 }
 
 /** What makes two writes one entry, as long as they speak of the same time. */
@@ -29,7 +29,7 @@ export type Stated = Partial<Pick<MemoryEntry, 'headline' | 'grade' | 'metadata'
 export interface NewNode extends Identity, Stated {
   headline: string
   derived?: true
-  apart: boolean
+  apart?: true
   position: number
   stability: number
   now: Date
@@ -40,6 +40,19 @@ export interface Among {
   taskKey: string
   scope?: string
   kind?: string
+}
+
+/** What is stated here is so of an entry; `rechecked` that it has a `recheck`. */
+export interface Which {
+  taskKey: string
+  ids?: number[]
+  scope?: string
+  kind?: string
+  occurrence?: string
+  story?: string
+  source?: string
+  metadata?: Record<string, string>
+  rechecked?: boolean
 }
 
 export interface Hit {
@@ -101,8 +114,8 @@ export interface MemoryStore {
   get(ids: Iterable<number>): Node[]
   /** The entries in these words, the one last begun first. */
   inWords(identity: Identity): Node[]
-  /** All entries of a task, or of a scope, a kind, or with these values under these names, or those that have a `recheck`; those kept apart as well. */
-  list(which: { taskKey: string; scope?: string; kind?: string; story?: string; source?: string; metadata?: Record<string, string>; rechecked?: boolean }): Node[]
+  /** All entries of a task for which this is so, in the order they were written; those kept apart as well. */
+  list(which: Which): Node[]
 
   /** What holds words of a text, in its own words or in another wording it is found by: the best of what is authoritative and of all else, so many of each. */
   search(text: string, among: Among, limit: number): Hit[]
@@ -131,6 +144,8 @@ export interface MemoryStore {
   supersede(id: number, by: number, at: Date): void
   /** False when it had been ended before, which then stands. */
   end(id: number, reason: string, at: Date): boolean
+  /** Takes back that it was ended or replaced. */
+  reopen(id: number): void
   confirm(id: number, at: Date): void
   /** Deletes these entries of a task, or all of it; what one that was derived had taken the place of holds again. Says how many went. */
   remove(taskKey: string, ids?: number[]): number

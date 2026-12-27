@@ -1,0 +1,279 @@
+// Dreams, over a memory and from outside of it. At night a model goes through what the day added, and what it makes of that is written into the same memory: entries that say several in one,
+// and ties between two that nobody had seen. By day `lookup` finds these and `wander` follows them, and nobody waits for a model. It is the seventh dream of the .NET library.
+//
+// What it writes is `derived`, so the memory itself sees to the rest: it is told before what it was made from, no longer once that is over or said otherwise, and goes when that is forgotten.
+// No dream ever changes what somebody said.
+
+import { randomUUID } from 'node:crypto'
+import type { Changes, Memory } from '../memory.ts'
+import type { Ask, MemoryItem, Where } from '../types.ts'
+import { checked, findingsIn, recordsOf, reviewed } from './answers.ts'
+import { nextReading, type Book } from './reading.ts'
+import { folding, proposing } from './words.ts'
+
+export interface DreamSettings {
+  /** The model that dreams. */
+  ask: Ask
+  /**
+   * How what it hands back is checked against the words it came from, by a call of its own. `soft` when left out: what contradicts them, or says of one thing what they say of another, is left out;
+   * a detail may be missing. `strict` goes claim by claim, and leaves out as well a merge that loses what any of its entries said. `false` asks nobody: a call less and more is put together, but
+   * nothing tells a guess from what was said.
+   */
+  check?: false | 'soft' | 'strict'
+  /** The model that checks: the one that dreams when left out. */
+  checkedBy?: Ask
+  /** What the model is told, in place of the words that were measured. It has to ask for the same answer. */
+  wording?: string
+  /** The most entries it reads at once, 40 when left out, of so many characters together, 32000 when left out. A longer entry is never read. */
+  entries?: number
+  characters?: number
+  /** Which end of what is unread it begins at: the `oldest` when left out. `both` takes turns, so that what is new does not wait until all that is old has been read. */
+  end?: 'oldest' | 'newest' | 'both'
+}
+
+export interface DreamOptions extends Partial<DreamSettings> {
+  taskKey: string
+  scope?: string
+  /** What you call this way of dreaming. Each reads the memory for itself, and what it wrote carries the name. `default` when left out. */
+  direction?: string
+  /** What it is for and what to leave out, in words for the model. */
+  wants?: string
+  /** What it may read, asked of every entry that holds now and was not dreamt. All that is not kept apart when left out. */
+  where?: Where
+  /** Has what it writes take the place of what it was made from, which is deleted once you accept it: to save room, at the price of the words themselves. It cannot be undone, and has to be checked. */
+  fold?: boolean
+}
+
+/** What a dream found. Take out what you do not want. */
+export type Finding =
+  | {
+    /** Several entries in one: a `rule` for the next time, a `topic` that sums up, or a `merge` of what was said more than once. */
+    what: 'entry'
+    form: 'rule' | 'topic' | 'merge'
+    text: string
+    /** The entries it comes from, and the earlier dreams it was built on. */
+    from: number[]
+    builtOn?: number[]
+    /** Why, where the entries give a reason. */
+    reason?: string
+    /** The model holds this rule to be lasting and general: one to be told every time, perhaps. */
+    general?: true
+    /** Not all of it is said there. */
+    hunch?: true
+    /** The entry of an earlier dream that it stands instead of. */
+    revises?: number
+  }
+  /** Two entries that have to do with one another. Of kind `reminds-of`, unless you say what it is: `disputes`, `amends`. */
+  | { what: 'link'; text: string; from: number[]; kind?: string }
+  /** What an entry that was read now says of an earlier hunch. */
+  | { what: 'verdict'; of: number; outcome: 'confirmed' | 'corrected'; from: number[] }
+
+/** Plain data, to look through now or later. Nothing is written before it is accepted. */
+export interface Dream {
+  key: string
+  taskKey: string
+  direction: string
+  fold?: true
+  found: Finding[]
+  /** The entries it read for the first time. None are left when it is empty. */
+  read: number[]
+  /** In which revision it was told of each entry. What rests on one that is another by the time it is accepted is not written, and that one is read again. */
+  seen: Record<number, number>
+  /** How many are left once this one is accepted. */
+  unread: number
+}
+
+export interface Accepted {
+  /** For `undo`. */
+  id: number
+  /** The entries it wrote. */
+  entries: number[]
+  /** What was not written, since an entry it rests on is no longer as it was read, or two were tied so already. */
+  left: Finding[]
+}
+
+/** What the memory keeps of an accepted dream: numbers alone, so that nothing of what was forgotten stays here. */
+interface DreamRecord {
+  id: number
+  key?: string
+  direction: string
+  read: number[]
+  wrote: number[]
+  tied: [from: number, to: number, kind: string][]
+  /** What it said of earlier hunches: which it bore out, and which it ended. */
+  confirmed?: number[]
+  corrected?: number[]
+}
+
+/** What is known of an entry that a dream wrote. */
+export interface DreamMark {
+  /** For `undo`. */
+  id: number
+  direction: string
+  form?: 'rule' | 'topic' | 'merge'
+  /** Not all of it is said in what it came from: show that wherever you show the entry. */
+  hunch?: true
+  /** A hunch that something said later bore out. */
+  confirmed?: true
+  general?: true
+  reason?: string
+}
+
+const kind = 'dream', notes = 'dreaming/'
+
+/** What a dream noted of an entry it wrote; nothing where none did. */
+export function dreamOf({ metadata = {} }: Pick<MemoryItem, 'metadata'>): DreamMark | undefined {
+  const { 'dream.id': id, 'dream.direction': direction = '', 'dream.form': form, 'dream.reason': reason } = metadata, has = (name: string) => (metadata[`dream.${name}`] === undefined ? {} : { [name]: true })
+  return id === undefined ? undefined : { id: Number(id), direction, ...(form ? { form: form as DreamMark['form'] } : {}), ...has('hunch'), ...has('confirmed'), ...has('general'), ...(reason ? { reason } : {}) }
+}
+
+export type Dreaming = ReturnType<typeof dreaming>
+
+/** Dreams over a memory. What is said here goes for every dream that does not say otherwise. */
+export function dreaming(memory: Memory, settings: DreamSettings) {
+  /** What the dreams of a direction have read and written until now. */
+  async function bookOf(taskKey: string, direction: string): Promise<Book & { all: MemoryItem[]; loose: { id: number; originals: number[] }[]; turns: number }> {
+    const records = (await memory.notes<DreamRecord>(taskKey, notes)).map((n) => n.value).filter((r) => r.direction === direction)
+    const all = await memory.entries({ taskKey, kind, where: (e) => e.derived === true && e.metadata?.['dream.direction'] === direction }), dreamt = new Set(all.map((e) => e.id))
+    const standing = all.filter((e) => !e.validity?.end), loose = standing.filter((e) => e.changed).map((e) => ({ id: e.id, originals: e.from!.filter((id) => !dreamt.has(id)) }))
+    const read = new Set(records.flatMap((r) => r.read))
+    for (const { originals } of loose) for (const id of originals) read.delete(id)
+    return { read, dreams: standing.filter((e) => !e.changed && e.from), again: loose.map((l) => l.originals), all, loose, turns: records.length }
+  }
+
+  /**
+   * Reads one part of what was written since the last dream of this direction, beside what is nearest to it, and says what a model makes of it. Dream again until `read` is empty. Changes nothing,
+   * and fails when the model does.
+   */
+  async function dream(options: DreamOptions): Promise<Dream> {
+    const { taskKey, scope, direction = 'default', wants, where, fold = false, ask, check = 'soft', checkedBy = ask, wording = proposing, entries = 40, characters = 32_000, end = 'oldest' } = { ...settings, ...options }
+    if (!direction.trim()) throw new TypeError('direction is blank')
+    if (check !== false && check !== 'soft' && check !== 'strict') throw new RangeError(`check: '${check}' is neither false nor 'soft' nor 'strict'`)
+    if (fold && !check) throw new RangeError('what takes the place of others that are deleted has to be checked')
+    if (!(entries >= 2)) throw new RangeError('a dream reads two entries at least')
+    const book = await bookOf(taskKey, direction), reading = await nextReading(memory, { taskKey, scope, where, entries, characters, newest: end === 'newest' || (end === 'both' && book.turns % 2 === 0) }, book)
+    const user = recordsOf(reading), system = `${wording}${fold ? folding : ''}${wants?.trim() ? `\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : ''}`
+    // what is told still is not said again, nor what was found wrong
+    const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content))
+    const proposed = user === undefined ? [] : findingsIn(await ask({ system, user }), reading, fold).filter((f) => f.what === 'verdict' || !before.has(f.text))
+    const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed
+    if (check && !fold) found.push(...await reviewed(checkedBy!, reading, found))
+    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, read: reading.read, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
+  }
+
+  /** Writes what a dream found and notes what it read, so that the next one reads on. With nothing left in `found` it notes that alone. */
+  async function accept({ key, taskKey, direction, fold: isFold, found, read, seen }: Dream): Promise<Accepted> {
+    const fold = isFold === true
+    const { loose } = await bookOf(taskKey, direction)
+    return memory.change((change) => {
+      const records = change.notes<DreamRecord>(taskKey, notes).map((n) => n.value), id = Math.max(0, ...records.map((r) => r.id)) + 1
+      if (records.some((r) => r.key === key)) throw new Error('this dream was accepted before')
+      const isAsRead = (entry: number) => seen[entry] !== undefined && change.entry(entry)?.revision === seen[entry]
+      const cited = (f: Finding) => [...f.from, ...(f.what === 'entry' ? [...f.builtOn ?? [], ...(f.revises === undefined ? [] : [f.revises])] : f.what === 'verdict' ? [f.of] : [])]
+      const sound = found.filter((f) => cited(f).every(isAsRead)), left = found.filter((f) => !sound.includes(f)), again = new Set(left.flatMap((f) => f.from)), now = read.filter((entry) => isAsRead(entry) && !again.has(entry))
+      // what was made of these before and holds no longer is made anew by now
+      const isDone = (entry: number) => now.includes(entry) || change.entry(entry)?.validity?.end !== undefined || !change.entry(entry)
+      const redone = loose.filter(({ originals }) => originals.every(isDone)).map((l) => l.id)
+      if (redone.length > 0) change.forget(taskKey, redone)
+
+      const record: DreamRecord = { id, key, direction, read: now, wrote: [], tied: [], confirmed: [], corrected: [] }
+      for (const f of sound) {
+        if (f.what === 'entry') record.wrote.push(write(change, f, { taskKey, id, direction, fold }))
+        else if (f.what === 'link') {
+          const [from, to] = f.from as [number, number], tie = f.kind ?? 'reminds-of'
+          // somebody has tied them so already, and that stays theirs
+          if (change.ties([from], [tie]).some((t) => t.to === to || t.from === to)) { left.push(f); continue }
+          change.link(from, to, { kind: tie, symmetric: tie === 'reminds-of', note: f.text })
+          record.tied.push([from, to, tie], ...(tie === 'reminds-of' ? [[to, from, tie] as [number, number, string]] : []))
+        } else if (f.outcome === 'confirmed') bearOut(change, taskKey, f.of), record.confirmed!.push(f.of)
+        else if (change.end(f.of, { taskKey, reason: `entry ${f.from[0]} says otherwise` })) record.corrected!.push(f.of)
+      }
+      if (fold) {
+        const folded = sound.flatMap((f) => (f.what === 'entry' ? f.from : []))
+        readAgain(change, taskKey, restingOn(change, folded))
+        change.forget(taskKey, folded)
+      }
+      change.note(taskKey, `${notes}${id}`, record)
+      return { id, entries: record.wrote, left }
+    })
+  }
+
+  function write(change: Changes, f: Finding & { what: 'entry' }, { taskKey, id, direction, fold }: { taskKey: string; id: number; direction: string; fold: boolean }): number {
+    const metadata = {
+      'dream.id': String(id), 'dream.direction': direction, 'dream.form': f.form, ...(f.hunch ? { 'dream.hunch': 'true' } : {}), ...(f.general ? { 'dream.general': 'true' } : {}), ...(f.reason ? { 'dream.reason': f.reason } : {}),
+    }, { scope } = change.entry(f.from[0]!)!
+    // what stands in the place of deleted entries is all there is of them, and says which they were
+    if (fold) return change.remember({ taskKey, scope, kind, content: f.text, from: f.from, metadata: { ...metadata, 'dream.folded': JSON.stringify(f.from) } })
+    return change.remember({ taskKey, scope, kind, content: f.text, derived: true, from: [...f.from, ...f.builtOn ?? []], supersedes: f.revises === undefined ? undefined : [f.revises], metadata })
+  }
+
+  function bearOut(change: Changes, taskKey: string, entry: number): void {
+    const { 'dream.hunch': _, ...metadata } = change.entry(entry)!.metadata!
+    change.amend(entry, { taskKey, metadata: { ...metadata, 'dream.confirmed': 'true' } })
+  }
+
+  /** What was made of these entries, and of that in turn. */
+  function restingOn(change: Changes, entries: number[]): number[] {
+    const known = new Set(entries), resting: number[] = []
+    for (let some = entries; some.length > 0; resting.push(...some)) some = change.derivedFrom(some).filter((id) => !known.has(id) && known.add(id))
+    return resting
+  }
+
+  /** Has all dreams not have read what these entries of theirs were made of, for they go or hold no longer. */
+  function readAgain(change: Changes, taskKey: string, made: number[]): void {
+    const originals = new Set(change.ties(made, ['comes-from']).filter((t) => made.includes(t.from)).map((t) => t.to))
+    for (const { name, value } of change.notes<DreamRecord>(taskKey, notes)) if (value.read.some((id) => originals.has(id))) change.note(taskKey, name, { ...value, read: value.read.filter((id) => !originals.has(id)) })
+  }
+
+  return {
+    dream,
+    accept,
+
+    /** A night: dreams and accepts, part after part, until nothing is left to read or so many `parts` were read, 8 when left out. */
+    async* night({ parts = 8, ...options }: DreamOptions & { parts?: number }): AsyncGenerator<Accepted & { dream: Dream }, void> {
+      for (let i = 0; i < parts; i++) {
+        const next = await dream(options)
+        if (next.read.length === 0) return
+        yield { ...await accept(next), dream: next }
+      }
+    },
+
+    /** Takes back all that accepting a dream did. What it read is read again, and what a later dream built on it goes as well. False when there is no such dream. */
+    async undo(id: number, { taskKey }: { taskKey: string }): Promise<boolean> {
+      return memory.change((change) => {
+        const record = change.notes<DreamRecord>(taskKey, notes).map((n) => n.value).find((r) => r.id === id)
+        if (!record) return false
+        change.note(taskKey, `${notes}${id}`, undefined)
+        const wrote = record.wrote.filter((entry) => change.entry(entry)?.derived)
+        readAgain(change, taskKey, restingOn(change, wrote))
+        if (wrote.length > 0) change.forget(taskKey, wrote)
+        for (const [from, to, tie] of record.tied) change.unlink(from, to, { kind: tie })
+        for (const entry of record.corrected ?? []) if (change.entry(entry)) change.reopen(entry, { taskKey })
+        for (const entry of (record.confirmed ?? []).filter((e) => change.entry(e))) {
+          const { 'dream.confirmed': _, ...metadata } = change.entry(entry)!.metadata!
+          change.amend(entry, { taskKey, metadata: { ...metadata, 'dream.hunch': 'true' } })
+        }
+        return true
+      })
+    },
+
+    /**
+     * Says of one entry of a dream that it is wrong, which ends it, or that it is borne out. A wrong one stays as history and does not come back in the same words; what was built on it is told no
+     * longer; and what it was made from is read again.
+     */
+    async judge(entry: number, { taskKey, outcome, reason = 'it was wrong' }: { taskKey: string; outcome: 'wrong' | 'confirmed'; reason?: string }): Promise<void> {
+      await memory.change((change) => {
+        if (!change.entry(entry)?.metadata?.['dream.id']) throw new RangeError(`entry ${entry} was written by no dream`)
+        if (outcome === 'confirmed') return bearOut(change, taskKey, entry)
+        change.end(entry, { taskKey, reason })
+        readAgain(change, taskKey, [entry, ...restingOn(change, [entry])])
+      })
+    },
+
+    /** The hunches there have been: those borne out, those found wrong, and those nobody knows of yet. */
+    async hunches(taskKey: string): Promise<Record<'confirmed' | 'corrected' | 'open', MemoryItem[]>> {
+      const all = (await memory.entries({ taskKey, kind })).filter((e) => e.metadata?.['dream.hunch'] || e.metadata?.['dream.confirmed']), isOver = (e: MemoryItem) => e.validity?.endedReason !== undefined
+      return { confirmed: all.filter((e) => !isOver(e) && e.metadata!['dream.confirmed']), corrected: all.filter(isOver), open: all.filter((e) => !e.validity?.end && e.metadata!['dream.hunch']) }
+    },
+  }
+}

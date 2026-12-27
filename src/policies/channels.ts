@@ -14,6 +14,8 @@ export interface Channel {
   most?: number
   /** What it finds comes before all else, whatever the ranking makes of the rest: for what is sure to be meant. */
   leads?: boolean
+  /** It goes by what the embedder makes of the question, which is asked for that only where a channel wants it. */
+  embeds?: boolean
   /** Asked before the memory is read, for what cannot be had at once: `find` is given the answer as `prepared`. */
   prepare?(query: string): Promise<unknown>
 }
@@ -56,6 +58,7 @@ export const words = (): Channel => ({
 export const meaning = ({ most = 20 } = {}): Channel => ({
   name: 'meaning',
   most,
+  embeds: true,
   find: ({ vector, model, among, limit, store }) =>
     (vector && model !== undefined ? store.nearest(vector, model, among, limit) : []).map(({ id, score }) => ({ id, relevance: Math.min(Math.max(score, 0), 1) })),
 })

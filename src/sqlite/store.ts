@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { bare, narrow, pairsAsked, shortIn, waysToWrite, wordsIn } from '../search-terms.ts'
-import type { Among, Hit, Identity, MemoryStore, NewNode, NewTie, Neighbour, Node, Source, Stated } from '../store.ts'
+import type { Among, Hit, Identity, MemoryStore, NewNode, NewTie, Neighbour, Node, Source, Stated, Which } from '../store.ts'
 import type { MemorySource, MemoryTie } from '../types.ts'
 import { grades, hashOf, keptAs, metadataFor, namesOf, nodeOf, timeOf, timeText, type Row } from './rows.ts'
 import { indexOf, indexPairs, openDatabase, ownOf, type Standing } from './schema.ts'
@@ -155,11 +155,11 @@ export class SqliteStore implements MemoryStore {
     return this.#nodes(`${inTask} AND n.content_hash >= @hash AND n.content_hash < @hash || '$' ORDER BY n.id DESC`, { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity) })
   }
 
-  list({ taskKey, scope, kind, story, source, metadata = {}, rechecked }: Parameters<MemoryStore['list']>[0]): Node[] {
+  list({ taskKey, ids, scope, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
     const has = [...(story === undefined ? [] : [[namesOf.story, story] as const]), ...(source === undefined ? [] : [[namesOf.source, source] as const]), ...Object.entries(metadata).map(([key, value]) => [[keptAs(key)], value] as const)]
     const values = Object.fromEntries(has.flatMap(([keys, value], i) => [[`keys${i}`, JSON.stringify(keys)], [`value${i}`, value]]))
-    return this.#nodes(`${inTask} AND (@kind IS NULL OR n.entry_kind = @kind)${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
-      ORDER BY n.id`, { taskKey, scope, kind, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
+    return this.#nodes(`${ids ? `${byIds} AND +` : ''}${inTask} AND (@kind IS NULL OR n.entry_kind = @kind)${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
+      ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, kind, occurrence, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
   }
 
   #nodes(where: string, values: Row): Node[] {
@@ -316,6 +316,12 @@ export class SqliteStore implements MemoryStore {
   end(id: number, reason: string, at: Date): boolean {
     return this.#run(`UPDATE lyntai_memory_node SET ended_reason = @reason, revision = revision + 1, valid_to = CASE WHEN valid_to IS NULL OR valid_to > @at THEN @at ELSE valid_to END
       WHERE id = @id AND engine = @engine AND ended_reason IS NULL`, { id, reason, at: timeText(at) }) > 0
+  }
+
+  reopen(id: number): void {
+    // when somebody ended it, that was its end from then on, whatever its writer had said before
+    this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, valid_to = CASE WHEN ended_reason IS NULL THEN valid_to END, ended_reason = NULL, revision = revision + 1
+      WHERE id = @id AND engine = @engine AND (superseded_at IS NOT NULL OR ended_reason IS NOT NULL)`, { id })
   }
 
   confirm(id: number, at: Date): void {
