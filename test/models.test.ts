@@ -377,3 +377,26 @@ test('whoever decides is shown nothing that is hidden, and judges what it was sh
   assert.deepEqual([named, (first as string[]).includes(seen.at(-1)!.headline), failed], [[seen.at(-1)!.id], false, []], 'it is named, though there is no place for it')
   assert.deepEqual(await ask({ by: 'model', ask: async () => '{"relevant":["1", true]}' }), [['5 lighthouse'], [1]], 'a number in quotes is one')
 })
+
+test('of few that a condition leaves none is missed, they are in the order they have among all, and each entry is looked at once', async (t) => {
+  for (const [line, query, other] of [
+    [(i: number) => `The ferry ${'was late, '.repeat(i % 7)}trip ${i}.`, 'the ferry was late', 'sailing schedule'], [(i: number) => `第${i}趟渡轮，${'又晚点了，'.repeat(i % 7)}就这样。`, '渡轮晚点', '船几点开'],
+  ] as const) {
+    const embed: Embedder = { model: 'len', embed: async (texts) => texts.map((text) => [1, (text.length % 13) / 13]) }
+    for (const embedder of [undefined, embed]) {
+      const memory = memoryOf(t, { embedder }), few = (e: { metadata?: Record<string, string> }) => e.metadata?.project === 'p7'
+      for (let i = 0; i < 260; i++) await memory.remember({
+        // two of them are found by other words alone
+        ...home, ...(i % 40 === 7 && i > 200 ? { content: `${i} zzz`, foundBy: [other, query] } : { content: line(i) }), metadata: { project: `p${i % 40}` }, ...(i % 40 === 7 && i < 50 || i % 40 === 9 ? { grade: 'authoritative' as const } : {}),
+      })
+      for (const lens of ['lookup', 'wander'] as const) for (const asked of [query, other, undefined]) for (const limit of [3, 10]) {
+        const seen = new Map<number, number>(), where = (e: { id: number; metadata?: Record<string, string> }) => { seen.set(e.id, (seen.get(e.id) ?? 0) + 1); return few(e) }
+        const { items } = await memory.recall({ taskKey: 'me', query: asked, lens, limit, where }), told = items.map((i) => i.id), what = `${asked} ${lens} ${limit}${embedder ? ', by meaning too' : ''}`
+        assert.ok([...seen.values()].every((times) => times === 1), what)
+        assert.ok(items.every(few), what)
+        assert.equal(told.length, asked === other && !embedder ? Math.min(limit, 4) : Math.min(limit, 7), what)
+        if (!embedder && lens === 'lookup' && asked !== undefined && limit === 10) assert.deepEqual(told, (await memory.recall({ taskKey: 'me', query: asked, lens, limit: 1000 })).items.filter(few).map((i) => i.id), what)
+      }
+    }
+  }
+})

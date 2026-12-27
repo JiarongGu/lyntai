@@ -12,9 +12,11 @@ const ties = 'FROM lyntai_memory_edge e WHERE e.from_id = n.id AND e.connects = 
 function dreamOf(id: string): string { return `(SELECT w.dream FROM lyntai_memory_dreamt w WHERE w.id = ${id})` }
 /** What a dream has noted of an entry it wrote, by the row that has it. */
 const noteOf = (row: string, key: string): string => `CASE WHEN ${dreamOf(`${row}.id`)} IS NOT NULL THEN json_extract(${row}.metadata, '$."${key}"') END`
-const columns = `n.id, n.task_key, n.scope, n.headline, n.content, n.occurrence, n.grade, n.metadata, n.stability, n.salience,
+/** What an entry itself says. */
+const itself = `n.id, n.task_key, n.scope, n.headline, n.content, n.occurrence, n.grade, n.metadata, n.stability, n.salience,
   n.valid_from, n.valid_to, n.superseded_by, n.superseded_at, n.ended_reason, n.revision,
-  n.entry_kind, n.standing, n.days, n.recheck, n.confirmed_at, n.created_at, ${dreamOf('n.id')} AS dream,
+  n.entry_kind, n.standing, n.days, n.recheck, n.confirmed_at, n.created_at, ${dreamOf('n.id')} AS dream`
+const columns = `${itself},
   p.position - n.last_recalled_position AS age,
   (SELECT COUNT(*) ${ties}) AS degree,
   (SELECT COALESCE(SUM(e.weight), 0) ${ties}) AS strength,
@@ -26,6 +28,8 @@ const inQuestion = 'n.standing IS @standing AND (@kind IS NULL OR n.entry_kind =
 const inOwn = inTask.replace('@engine', '@own')
 /** Either. */
 const known = 'n.engine IN (@engine, @own)'
+/** The entries of these numbers. What else is asked of them has a `+` before the engine: SQLite would go by its index otherwise, through all there are, to come by a few. */
+const byIds = 'n.id IN (SELECT value FROM json_each(@ids))'
 /** Neither made nor noted by a dream; what one put in the place of the originals counts as one of them. */
 const undreamt = `COALESCE(n.entry_kind, '') NOT IN ('${dreamKinds.join(`', '`)}')`
 /** Written by a dream, wherever it stands. */
@@ -74,6 +78,12 @@ export interface Seed extends Node {
   matched: boolean
   /** How much of the query's words it holds, a rare one counting for more. Only for comparing what one query found. */
   wordWeight?: number
+}
+
+/** That an entry matches, by its number: `exact` where it is authoritative. */
+export interface Hit extends Pick<Seed, 'id' | 'matched'> {
+  exact: boolean
+  wordWeight: number
 }
 
 export interface Neighbour extends Node {
@@ -468,7 +478,13 @@ export class Store {
 
   /** These entries, in the order they were written. */
   some(ids: Iterable<number>): Node[] {
-    return this.#all(`${select()} WHERE n.engine = @engine AND n.id IN (SELECT value FROM json_each(@ids)) ORDER BY n.id`, { ids: JSON.stringify([...ids]) }).map(nodeOf)
+    return this.#all(`${select()} WHERE ${byIds} AND +n.engine = @engine ORDER BY n.id`, { ids: JSON.stringify([...ids]) }).map(nodeOf)
+  }
+
+  /** The same, without what they are tied to and how fresh they are, which takes most of the time: for whoever looks at many to choose a few. */
+  glance(ids: Iterable<number>): Node[] {
+    return this.#all(`SELECT ${itself}, 0 AS age, 0 AS degree, 0 AS strength, 0 AS strength_age FROM lyntai_memory_node n
+      WHERE ${byIds} AND +n.engine = @engine`, { ids: JSON.stringify([...ids]) }).map(nodeOf)
   }
 
   /** The entries in these words, the one last begun first. */
@@ -500,7 +516,18 @@ export class Store {
     return seedsOf([...authoritative.slice(0, reserved), ...others.slice(0, limit - reserved)])
   }
 
-  #matching(said: string, where: Row): Row[] {
+  /**
+   * All that the query matches, best first, by number alone, and after it the authoritative entries that it does not match; with `cues` the entries that these find. For whoever
+   * goes through them to the first that may be told.
+   */
+  hits(taskKey: string, scope: string | undefined, query: string | undefined, about: About = {}): Hit[] {
+    const where: Row = { taskKey, scope, ...this.#about(about) }, said = query?.trim()
+    const rows = said ? this.#matching(said, where, true) : this.#best(undefined, latest, where, true), found = new Set(rows.map((row) => row.id))
+    const others = !said || where.cues ? [] : this.#all(`SELECT n.id FROM lyntai_memory_node n WHERE ${inTask} AND ${inQuestion} AND n.grade = 2 ORDER BY ${latest}`, where).filter((row) => !found.has(row.id))
+    return [...rows.map((row): Hit => ({ id: row.id, exact: row.grade === 2, matched: true, wordWeight: -row.score })), ...others.map((row): Hit => ({ id: row.id, exact: true, matched: false, wordWeight: 0 }))]
+  }
+
+  #matching(said: string, where: Row, byNumber = false): Row[] {
     const words = wordsIn(said), pairs = pairsAsked(said).slice(0, 256), short = this.#holding(shortIn(said), where, words.length + pairs.length > 0)
     const index = indexOf(where.standing)
     const any = (terms: string[]) => terms.map((t) => `"${t.replaceAll('"', '""')}"`).join(' OR ')
@@ -509,14 +536,14 @@ export class Store {
     if (short.length > 0) matches.push('SELECT value ->> 0 AS id, value ->> 1 AS score FROM json_each(@short)')
     const hits = matches.length === 0 ? [] : this.#best(
       `SELECT id, SUM(score) AS score FROM (${matches.join(' UNION ALL ')}) GROUP BY id`, 'n.salience DESC, n.id DESC',
-      { ...where, fts: any(words), pairs: any(pairs), short: JSON.stringify(short) },
+      { ...where, fts: any(words), pairs: any(pairs), short: JSON.stringify(short) }, byNumber,
     )
     // the index has nothing shorter than three letters, and folds case in fewer scripts
     const terms = matches.length === 0 ? [bare(said)].filter(Boolean) : words
     if (hits.length > 0 || terms.length === 0) return hits
     return this.#best(`SELECT * FROM (SELECT id, -lyntai_held(headline || char(10) || content, @terms) AS score
       FROM lyntai_memory_node WHERE engine IN (@engine, @own) AND task_key = @taskKey) WHERE score < 0`, latest,
-    { ...where, terms: terms.map((t) => narrow(t).toUpperCase()).join('\n') })
+    { ...where, terms: terms.map((t) => narrow(t).toUpperCase()).join('\n') }, byNumber)
   }
 
   /**
@@ -545,9 +572,11 @@ export class Store {
     return rows.map((row): [number, number] => [row.id, -weights.reduce((sum, weight, i) => sum + (row.held & 2 ** i ? weight : 0), 0)]).filter(([, score]) => score < 0)
   }
 
-  /** The best of each grade among the entries a statement finds, each with a score, the lowest first; or among them all. */
-  #best(found: string | undefined, order: string, values: Row): Row[] {
+  /** The best of each grade among the entries a statement finds, each with a score, the lowest first; or among them all. Or `byNumber` every one, with its grade alone. */
+  #best(found: string | undefined, order: string, values: Row, byNumber = false): Row[] {
     const from = found ? 'f.score FROM found f CROSS JOIN lyntai_memory_node n ON n.id = f.id' : '0 AS score FROM lyntai_memory_node n'
+    if (byNumber) return this.#all(`${found ? `WITH found AS MATERIALIZED (${found}) ` : ''}SELECT ${values.cues ? 'o.id, o.grade' : 'n.id, n.grade'}, ${from}
+      ${values.cues ? 'JOIN lyntai_memory_node o ON o.id = CAST(substr(n.occurrence, 5) AS INTEGER) AND o.engine = @engine' : ''} WHERE ${values.cues ? inOwn : inTask} AND ${inQuestion} ORDER BY score, ${order}`, values)
     // first which, and only then what is told of them, since that takes a look at every tie
     const of = (grade: string) => `SELECT * FROM (SELECT n.id, ${from} WHERE ${values.cues ? inOwn : inTask} AND ${inQuestion} AND n.grade ${grade} 2 ORDER BY score, ${order} LIMIT @limit)`
     return this.#all(`WITH ${found ? `found AS MATERIALIZED (${found}), ` : ''}page AS (${of('=')} UNION ALL ${of('<>')})
@@ -864,7 +893,7 @@ export class Store {
 
   /** The entries with these ids; or all of a scope, with the words these are found by, and the places of what is gone. Never the record of a dream. */
   named(taskKey: string, what: string | number[]): number[] {
-    const which = Array.isArray(what) ? `n.engine = @engine AND n.id IN (SELECT value FROM json_each(@ids))` : `${known} AND n.scope = @scope AND n.standing IS NOT 'dreaming'`
+    const which = Array.isArray(what) ? `${byIds} AND +n.engine = @engine` : `${known} AND n.scope = @scope AND n.standing IS NOT 'dreaming'`
     return this.#all(`SELECT n.id FROM lyntai_memory_node n WHERE n.task_key = @taskKey AND ${which}`, { taskKey, ...(Array.isArray(what) ? { ids: JSON.stringify(what) } : { scope: what }) }).map((row) => row.id)
   }
 
@@ -925,7 +954,7 @@ export class Store {
 
   /** Deletes entries, those of a task alone where one is given, and with these the other words they are found by. */
   remove(ids: number[], taskKey?: string): void {
-    this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${known} AND (@taskKey IS NULL OR n.task_key = @taskKey) AND n.id IN (SELECT value FROM json_each(@ids))`, { ids: JSON.stringify(ids), taskKey })
+    this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${byIds} AND +${known} AND (@taskKey IS NULL OR n.task_key = @taskKey)`, { ids: JSON.stringify(ids), taskKey })
     if (taskKey !== undefined) this.#dropCues(taskKey)
   }
 
@@ -1061,9 +1090,9 @@ export class Store {
    * said beside them or could tell of them, and keeps the place.
    */
   forget(taskKey: string, ids?: number[], emptied: number[] = []): number {
-    const which = `${known} AND n.task_key = @taskKey${ids ? ' AND n.id IN (SELECT value FROM json_each(@ids))' : ''}`
+    const which = `${ids ? `${byIds} AND +` : ''}${known} AND n.task_key = @taskKey`
     const values = { taskKey, ids: ids && JSON.stringify(ids) }
-    const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND n.engine = @engine`, values)!
+    const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND +n.engine = @engine`, values)!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
     if (emptied.length > 0) this.#empty(emptied)
     if (removed + emptied.length > 0 && this.#db.location() !== null) {
@@ -1177,7 +1206,7 @@ export class Store {
 
   /** All that somebody said in these entries, beside their words as well, and the other words they are found by. */
   wordsOf(ids: number[]): string[] {
-    return this.#all(`SELECT ${withWords} FROM lyntai_memory_node n WHERE ${known} AND n.id IN (SELECT value FROM json_each(@ids))`, { ids: JSON.stringify(ids) }).map(wordsOfRow).concat(this.cuesOf(ids))
+    return this.#all(`SELECT ${withWords} FROM lyntai_memory_node n WHERE ${byIds} AND +${known}`, { ids: JSON.stringify(ids) }).map(wordsOfRow).concat(this.cuesOf(ids))
   }
 
   /** The words of a task that somebody said, or that tell what was, one entry after the other. */
@@ -1257,6 +1286,7 @@ const distinct = <T extends object>(rows: T[]): T[] => [...new Map(rows.map((row
 
 const select = (from = 'lyntai_memory_node n', more = ''): string =>
   `SELECT ${columns}${more} FROM ${from} JOIN lyntai_memory_position p ON p.engine = @engine`
+
 
 /** The .NET library's key of an entry, and one more part for the kind it does not know. */
 const hashOf = ({ content, occurrence, kind }: Identity): string =>

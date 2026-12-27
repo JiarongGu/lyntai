@@ -9,7 +9,7 @@ import { commonOf, dayOf, followUpIn, happeningOf, isDreamt, keptAs, listIn, mar
 import { measured, placesOf, placesReserved, rank, rankingOf, votesOf, widened, type Candidate, type Place, type Votes } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
 import { namesOf, narrow, pairsIn, piecesOf, says } from './search-terms.ts'
-import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
+import { orderKinds, ownKinds, Store, timeText, type About, type Hit, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
   AcceptOptions, Amendment, AroundOptions, Ask, Decide, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
@@ -462,11 +462,11 @@ export class Memory {
       const most = Math.min(this.#options.beside?.[kind] || (this.#options.beside?.[kind] === undefined ? besideItems : 0), everyOne)
       if (most === 0) return []
       const window = most * candidatesPerItem, admits = (n: Node) => reads(n) && (lens !== 'lookup' || scope === undefined || n.scope === scope)
-      const matched = said?.trim() ? widened(window, (few) => this.#byWords(taskKey, scope, said, few, kind).filter((s) => s.matched), admits).filter(admits) : []
+      const sight = this.#sight(admits), matched = said?.trim() ? this.#byWords(taskKey, scope, said, window, kind, sight).filter((s) => s.matched && admits(s)) : []
       const best = matched.reduce((weight, s) => Math.max(weight, s.wordWeight!), 0)
       const channels: Record<Exclude<Place['by'], 'verdict'>, Node[]> = {
         words: matched.filter((s) => s.wordWeight! >= best / 2),
-        meaning: vector ? this.#alike(vector, taskKey, scope, window, kind, admits).filter((s) => s.relevance >= resembling) : [],
+        meaning: vector ? this.#alike(vector, taskKey, scope, window, kind, sight).filter((s) => s.relevance >= resembling) : [],
         ties: widened(window, (few) => this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: few, total: few, of: kind }), admits),
       }
       const found = new Map<number, Found>()
@@ -793,11 +793,12 @@ export class Memory {
     const self = this.#store.inWords({ taskKey, scope, content, kind, occurrence: occurrenceOf(write) }).find((n) => overlaps(n.validity, now, undefined))?.id
     const found = new Map<number, { node: Node; score: number; byWords: boolean; byMeaning: boolean }>()
     const isMeant = (node: Node) => node.id !== self && !isDreamt(node.kind) && admits('current', node.validity, now)
-    for (const seed of widened(window, (few) => this.#byWords(taskKey, scope, content, few, kind), isMeant)) {
+    const sight = this.#sight(isMeant)
+    for (const seed of this.#byWords(taskKey, scope, content, window, kind, sight)) {
       if (seed.matched) found.set(seed.id, { node: seed, score: seed.relevance, byWords: true, byMeaning: false })
     }
     const near = new Map((vector ? this.#nearest(vector, taskKey, scope, everyOne, { kind }) : []).filter((n) => n.score >= resembling).map((n) => [n.id, n.score]))
-    for (const node of this.#first([...near.keys()], window, isMeant)) {
+    for (const node of this.#these(this.#first([...near.keys()], window, sight))) {
       const words = found.get(node.id)
       found.set(node.id, { node: words?.node ?? node, score: Math.max(near.get(node.id)!, words?.score ?? 0), byWords: !!words, byMeaning: true })
     }
@@ -1038,36 +1039,74 @@ export class Memory {
    */
   #gather(query: MemoryQuery, way: Way, limit: number, vector: Float32Array | undefined, reads: (node: Node) => boolean, ranking: RankingOptions, now: Date): Found[] {
     const { taskKey, scope, kind } = query, wanted = limit * candidatesPerItem
-    const channels: Channel[] = [{ by: 'words', seeds: widened(wanted, (few) => this.#byWords(taskKey, scope, query.query, few, kind), reads) }]
-    if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope, reads).slice(0, wanted) })
-    if (vector) channels.push({ by: 'meaning', seeds: this.#alike(vector, taskKey, scope, ranking.nearest ?? Math.min(nearestToQuery, wanted), kind, reads) })
+    const sight = this.#sight(reads), channels: Channel[] = [{ by: 'words', seeds: this.#byWords(taskKey, scope, query.query, wanted, kind, sight) }]
+    if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope, sight).slice(0, wanted) })
+    if (vector) channels.push({ by: 'meaning', seeds: this.#alike(vector, taskKey, scope, ranking.nearest ?? Math.min(nearestToQuery, wanted), kind, sight) })
     const share = query.query && pairsIn(query.query).length > 0 ? leastShare : 0
     return this.#follow(channels, (seeds) => seeds.filter(reads), share, taskKey, way, wanted, now)
   }
 
+  /**
+   * Who may be told, for all ways of finding: each entry is looked at once, whichever way comes upon it, and no more of it is read than the application goes by. A
+   * condition that few entries fit is held against all of them, so this is what such a recall takes.
+   */
+  #sight(reads: (node: Node) => boolean): Sight {
+    const judged = new Map<number, boolean>()
+    return {
+      reads,
+      judge: (ids) => {
+        const unknown = ids.filter((id) => !judged.has(id))
+        if (unknown.length > 0) for (const node of this.#store.glance(unknown)) judged.set(node.id, reads(node))
+        return judged
+      },
+    }
+  }
+
   /** The first of these entries that may be told, as many as are asked for; and no more than that of the others, which come first among them. */
-  #first(ids: number[], most: number, reads: (node: Node) => boolean): Node[] {
-    const found: Node[] = []
+  #first(ids: number[], most: number, sight: Sight): number[] {
+    const found: number[] = []
     let told = 0, others = 0
     for (let at = 0; at < ids.length && told < most;) {
-      const some = ids.slice(at, at += Math.max(at, Math.min(most, ids.length))), nodes = new Map(this.#store.some(some).map((n) => [n.id, n]))
-      for (const node of some.flatMap((id) => nodes.get(id) ?? [])) {
+      const some = ids.slice(at, at += Math.max(at, Math.min(most, ids.length))), judged = sight.judge(some)
+      for (const id of some) {
         if (told >= most) break
-        if (reads(node) ? told++ < most : others++ < most) found.push(node)
+        if (judged.has(id) && (judged.get(id) ? told++ < most : others++ < most)) found.push(id)
       }
     }
     return found
   }
 
-  /** What is about a subject the query names. */
-  #named(query: string, taskKey: string, scope: string | undefined, reads: (node: Node) => boolean): Seed[] {
-    const about = this.#store.subjects(taskKey, scope, 256).filter((s) => names(query, s))
-      .flatMap((s) => this.#first(this.#store.about(s, taskKey, scope, everyOne), broughtBySubject, reads))
-    return [...new Map(about.map((node) => [node.id, { ...node, relevance: 0, matched: false }])).values()]
+  /** These entries, whole and in this order. */
+  #these(ids: number[]): Node[] {
+    const nodes = new Map(this.#store.some(ids).map((n) => [n.id, n]))
+    return ids.flatMap((id) => nodes.get(id) ?? [])
   }
 
-  /** What the words of the query match, by an entry's own words or by a wording it is found by, whichever holds more of them. */
-  #byWords(taskKey: string, scope: string | undefined, query: string | undefined, limit: number, kind: string | undefined): Seed[] {
+  /** What is about a subject the query names. */
+  #named(query: string, taskKey: string, scope: string | undefined, sight: Sight): Seed[] {
+    const about = this.#store.subjects(taskKey, scope, 256).filter((s) => names(query, s))
+      .flatMap((s) => this.#first(this.#store.about(s, taskKey, scope, everyOne), broughtBySubject, sight))
+    return this.#these([...new Set(about)]).map((node) => ({ ...node, relevance: 0, matched: false }))
+  }
+
+  /**
+   * What the words of the query match: as many as are asked for that may be told, and of the others some that match as well. Mostly these are on the first page there is.
+   * Where they are not, all that matches is put in order once, by number, and it is read on in that; and whole only what is found so.
+   */
+  #byWords(taskKey: string, scope: string | undefined, query: string | undefined, most: number, kind: string | undefined, sight: Sight): Seed[] {
+    const page = this.#page(taskKey, scope, query, most, kind)
+    if (page.length < most || page.filter(sight.reads).length >= most) return page
+    const own = this.#store.hits(taskKey, scope, query, { kind }), cues = query?.trim() && this.#store.hasCues(taskKey, kind) ? this.#store.hits(taskKey, scope, query, { kind, cues: true }) : []
+    for (let few = most * 4; ; few *= 4) {
+      const hits = pageOf(own, cues, few), judged = sight.judge(hits.map((h) => h.id))
+      if (hits.length >= few && hits.filter((h) => judged.get(h.id)).length < most) continue
+      const matches = hits.filter((h) => h.matched).length, places = new Map(hits.map((h, i) => [h.id, { ...h, relevance: h.matched ? 1 - i / matches : 0 }])), left = { told: most * 4, others: most * 4 }
+      return this.#these(hits.filter((h) => left[judged.get(h.id) ? 'told' : 'others']-- > 0).map((h) => h.id)).map((node) => ({ ...node, ...places.get(node.id)! }))
+    }
+  }
+
+  /** The first that the words of the query match, by an entry's own words or by a wording it is found by, whichever holds more of them; whether or not they may be told. */
+  #page(taskKey: string, scope: string | undefined, query: string | undefined, limit: number, kind: string | undefined): Seed[] {
     const seeds = this.#store.seed(taskKey, scope, query, limit, { kind })
     if (!query?.trim() || !this.#store.hasCues(taskKey, kind)) return seeds
     const found = new Map(seeds.map((s) => [s.id, s]))
@@ -1082,14 +1121,14 @@ export class Memory {
   }
 
   /** What is near the query in meaning, by its own words or by a wording it is found by: the nearest that may be told, and of the others some that are as near. */
-  #alike(vector: Float32Array, taskKey: string, scope: string | undefined, most: number, kind: string | undefined, reads: (node: Node) => boolean): Seed[] {
+  #alike(vector: Float32Array, taskKey: string, scope: string | undefined, most: number, kind: string | undefined, sight: Sight): Seed[] {
     let near = this.#nearest(vector, taskKey, scope, everyOne, { kind })
     if (this.#store.hasCues(taskKey, kind)) {
       const best = new Map([...near, ...this.#nearest(vector, taskKey, scope, everyOne, { kind, cues: true })].sort((a, b) => a.score - b.score).map((n) => [n.id, n]))
       near = [...best.values()].sort((a, b) => b.score - a.score || b.id - a.id)
     }
     const scores = new Map(near.map((n) => [n.id, n.score]))
-    return this.#first([...scores.keys()], most, reads).map((node) => ({ ...node, relevance: Math.min(Math.max(scores.get(node.id)!, 0), 1), matched: true }))
+    return this.#these(this.#first([...scores.keys()], most, sight)).map((node) => ({ ...node, relevance: Math.min(Math.max(scores.get(node.id)!, 0), 1), matched: true }))
   }
 
   /** The seeds, with their places in each channel among those the reading admits, and what the way brings from them. */
@@ -1236,6 +1275,12 @@ interface Asked {
   known: string[]
 }
 
+/** Which entries may be told: whether one may that is at hand, and which of these numbers, with all that were asked before. */
+interface Sight {
+  reads: (node: Node) => boolean
+  judge: (ids: number[]) => Map<number, boolean>
+}
+
 /** What one way of finding brought, the best first. */
 interface Channel {
   by: Place['by']
@@ -1265,6 +1310,17 @@ function lostIn(word: string, lost: Set<string>): string | undefined {
   if (lost.has(word)) return word
   for (let length = word.length - 1; length >= 4; length--) for (let at = 0; at + length <= word.length; at++) if (lost.has(word.slice(at, at + length))) return word.slice(at, at + length)
   return undefined
+}
+
+/** The first `few` of what the words match, with the places that authoritative ones have there; and of what other words find, where these hold more than an entry's own. */
+function pageOf(own: Hit[], cues: Hit[], few: number): Hit[] {
+  const [exact, others] = [true, false].map((exact) => own.filter((h) => h.exact === exact)) as [Hit[], Hit[]], reserved = placesReserved(exact.length, others.length, few)
+  const found = new Map([...exact.slice(0, reserved), ...others.slice(0, few - reserved)].map((h) => [h.id, h]))
+  for (const cue of cues.slice(0, few)) {
+    const held = found.get(cue.id)
+    if (!held?.matched || held.wordWeight < cue.wordWeight) found.set(cue.id, cue)
+  }
+  return [...found.values()].sort((a, b) => Number(b.matched) - Number(a.matched) || Number(b.exact) - Number(a.exact) || b.wordWeight - a.wordWeight)
 }
 
 /** What is stated has to say something. */

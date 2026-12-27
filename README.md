@@ -119,7 +119,8 @@ const strict = openMemory('memory.db', {
 
 - **Begin with `'even'`.** It was never the worst of the three rules, and loses little of what either way has in front. Which of the others suits you depends on the embedder and on
   how you ask: try them with questions of your own.
-- **A model that looks puts by far the most answers first**, and with `verdict: 'only'` you read a third as much for nearly as many. But every recall with it waits for a call, and
+- **A model that looks puts by far the most answers first**, and with `verdict: 'only'` you read a third as much, for which up to six in a hundred
+  questions more had no answer among what was told. But every recall with it waits for a call, and
   pays for it: so it may be for some of them alone. [What was measured](#who-says-what-comes-first) tells how much either gives.
 - **It is only as good as who decides**: one that guesses leaves hardly an answer first. Where you are not sure of it take `verdict: 'vote'`, which costs less then. It has to see
   enough as well: 400 characters of each entry are the default, and of a longer one those that match.
@@ -356,7 +357,8 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   a date, or everything. Nothing is guessed from the text. What is over takes no place from what holds, however much of it there is.
 - **`metadata` is yours**, under whatever names, and comes back as it was given; `{}` takes it away. What the memory notes for itself is never read from it.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second
-  for ten thousand entries. A `where` that few entries fit is held against all of them, over half a second for fifteen thousand; choosing
+  for ten thousand entries. A `where` that few entries fit is held against all that match, once each: that took 0.15 of a second
+  in all among five thousand with vectors of 768 numbers, and 0.3 among fifteen thousand without; choosing
   what a dream reads takes up to about a second among four thousand.
 
 ## The file

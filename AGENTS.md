@@ -17,7 +17,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - An entry goes on changing after something was made of it. So whoever answers later than it asked says which version it saw, and what it says of another counts for nothing: a model that names
   what a write is about, one that decides what comes first, a dream before it is accepted. What was made of an entry before it was said to be another's, or of another time, rests; and
   what was taken up from others goes when nobody says it any more.
-- What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`widened`, `#first`). Whoever is shown an entry, be it the one who
+- What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`#byWords`, `#first`, `widened`),
+  by number and by what `glance` tells: whole is read only what is found so. SQL that asks for entries by their numbers goes by `byIds`, or it goes through all there are. Whoever is shown an entry, be it the one who
   decides, is told of others by `withoutHidden` alone.
 - What was worked out when a file was opened is worked out again once somebody else has written to it, whichever version that was.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
