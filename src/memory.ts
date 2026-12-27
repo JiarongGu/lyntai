@@ -11,30 +11,15 @@ import { novelty, powerLaw, type DecayState, type Forgetting, type Salience } fr
 import { lookup, wander, type Learning, type Lens } from './policies/lenses.ts'
 import { orderKinds, usualLinking, type Linking, type LinkingReader, type Written } from './policies/linking.ts'
 import { placesOf, usualRanking, type Candidate, type Ranking } from './policies/ranking.ts'
+import { sizesOf, type Sizes } from './policies/sizes.ts'
 import { associations, byKind, type Traversal } from './policies/traversal.ts'
 import type { Verify } from './policies/verification.ts'
-import type { MemoryStore, Neighbour, Node } from './store.ts'
+import type { MemoryStore, Neighbour, Node, Tie } from './store.ts'
 import type {
   Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
   MemoryTie, MemoryWrite, Reach, RecallCandidate, UpdateCandidate, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
-
-const defaultLimit = 10
-const defaultPassage = 400
-const maxHops = 2
-/** Below this an entry counts as faded. */
-const fadedFloor = 0.05
-/** Candidates read for each entry asked for. Where many are not to be told more are read, until there are as many that are. */
-const candidatesPerItem = 4
-/** How near in meaning an entry is to a write that may be a new version of it. */
-const resembling = 0.6
-/** How many neighbours a write is held against, by the policies that ask what is like it. */
-const nearestToWrite = 12
-/** What a model is given to go by when it says what a write is about. */
-const recentToAnnotate = 8
-const knownToAnnotate = 24
-const embeddedAtOnce = 32
 
 /** Ties the memory makes for what it is told: what an entry came from, and what was found together. */
 const statedKinds = ['comes-from', 'led-to', 'recalled-with']
@@ -77,10 +62,39 @@ export interface MemoryOptions {
   lenses?: Record<string, Lens>
   /** Somebody who looks at what was found before it is returned. Nobody, unless you say so. */
   verify?: Verify
+  /** How much of each: entries on a page, characters of a headline, the longest content that is taken. */
+  sizes?: Partial<Sizes>
+  /**
+   * Told what was used each time that reading teaches the memory something, and how well it had been remembered until then: for whoever wants to see how it does with what you keep, or to fit the curve to it. The memory
+   * keeps nothing of this, and nobody can tell it afterwards. What was only looked at, as by `lookup`, was not used.
+   */
+  onUsed?: (used: Used[], by: 'recall' | 'expand') => void
   /** Told when a model failed, or a part of yours, and the memory went on without it. A warning of the process when left out. */
-  onModelError?: (error: unknown, during: 'embed' | 'annotate' | 'verify' | 'link' | 'find') => void
+  onModelError?: (error: unknown, during: During) => void
   /** What time it is, for tests. */
   now?: () => Date
+}
+
+/** An entry that was used. */
+export interface Used {
+  id: number
+  /** How well it was remembered until then, 0 to 1, and what that went by. */
+  retrievability: number
+  before: DecayState
+  /** What came of it beside that it is fresh again. Missing where nothing did: it came too far down for that, or whoever looked did not name it. */
+  after?: Pick<DecayState, 'stability' | 'difficulty'>
+  /** With `verify`, whether it was said to answer. */
+  verified?: boolean
+}
+
+/** How an entry comes to its end. */
+export interface Ending {
+  taskKey: string
+  reason: string
+  /** Now, or when the one that takes its place began, when left out. One to come is noted at once, and until then the entry holds. */
+  at?: Date
+  /** The entry that took its place, where that is there already: it is told with that one from then on, in `earlier`, with the reason. */
+  by?: number
 }
 
 /** Several changes that are made whole or not at all. All of it is done at once: nothing in it is waited for. */
@@ -89,7 +103,7 @@ export interface Changes {
   amend(id: number, stated: Amendment): void
   link(from: number, to: number, how: Omit<MemoryLink, 'to'> & { weight?: number }): void
   unlink(from: number, to: number, how: Pick<MemoryLink, 'kind' | 'symmetric'>): void
-  end(id: number, how: { taskKey: string; reason: string; at?: Date }): boolean
+  end(id: number, how: Ending): boolean
   reopen(id: number, how: { taskKey: string }): void
   confirm(id: number, how: { taskKey: string; at?: Date }): void
   forget(taskKey: string, what?: string | number[]): number
@@ -105,6 +119,7 @@ export interface Changes {
 export class Memory {
   readonly #store: MemoryStore
   readonly #options: MemoryOptions
+  readonly #sizes: Sizes
   readonly #parts: Required<Pick<MemoryOptions, 'channels' | 'ranking' | 'traversal' | 'linking' | 'aging' | 'forgetting' | 'lenses'>> & { salience?: Salience; learning: Learning }
   /** Kinds of tie that no application states. */
   readonly #reserved: Set<string>
@@ -118,6 +133,9 @@ export class Memory {
     if (!(options.reserve === undefined || options.reserve >= 0)) throw new RangeError('reserve says how many places, 0 or more')
     this.#store = store
     this.#options = options
+    this.#sizes = sizesOf(options.sizes)
+    // it costs a call for every write, and nobody would see that it brings nothing
+    if (options.embedder && !channels.some((c) => c.embeds)) process.emitWarning('lyntai: there is an embedder, and none of the channels finds by meaning; add meaning() to them, or what is embedded only ties entries that are alike')
     this.#reserved = new Set([...claimed, ...orderKinds, 'resembles', 'shares-subject'])
     this.#parts = { channels, ranking, traversal, linking, aging, forgetting, salience: salience || undefined, learning: { recall: true, expand: true, most: Infinity, together: 5, walked: false, ...learning }, lenses: { lookup: lookup(), wander: wander(), ...lenses } }
     for (const [kind, apart] of Object.entries(options.apart ?? {})) store.arrange(kind, apart)
@@ -179,7 +197,7 @@ export class Memory {
       note: (taskKey, name, value) => this.#store.note(taskKey, name, value === undefined ? undefined : JSON.stringify(value)),
       reopen: (id, { taskKey }) => this.#store.reopen(this.#own(id, taskKey).id),
       entry: (id) => this.#entry(id),
-      ties: (ids, kinds) => this.#store.ties(ids, kinds),
+      ties: (ids, kinds) => this.#store.ties(ids, kinds).map(tieOf),
       notes: <T>(taskKey: string, prefix = '') => this.#notes<T>(taskKey, prefix),
       derivedFrom: (ids) => this.#store.derivedFrom(ids),
     }
@@ -190,23 +208,24 @@ export class Memory {
     const lens = this.#lens(query.lens ?? (query.kind === undefined ? undefined : 'lookup')), said = query.query?.trim() || undefined
     if (query.ranking !== undefined && !Object.hasOwn(this.#options.rankings ?? {}, query.ranking)) throw new RangeError(`there is no ranking '${query.ranking}'`)
     if (query.derived !== undefined && !['itself', 'sources', 'nothing'].includes(query.derived)) throw new RangeError(`derived: '${query.derived}' is neither 'itself' nor 'sources' nor 'nothing'`)
-    if ((query.limit ?? defaultLimit) <= 0) return { items: [] }
+    if ((query.limit ?? this.#sizes.page) <= 0) return { items: [] }
     const channels = this.#parts.channels.filter((channel) => (query.channels ? query.channels.includes(channel.name) : lens.channels?.(channel) ?? true))
+    const failed = new Set<string>(), prepare = async (c: Channel) => { try { return await c.prepare!(said!) } catch (error) { failed.add(c.name), this.#tell(error, 'find') } }
     const asked: Prepared = {
-      said, channels, vector: said === undefined || !channels.some((c) => c.embeds) ? undefined : await this.#embed(said, 'query'),
-      prepared: said === undefined ? new Map() : new Map(await Promise.all(channels.filter((c) => c.prepare).map(async (c) => [c, await this.#without('find', () => c.prepare!(said))] as const))),
+      said, channels, failed, vector: said === undefined || !channels.some((c) => c.embeds) ? undefined : await this.#embed(said, 'query'),
+      prepared: said === undefined ? new Map() : new Map(await Promise.all(channels.filter((c) => c.prepare).map(async (c) => [c, await prepare(c)] as const))),
     }
     const verdict = this.#options.verify && said !== undefined ? await this.#judged(query, lens, asked) : undefined
-    const { recall, used } = this.#store.reading(() => this.#read(query, lens, asked, verdict))
+    const { recall, used, passed } = this.#store.reading(() => this.#read(query, lens, asked, verdict))
     // what was found is worth having, though another process should keep the file from learning that it was used
     const { recall: isLearnt, most } = this.#learns(lens)
-    if (isLearnt) this.#store.attempt(() => this.#learn(used, most, this.#learns(lens).together), 100)
+    if (isLearnt) this.#tellUsed(this.#store.attempt(() => this.#learn(used, most, this.#learns(lens).together, verdict && passed), 100), 'recall')
     return recall
   }
 
   /** Opens one entry in full, whether or not it still holds, followed by what it is tied to. Nothing when there is no such entry. */
   async expand(id: number, options: ExpandOptions = {}): Promise<MemoryRecall> {
-    return this.#expand(id, options, this.#learns(this.#lens(options.lens)).expand)
+    return this.#expand(id, options, options.chosen !== false && this.#learns(this.#lens(options.lens)).expand)
   }
 
   /** Recalls, then opens what each step found and goes on from what that brings, until nothing new comes or you stop. */
@@ -242,7 +261,7 @@ export class Memory {
 
   /** The ties these entries have, to and from, or those of some kinds: what somebody stated, and what the memory tied by itself. */
   async ties(ids: number[], kinds?: string[]): Promise<MemoryTie[]> {
-    return this.#store.reading(() => this.#store.ties(ids, kinds))
+    return this.#store.reading(() => this.#store.ties(ids, kinds).map(tieOf))
   }
 
   /** Where the entries that hold now come from, by scope and by `source`, and when the latest of each was said: how recent an answer can be. */
@@ -251,11 +270,11 @@ export class Memory {
   }
 
   /** What holds now and has a `recheck`, what you never looked at first, then what you have not looked at for longest. */
-  async due({ taskKey, scope, since }: DueQuery): Promise<MemoryItem[]> {
+  async due({ taskKey, scope, since, limit }: DueQuery): Promise<MemoryItem[]> {
     return this.#store.reading(() => {
       const now = this.#now(), seen = (n: Node) => n.confirmed?.getTime() ?? -Infinity
       const due = this.#store.list({ taskKey, scope, rechecked: true }).filter((n) => admits('current', n.validity, now) && !(since && n.confirmed && n.confirmed >= since))
-      return this.#items(due.sort((a, b) => seen(a) - seen(b) || a.id - b.id).map((node) => ({ node })), { full: true, now, here: this.#here(now) })
+      return this.#items(due.sort((a, b) => seen(a) - seen(b) || a.id - b.id).slice(0, limit).map((node) => ({ node })), { full: true, now, here: this.#here(now) })
     })
   }
 
@@ -269,8 +288,11 @@ export class Memory {
     await this.change((change) => change.link(from, to, how))
   }
 
-  /** Ends an entry nothing replaces, now or at another time. It stays as history. False when it had been ended before. */
-  async end(id: number, how: { taskKey: string; reason: string; at?: Date }): Promise<boolean> {
+  /**
+   * Ends an entry, now or at another time, because nothing took its place or because something did that is there already, which you name in `by`. It stays as history. False when it had been ended before, and then
+   * the first reason stands.
+   */
+  async end(id: number, how: Ending): Promise<boolean> {
     return this.change((change) => change.end(id, how))
   }
 
@@ -280,13 +302,13 @@ export class Memory {
   }
 
   /** The entries that hold now and may be what this write is a new version of, the likeliest first. Changes nothing. */
-  async findUpdates(write: MemoryWrite, limit = defaultLimit): Promise<UpdateCandidate[]> {
+  async findUpdates(write: MemoryWrite, limit = this.#sizes.page): Promise<UpdateCandidate[]> {
     const vector = await this.#embed(write.content, 'document')
     return this.#store.reading(() => {
       const { taskKey, scope, content, kind } = write, among = { taskKey, scope, kind }, now = this.#now(), window = Math.max(limit * 5, 20)
       const self = this.#store.inWords({ taskKey, scope, content, kind, occurrence: occurrenceOf(write) }).find((n) => overlaps(n.validity, now, undefined))?.id
       const byWords = this.#store.search(content, among, window), places = new Map(byWords.map((h, i) => [h.id, 1 - i / byWords.length]))
-      const near = new Map((vector ? this.#store.nearest(vector, this.#options.embedder!.model, among, window) : []).filter((h) => h.score >= resembling).map((h) => [h.id, h.score]))
+      const near = new Map((vector ? this.#store.nearest(vector, this.#options.embedder!.model, among, window) : []).filter((h) => h.score >= this.#sizes.alike).map((h) => [h.id, h.score]))
       const found = this.#store.get(new Set([...places.keys(), ...near.keys()])).filter((n) => n.id !== self && !n.derived && admits('current', n.validity, now))
         .map((node) => ({ node, relevance: Math.max(near.get(node.id) ?? 0, places.get(node.id) ?? 0) }))
         .sort((a, b) => Number(near.has(b.node.id)) - Number(near.has(a.node.id)) || b.relevance - a.relevance || b.node.id - a.node.id).slice(0, limit)
@@ -311,10 +333,10 @@ export class Memory {
   }
 
   /**
-   * Deletes what has faded below a retrievability, 0.05 when left out, and what was last written before a date. Never what is authoritative, history, kept apart or to be looked at again, nor
+   * Deletes what has faded below a retrievability, `sizes.faded` when left out, and what was last written before a date. Never what is authoritative, history, kept apart or to be looked at again, nor
    * what another entry came from.
    */
-  async prune(taskKey: string, { scope, below = fadedFloor, before }: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
+  async prune(taskKey: string, { scope, below = this.#sizes.faded, before }: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
     if (!(below >= 0 && below <= 1)) throw new RangeError('below lies between 0 and 1')
     return this.#store.transaction(() => {
       const here = this.#here(this.#now()), old = new Set(before ? this.#store.fading(taskKey, scope, { position: here, past: Infinity, before }) : [])
@@ -329,7 +351,7 @@ export class Memory {
       return {
         entries: nodes.length,
         authoritative: nodes.filter((n) => n.grade === 'authoritative').length,
-        faded: nodes.filter((n) => !n.validity?.end && !n.apart && this.#remembered(n, here) < fadedFloor).length,
+        faded: nodes.filter((n) => !n.validity?.end && !n.apart && this.#remembered(n, here) < this.#sizes.faded).length,
         ...this.#store.counts(taskKey, scope),
       }
     })
@@ -341,7 +363,7 @@ export class Memory {
     if (!embedder) throw new Error('there is no embedder to reindex with')
     const done = { embedded: 0, failed: 0 }
     for (let after = 0; ;) {
-      const batch = this.#store.unembedded(embedder.model, taskKey, after, embeddedAtOnce)
+      const batch = this.#store.unembedded(embedder.model, taskKey, after, this.#sizes.batch)
       if (batch.length === 0) return done
       const vectors = await this.#vectors(batch.map((e) => e.content), 'document')
       if (vectors) this.#store.transaction(() => batch.forEach((e, i) => this.#store.keepVector(e.id, embedder.model, vectors[i]!)))
@@ -352,22 +374,23 @@ export class Memory {
 
   /**
    * Has the policies in `linking` tie the entries of a task that are there already, once you have changed one of them, and takes away the ties of these kinds that they had before. What
-   * somebody stated is not touched. No model is asked. With vectors it takes as long as a recall for every entry.
+   * somebody stated is not touched. No model is asked. With vectors it takes as long as a recall for every entry. All of the task when no `scope` is named, and all that is tied by itself when no `kinds` are.
    */
-  async relink(taskKey: string, kinds: string[] = this.#parts.linking.flatMap((policy) => policy.kinds)): Promise<void> {
+  async relink(taskKey: string, { scope, kinds = this.#parts.linking.flatMap((policy) => policy.kinds) }: { scope?: string; kinds?: string[] } = {}): Promise<void> {
     const policies = this.#parts.linking.filter((policy) => policy.kinds.some((kind) => kinds.includes(kind))), owned = policies.flatMap((policy) => policy.kinds)
     const unknown = kinds.find((kind) => !owned.includes(kind))
     if (unknown !== undefined) throw new RangeError(`no policy writes ties of kind '${unknown}'`)
     const ids = this.#store.transaction(() => {
-      const nodes = this.#store.list({ taskKey })
-      for (const { from, to, kind } of this.#store.ties(nodes.map((n) => n.id), owned)) this.#store.untie(from, to, [kind])
+      const nodes = this.#store.list({ taskKey, scope }), own = new Set(nodes.map((n) => n.id))
+      // what ties one of a scope to one of another is as much the other's
+      for (const { from, to, kind } of this.#store.ties(own, owned)) if (own.has(from) && own.has(to)) this.#store.untie(from, to, [kind])
       return nodes.filter((n) => !n.apart && !n.derived).map((n) => n.id)
     })
-    const model = this.#options.embedder?.model
-    for (let at = 0; at < ids.length; at += embeddedAtOnce) {
+    const model = this.#options.embedder?.model, { batch } = this.#sizes
+    for (let at = 0; at < ids.length; at += batch) {
       this.#store.transaction(() => {
         const here = this.#here(this.#now())
-        for (const entry of this.#store.get(ids.slice(at, at + embeddedAtOnce))) {
+        for (const entry of this.#store.get(ids.slice(at, at + batch))) {
           const vector = model === undefined ? undefined : this.#store.vectorOf(entry.id, model), written = { entry, nearest: this.#nearest(entry, vector), subjects: this.#store.subjectsOf(entry.id) }
           for (const policy of policies) this.#linkBy(policy, written, here)
         }
@@ -396,6 +419,7 @@ export class Memory {
   #remember(write: MemoryWrite, fresh: Fresh[]): number {
     const { taskKey, scope, content, kind, validFrom, validTo, derived } = write, now = this.#now()
     if (!content.trim()) throw new TypeError('content is blank')
+    if (content.length > this.#sizes.longest) throw new RangeError(`content has ${content.length} characters, and ${this.#sizes.longest} are the most that is taken; \`inPieces\` cuts it where a reader would stop`)
     notBlank(write, ['occurrence', 'kind', 'by', 'source', 'story', 'recheck', 'reason'])
     if (validFrom && validTo && validTo < validFrom) throw new RangeError('validTo is before validFrom')
     const replaced = [...new Set(write.supersedes)], from = [...new Set(write.from)]
@@ -403,26 +427,25 @@ export class Memory {
     if (derived && from.length === 0) throw new TypeError('what is derived says from which entries it is')
     const start = startOf(write, now, this.#store.get(replaced)), sources = from.map((id) => this.#own(id, taskKey))
     if (derived && replaced.length > 0) {
-      // it is told for as long as these hold: over, they would be gone, and it with them
-      const back = new Originals(this.#store, () => false), made = new Set([...from, ...sources.filter((n) => n.derived).flatMap((n) => back.of(n)!.map((o) => o.node.id))]), own = replaced.find((id) => made.has(id))
-      if (own !== undefined) throw new RangeError(`what is derived is made of entry ${own}, and cannot replace it; both can stand, or name in \`from\` what that one was made of itself`)
+      this.#notMadeOf(sources, replaced)
     }
     const identity = { taskKey, scope, content, kind, occurrence: occurrenceOf(write) }, same = this.#store.inWords(identity), held = same.find((n) => overlaps(n.validity, start, validTo))
     if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
     // what stands apart, or is made of what is there, buries nothing that was known, and is tied to nothing by itself
     const apart = this.#store.isApart(kind) || undefined, isQuiet = apart === true || derived === true, among = { taskKey, scope }
-    const context = isQuiet || !this.#options.annotate ? undefined : { known: this.#store.subjects(among, knownToAnnotate), recent: this.#store.get(this.#store.latest(among, recentToAnnotate).slice(0, recentToAnnotate).map((h) => h.id)).reverse().map((n) => n.content) }
+    const context = isQuiet || !this.#options.annotate ? undefined : { known: this.#store.subjects(among, this.#sizes.known), recent: this.#store.get(this.#store.latest(among, this.#sizes.recent).slice(0, this.#sizes.recent).map((h) => h.id)).reverse().map((n) => n.content) }
 
     const { at, moved } = this.#store.position(), tick = isQuiet ? undefined : this.#parts.aging.tick(write, now, moved), here = tick ? at + tick.advance : this.#here(now)
     if (tick) this.#store.moveTo(here, now)
-    const { by, at: when, source, story, note, recheck, grade, metadata, headline } = write
+    // what is said for new words alone gives way to what is said of them in any case
+    const { by, at: when, source, story, note, recheck, grade, metadata, headline } = held || !write.ifNew ? write : { ...write.ifNew, ...Object.fromEntries(Object.entries(write).filter(([, value]) => value !== undefined)) } as MemoryWrite
     const stated = {
       by, at: when, source, story, note, recheck, grade, metadata, validTo, days: daysWith(write, sources, held, now),
       // what replaces another, or comes back after it had ended, does not reach back before it
       validFrom: validFrom ?? ((replaced.length > 0 || (same.length > 0 && !held)) && !held?.validity?.from ? start : undefined),
     }
     const id = held?.id ?? this.#store.insert({
-      ...identity, ...stated, apart, derived, headline: headline ?? (grade === 'authoritative' ? content : headlineOf(content)), position: here, stability: this.#parts.forgetting.initialStability * (tick?.firmness ?? 1), now,
+      ...identity, ...stated, apart, derived, headline: headline ?? (grade === 'authoritative' ? content : headlineOf(content, this.#sizes.headline)), position: here, stability: this.#parts.forgetting.initialStability * (tick?.firmness ?? 1), now,
     })
     if (held) this.#store.state(id, { ...stated, headline }, { now, used: here })
     if (replaced.length > 0) this.#supersede(id, replaced, write.reason?.trim(), taskKey, now)
@@ -450,8 +473,14 @@ export class Memory {
     if (foundBy) fresh.push({ id, isQuiet: true, wordings: this.#store.keepWordings(id, wordingsOf(foundBy), now) })
   }
 
-  #supersede(by: number, replaced: number[], reason: string | undefined, taskKey: string, now: Date): void {
-    const { validity } = this.#entry(by)!, start = validity?.from ?? now
+  /** What is derived is told for as long as all it was made of holds: one that took the place of any of these would be gone, and they with it. */
+  #notMadeOf(sources: Node[], replaced: number[]): void {
+    const back = new Originals(this.#store, () => false), made = new Set([...sources.map((n) => n.id), ...sources.filter((n) => n.derived).flatMap((n) => back.of(n)!.map((o) => o.node.id))]), own = replaced.find((id) => made.has(id))
+    if (own !== undefined) throw new RangeError(`what is derived is made of entry ${own}, and cannot replace it; both can stand, or name in \`from\` what that one was made of itself`)
+  }
+
+  #supersede(by: number, replaced: number[], reason: string | undefined, taskKey: string, now: Date, at?: Date): void {
+    const { validity } = this.#entry(by)!, start = at ?? validity?.from ?? now
     if ((validity?.endedReason !== undefined && validity.supersededBy === undefined) || (validity?.end && validity.end <= start)) throw new Error(`entry ${by} has an end of its own by then, so it can replace nothing`)
     const after = new Set<number>()
     for (let next = validity?.supersededBy; next !== undefined && !after.has(next); next = this.#entry(next)?.validity?.supersededBy) after.add(next)
@@ -466,9 +495,15 @@ export class Memory {
     }
   }
 
-  #end(id: number, { taskKey, reason, at = this.#now() }: { taskKey: string; reason: string; at?: Date }): boolean {
+  #end(id: number, { taskKey, reason, by, at: when }: Ending): boolean {
     if (!reason.trim()) throw new TypeError('reason is blank')
-    const { validity } = this.#own(id, taskKey)
+    const { validity } = this.#own(id, taskKey), now = this.#now(), at = when ?? now
+    if (by !== undefined) {
+      if (validity?.endedReason !== undefined) return false
+      if (this.#own(by, taskKey).derived) this.#notMadeOf(this.#store.sources([by]).get(by)?.map((s) => s.node) ?? [], [id])
+      this.#supersede(by, [id], reason.trim(), taskKey, now, when)
+      return true
+    }
     if (validity?.from && at < validity.from) throw new RangeError(`entry ${id} had not begun by then`)
     return this.#store.end(id, reason.trim(), at)
   }
@@ -504,13 +539,19 @@ export class Memory {
     const read: LinkingReader = {
       before: (by) => this.#store.before(id, taskKey, by),
       about: (subject, limit) => this.#store.about(subject, { taskKey, scope }, limit + 1).filter((other) => other !== id).slice(0, limit),
+      entry: (other) => { const [node] = this.#store.get([other]); return node?.taskKey === taskKey ? node : undefined },
+      ties: (ids, kinds) => this.#store.ties(ids, kinds).map(tieOf),
+      near: (other, limit) => {
+        const node = read.entry(other), model = this.#options.embedder?.model
+        return node && model !== undefined ? this.#nearest(node, this.#store.vectorOf(other, model), limit) : []
+      },
     }
     try {
-      const links = policy.links(written, read), other = links.flatMap((l) => [l.kind, l.back ?? l.kind]).find((kind) => !policy.kinds.includes(kind))
+      const links = policy.links(written, read), other = links.flatMap((l) => [l.kind ?? [], l.back ?? []].flat()).find((kind) => !policy.kinds.includes(kind))
       if (other !== undefined) throw new RangeError(`a linking policy wrote a tie of kind '${other}', which is not one of its own`)
       for (const { to, kind, back, weight, connects } of links) {
         if (to === id) continue
-        this.#store.tie({ from: id, to, kind, weight, connects, position })
+        if (kind !== undefined) this.#store.tie({ from: id, to, kind, weight, connects, position })
         if (back !== undefined) this.#store.tie({ from: to, to: id, kind: back, weight, connects, position })
       }
     } catch (error) {
@@ -522,8 +563,8 @@ export class Memory {
   async #understand(fresh: Fresh[]): Promise<Omit<WriteResult, 'id'>[]> {
     const texts = fresh.flatMap(({ id, content, wordings }) => [...(content === undefined ? [] : [{ id, content }]), ...wordings]), vectors = new Map<number, Float32Array>()
     const embedding = (async () => {
-      for (let at = 0; at < texts.length; at += embeddedAtOnce) {
-        const batch = texts.slice(at, at + embeddedAtOnce)
+      for (let at = 0; at < texts.length; at += this.#sizes.batch) {
+        const batch = texts.slice(at, at + this.#sizes.batch)
         for (const [i, vector] of (await this.#vectors(batch.map((t) => t.content), 'document') ?? []).entries()) vectors.set(batch[i]!.id, vector)
       }
     })()
@@ -553,17 +594,17 @@ export class Memory {
   }
 
   /** What is nearest to an entry in its scope. What was derived is not counted among these, or it would be missed once it goes. */
-  #nearest({ id, taskKey, scope }: MemoryEntry, vector: Float32Array | undefined): { id: number; score: number }[] {
-    if (!vector) return []
-    const near = this.#store.nearest(vector, this.#options.embedder!.model, { taskKey, scope }, nearestToWrite * 2), derived = new Set(this.#store.get(near.map((n) => n.id)).filter((n) => n.derived).map((n) => n.id))
-    return near.filter((n) => n.id !== id && !derived.has(n.id)).slice(0, nearestToWrite)
+  #nearest({ id, taskKey, scope }: MemoryEntry, vector: Float32Array | undefined, most = this.#sizes.nearest): { id: number; score: number }[] {
+    if (!vector || most === 0) return []
+    const near = this.#store.nearest(vector, this.#options.embedder!.model, { taskKey, scope }, most * 2), derived = new Set(this.#store.get(near.map((n) => n.id)).filter((n) => n.derived).map((n) => n.id))
+    return near.filter((n) => n.id !== id && !derived.has(n.id)).slice(0, most)
   }
 
   // ——— reading ———
 
   /** What the way of reading finds, put in order; what is authoritative apart, for it has places of its own. */
-  #ordered({ taskKey, scope, kind, where, validity = 'current', limit = defaultLimit, ranking: name, derived: asked }: MemoryQuery, lens: Lens, { said, vector, channels, prepared }: Prepared, now: Date) {
-    const as = asked ?? lens.derived ?? 'itself', here = this.#here(now), wanted = limit * candidatesPerItem, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
+  #ordered({ taskKey, scope, kind, where, validity = 'current', limit = this.#sizes.page, ranking: name, derived: asked }: MemoryQuery, lens: Lens, { said, vector, channels, prepared, failed }: Prepared, now: Date) {
+    const as = asked ?? lens.derived ?? 'itself', here = this.#here(now), wanted = limit * this.#sizes.candidates, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
     const wants = (n: Node): boolean => {
       if (!judged.has(n.id)) judged.set(n.id, isWanted(where, n))
       return judged.get(n.id)!
@@ -586,7 +627,7 @@ export class Memory {
       if (missing.length > 0) for (const node of this.#store.get(missing)) known.set(node.id, node)
       return ids.flatMap((id) => known.get(id) ?? [])
     }
-    const found = new Map<number, Found>(), add = (node: Node, hop: number, relevance: number, reach?: Reach) => found.set(node.id, { entry: node, places: {}, relevance, retrievability: this.#remembered(node, here), hop, salience: node.salience, degree: node.degree, madeOf: [], reach })
+    const found = new Map<number, Found>(), add = (node: Node, hop: number, relevance: number, reach?: Reach) => found.set(node.id, { entry: node, places: {}, measures: {}, relevance, retrievability: this.#remembered(node, here), hop, salience: node.salience, degree: node.degree, madeOf: [], reach })
 
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
@@ -594,6 +635,7 @@ export class Memory {
         try {
           return channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit, prepared: prepared.get(channel), store: this.#store })
         } catch (error) {
+          failed.add(channel.name)
           this.#tell(error, 'find')
           return []
         }
@@ -626,7 +668,9 @@ export class Memory {
       }
       // what is not to be told bars no way: what it is tied to is found through it
       for (const node of nodes.filter((n) => !told.has(n.id)).slice(0, wanted)) if (!found.has(node.id)) add(node, 0, relevance.get(node.id) ?? 0)
-      const matched = rows.filter((row) => relevance.get(row.by.id) !== undefined), byMatch = placesOf(matched.map((row) => -relevance.get(row.by.id)!)), places = placesOf(byMatch.map((place, i) => place + matched[i]!.after))
+      const matched = rows.filter((row) => relevance.get(row.by.id) !== undefined)
+      for (const { node, by } of matched) found.get(node.id)!.measures[channel.name] = relevance.get(by.id)!
+      const byMatch = placesOf(matched.map((row) => -relevance.get(row.by.id)!)), places = placesOf(byMatch.map((place, i) => place + matched[i]!.after))
       // a channel that finds all of them alike has no opinion of their order
       if (new Set(matched.map((row) => row.by)).size === 1 || new Set(byMatch).size > 1) for (const [i, { node }] of matched.entries()) found.get(node.id)!.places[channel.name] = places[i]!
     }
@@ -634,7 +678,7 @@ export class Memory {
     for (const node of load(this.#store.authoritative(among, wanted))) if (!found.has(node.id)) add(node, 0, 0)
 
     let frontier = [...found.keys()]
-    for (let hop = 1; hop <= (lens.recallHops ?? maxHops) && frontier.length > 0; hop++) {
+    for (let hop = 1; hop <= (lens.recallHops ?? this.#sizes.hops) && frontier.length > 0; hop++) {
       const traversal = lens.traversal ?? this.#parts.traversal, reached = this.#step(frontier, taskKey, traversal, wanted, here).filter((n) => !found.has(n.id))
       load(reached.map((n) => n.id))
       frontier = []
@@ -663,19 +707,19 @@ export class Memory {
   }
 
   /** Has whoever is to look at it say which of what was found answers. */
-  async #judged(query: MemoryQuery, lens: Lens, asked: Prepared): Promise<number[] | undefined> {
+  async #judged(query: MemoryQuery, lens: Lens, asked: Prepared): Promise<Verdict | undefined> {
     const { judge, depth = 4 } = this.#options.verify!
     const { others, limit } = this.#store.reading(() => this.#ordered(query, lens, asked, this.#now())), shown = others.slice(0, limit * depth)
     if (shown.length === 0) return undefined
     return this.#without('verify', async () => {
       const said = await judge({ query: asked.said!, found: shown.map(({ entry: { id, headline, content }, relevance }) => ({ id, headline, content, relevance })) }), ids = new Set(shown.map((c) => c.entry.id))
-      return said && [...new Set(said)].filter((id) => ids.has(id))
+      return said && { named: [...new Set(said)].filter((id) => ids.has(id)), shown: ids }
     })
   }
 
-  #read(query: MemoryQuery, lens: Lens, asked: Prepared, verdict: number[] | undefined): { recall: MemoryRecall; used: Node[] } {
-    const { detail, passageLength = defaultPassage, charBudget, where } = query, now = this.#now(), ordered = this.#ordered(query, lens, asked, now), { stands, all, limit, here, authoritative, isStoodFor } = ordered
-    const { verdict: worth = 'first' } = this.#options.verify ?? {}, chosen = (verdict ?? []).flatMap((id) => ordered.others.find((c) => c.entry.id === id) ?? [])
+  #read(query: MemoryQuery, lens: Lens, asked: Prepared, verdict: Verdict | undefined): { recall: MemoryRecall; used: Node[]; passed: Node[] } {
+    const { detail, passageLength = this.#sizes.passage, charBudget, where } = query, now = this.#now(), ordered = this.#ordered(query, lens, asked, now), { stands, all, limit, here, authoritative, isStoodFor } = ordered
+    const { verdict: worth = 'first' } = this.#options.verify ?? {}, chosen = (verdict?.named ?? []).flatMap((id) => ordered.others.find((c) => c.entry.id === id) ?? [])
     const others = !verdict ? ordered.others : worth === 'only' ? chosen : worth === 'first' ? [...new Set([...chosen, ...ordered.others])] : voted(ordered.others, chosen)
     // authoritative entries have places kept for them, after the others, and leave room for what else was found unless they are told otherwise
     const { reserve } = this.#options, found = authoritative.some((c) => Object.keys(c.places).length > 0)
@@ -683,13 +727,17 @@ export class Memory {
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)], matcher = asked.said === undefined ? undefined : matcherOf(asked.said, stands.map((c) => c.entry))
     const rows = page.map((c) => ({ node: c.entry as Node, relevance: c.relevance, reach: c.reach, score: matcher?.score(c.entry), passage: detail === 'matching' ? matcher?.passage(c.entry.content, passageLength) : undefined }))
     const items = within(charBudget, this.#items(rows, { full: detail === 'full', where, now, here })), told = new Set(items.map((i) => i.id)), kept = new Set([...others, ...authoritative])
-    const outcomeOf = (c: Found): RecallCandidate['outcome'] => (told.has(c.entry.id) ? 'returned' : isStoodFor(c) ? 'sources' : !stands.includes(c) ? 'outside' : kept.has(c) ? 'cut' : 'dropped')
+    const onPage = new Set(page), ranked = new Set(ordered.others), judged = (id: number) => (verdict?.shown.has(id) ? { verified: verdict.named.includes(id) } : {})
+    const outcomeOf = (c: Found): RecallCandidate['outcome'] => (told.has(c.entry.id) ? 'returned' : isStoodFor(c) ? 'sources' : !stands.includes(c) ? 'outside' : onPage.has(c) ? 'budget' : kept.has(c) ? 'cut' : ranked.has(c) ? 'unanswering' : 'dropped')
+    const shown = page.map((c) => c.entry as Node).filter((n) => told.has(n.id)), channels = asked.channels.filter((c) => !(c.embeds && !asked.vector) && !asked.failed.has(c.name)).map((c) => c.name)
     return {
       recall: {
-        items, ...(verdict ? { answered: verdict.length > 0 } : {}),
-        ...(query.explain ? { candidates: [...new Set([...page, ...others, ...authoritative, ...all])].map((c) => ({ id: c.entry.id, headline: c.entry.headline, places: c.places, hop: c.hop, outcome: outcomeOf(c) })) } : {}),
+        items, channels, ...(verdict ? { answered: verdict.named.length > 0 } : {}),
+        ...(query.explain ? {
+          candidates: [...new Set([...page, ...others, ...authoritative, ...all])].map((c) => ({ id: c.entry.id, headline: c.entry.headline, places: c.places, measures: c.measures, hop: c.hop, outcome: outcomeOf(c), ...judged(c.entry.id) })),
+        } : {}),
       },
-      used: page.map((c) => c.entry as Node).filter((n) => told.has(n.id) && (!verdict || verdict.includes(n.id))),
+      used: shown.filter((n) => !verdict || verdict.named.includes(n.id)), passed: shown.filter((n) => verdict && !verdict.named.includes(n.id)),
     }
   }
 
@@ -708,8 +756,8 @@ export class Memory {
         }
       }
       let frontier = [id]
-      for (let steps = 1; steps <= Math.min(hops, lens.expandHops ?? maxHops) && frontier.length > 0; steps++) {
-        const found = this.#step(frontier, node.taskKey, traversal, defaultLimit, here, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id)), nodes = new Map(this.#store.get(found.map((n) => n.id)).map((n) => [n.id, n]))
+      for (let steps = 1; steps <= Math.min(hops, lens.expandHops ?? this.#sizes.hops) && frontier.length > 0; steps++) {
+        const found = this.#step(frontier, node.taskKey, traversal, this.#sizes.page, here, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id)), nodes = new Map(this.#store.get(found.map((n) => n.id)).map((n) => [n.id, n]))
         const reached = found.filter((n) => this.#follows(traversal, nodes.get(n.id)!, here))
         const sources = this.#store.sources([...nodes.values()].filter((n) => n.derived).map((n) => n.id))
         for (const next of reached) {
@@ -718,15 +766,16 @@ export class Memory {
         }
         frontier = reached.map((n) => n.id)
       }
-      return { items: within(options.charBudget, this.#items(rows, { full: detail === 'full', where, now, here })), opened: [node] }
+      return { items: within(options.charBudget ?? this.#sizes.expand, this.#items(rows, { full: detail === 'full', where, now, here })), opened: [node] }
     })
     const { via } = options, isWalked = this.#learns(lens).walked && via !== undefined
     if (learns && opened.length > 0) {
-      this.#store.attempt(() => {
-        this.#learn(opened, 1, 0)
+      this.#tellUsed(this.#store.attempt(() => {
+        const used = this.#learn(opened, 1, 0)
         // a tie that is there, and none is made by this
         if (isWalked && this.#store.ties([id], [via.kind]).some((t) => t.from === via.from && t.to === id)) this.#store.tie({ from: via.from, to: id, kind: via.kind, adds: true, position: this.#here(this.#now()) })
-      }, 100)
+        return used
+      }, 100), 'expand')
     }
     return { items }
   }
@@ -750,27 +799,41 @@ export class Memory {
   /** Entries as they are told: with what they came from and what has become of that, what stood in their place before, and how somebody tied them to one another. */
   #items(rows: Row[], { full, where, now, here }: { full: boolean; where?: Where; now: Date; here: number }): MemoryItem[] {
     const ids = rows.map((row) => row.node.id), among = new Set(ids)
-    const stated = Map.groupBy(ids.length > 1 ? this.#store.ties(ids).filter((t) => among.has(t.from) && among.has(t.to) && !this.#reserved.has(t.kind)) : [], (t) => t.from)
+    const ties = ids.length > 1 ? this.#store.ties(ids).filter((t) => among.has(t.from) && among.has(t.to) && !this.#reserved.has(t.kind)) : [], stated = Map.groupBy(ties, (t) => t.from)
+    const toEach = Map.groupBy(ties.filter((t) => !stated.get(t.to)?.some((back) => back.to === t.from && back.kind === t.kind)), (t) => t.to)
     const sources = this.#store.sources(ids), earlier = this.#store.earlier(ids), isWhole = (row: Row) => full || row.full === true || row.node.grade === 'authoritative', wordings = this.#store.wordings(rows.filter(isWhole).map((row) => row.node.id))
     return rows.map((row) => {
-      const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, content, ...entry } = node
+      const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, ends: _e, content, ...entry } = node
       const from = sources.get(node.id) ?? [], changed = from.filter((s) => isOtherwise(s.node, s.seen, now)).map((s) => s.node.id)
       const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end!, ...(n.validity!.endedReason === undefined ? {} : { reason: n.validity!.endedReason }) }))
       return {
         ...entry, content: whole ? content : undefined, passage, score, relevance, retrievability: this.#remembered(node, here), reach,
         from: from.length > 0 ? from.map((s) => s.node.id) : undefined, changed: changed.length > 0 ? changed : undefined, earlier: before.length > 0 ? before : undefined,
         foundBy: whole ? wordings.get(node.id) : undefined, links: stated.get(node.id)?.map(({ to, kind, note }) => ({ to, kind, ...(note === undefined ? {} : { note }) })),
+        ...(toEach.has(node.id) ? { linkedBy: toEach.get(node.id)!.map(({ from, kind, note }) => ({ from, kind, ...(note === undefined ? {} : { note }) })) } : {}),
       }
     })
   }
 
-  /** The first `most` that were used are fresh again, and so many of what was found `tied` to one another. History is read without being brought back. */
-  #learn(nodes: Node[], most: number, tied: number): void {
-    const living = nodes.filter((n) => !n.validity?.end), here = this.#here(this.#now()), together = living.slice(0, tied)
-    for (const node of living.slice(0, most)) if (node.grade === 'associative') this.#store.touch(node.id, here, this.#parts.forgetting.reinforce?.(this.#state(node, here), node))
+  /** The first `most` that were used are fresh again, and so many of what was found `tied` to one another. History is read without being brought back. What was `passed` over by whoever looked is only told of. */
+  #learn(nodes: Node[], most: number, tied: number, passed?: Node[]): Used[] {
+    const isLiving = (n: Node) => !n.validity?.end, living = nodes.filter(isLiving), here = this.#here(this.#now()), together = living.slice(0, tied), used: Used[] = []
+    for (const [i, node] of [...living, ...(passed ?? []).filter(isLiving)].entries()) {
+      if (node.grade !== 'associative') continue
+      const before = this.#state(node, here), isFresh = i < Math.min(living.length, most), held = isFresh ? this.#parts.forgetting.reinforce?.(before, node) : undefined
+      used.push({ id: node.id, retrievability: this.#remembered(node, here), before, ...(isFresh ? { after: { stability: before.stability, difficulty: before.difficulty, ...held } } : {}), ...(passed ? { verified: i < living.length } : {}) })
+      if (isFresh) this.#store.touch(node.id, here, held)
+    }
     for (const [i, a] of together.entries()) {
       for (const b of together.slice(i + 1)) for (const [from, to] of [[a.id, b.id], [b.id, a.id]] as const) this.#store.tie({ from, to, kind: 'recalled-with', adds: true, position: here })
     }
+    return used
+  }
+
+  /** Nothing where another process kept the memory from learning it. */
+  #tellUsed(used: Used[] | undefined, by: 'recall' | 'expand'): void {
+    if (!used || used.length === 0) return
+    try { this.#options.onUsed?.(used, by) } catch (error) { this.#tell(error, 'learn') }
   }
 
   /** How well an entry is still remembered. */
@@ -845,7 +908,10 @@ export class Memory {
   }
 }
 
-type During = 'embed' | 'annotate' | 'verify' | 'link' | 'find'
+type During = 'embed' | 'annotate' | 'verify' | 'link' | 'find' | 'learn'
+
+/** What whoever looked at the best that was found said of it: which answer, the best first, and which there were to look at. */
+interface Verdict { named: number[]; shown: Set<number> }
 
 /** What was written, for the models to be asked about: its words, and the other wordings that are new. */
 interface Fresh {
@@ -865,6 +931,8 @@ interface Prepared {
   vector?: Float32Array
   channels: Channel[]
   prepared: Map<Channel, unknown>
+  /** The channels that could not look. */
+  failed: Set<string>
 }
 
 /** What is told, and how one comes to it from what was found, where that is another. */
@@ -882,6 +950,9 @@ interface Row {
   passage?: MemoryItem['passage']
   full?: boolean
 }
+
+/** A tie as it is told: how it is kept is nobody's business. */
+const tieOf = ({ from, to, kind, weight, note }: Tie): MemoryTie => ({ from, to, kind, weight, ...(note === undefined ? {} : { note }) })
 
 const reachOf = ({ from, kind, weight, note }: Neighbour, steps: number, origin: number): Reach => ({ steps, origin, from, kind, weight, ...(note === undefined ? {} : { note }) })
 

@@ -40,13 +40,33 @@ export interface PowerLawOptions {
   /** Above 0, being used lengthens it for good. 0 when left out: measured in the .NET library, that deepens whatever the ranking got wrong. */
   gain?: number
   mostStability?: number
+  /** What the laws of FSRS count for once there is a `gain`, for whoever has fitted them to what was used: `onUsed` tells that. */
+  laws?: Partial<Laws>
 }
+
+/** Less is gained by what is hard, by what is held long already, and by what had hardly been forgotten. The numbers are those FSRS-6 publishes, and none was fitted to a memory such as this. */
+export interface Laws {
+  /** How much less for each step of difficulty. */
+  hard: number
+  /** How much less the longer it is held already. */
+  held: number
+  /** How much more the more of it had been forgotten. */
+  spacing: number
+  /** How far one use moves the difficulty: up where much had been forgotten, else down. */
+  change: number
+  /** Which share of the way it goes back each time, and to where: or what is hardest would stay so for good. */
+  back: number
+  backTo: number
+}
+const usualLaws: Laws = { hard: 0.08, held: 0.4, spacing: 1.5, change: 3.0194, back: 0.001, backTo: -4.77 }
 
 /**
  * The curve of FSRS, a power law: a memory of many sorts of things fades so, though each by itself fades faster. Half is left at the age of its stability,
  * whatever the tail.
  */
-export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5, mostBoost = 4, tiesHalfLife = 100, mostSalience = 4, gain = 0, mostStability = 2000 }: PowerLawOptions = {}): Forgetting {
+export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5, mostBoost = 4, tiesHalfLife = 100, mostSalience = 4, gain = 0, mostStability = 2000, laws }: PowerLawOptions = {}): Forgetting {
+  const { hard, held, spacing, change, back, backTo } = { ...usualLaws, ...laws }
+  if (![hard, held, spacing, change].every((n) => n >= 0) || !(back >= 0 && back <= 1) || !Number.isFinite(backTo)) throw new RangeError('laws: each counts for a number from 0 up, and back is a share, 0 to 1')
   const factor = 0.5 ** (1 / decay) - 1
   if (!(factor > 0 && Number.isFinite(factor))) throw new RangeError(`decay is ${decay}, which makes no curve`)
   const stabilityOf = (state: DecayState) => (state.stability > 0 ? state.stability : initialStability)
@@ -59,14 +79,13 @@ export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5,
   return {
     initialStability,
     retrievability,
-    // the three laws of FSRS: less is gained by what is hard, by what is held long already, and by what had hardly been forgotten
     ...(gain > 0 ? {
       reinforce(state: DecayState) {
         const stability = stabilityOf(state), left = retrievability(state), difficulty = Math.min(Math.max(state.difficulty, 1), 10)
-        const grown = stability * (1 + gain * Math.exp(-0.08 * (difficulty - 1)) * stability ** -0.4 * (Math.exp(1.5 * (1 - left)) - 1))
-        // nobody grades a recall, so how hard it was is told by how much had been forgotten; the numbers are those FSRS-6 publishes
-        const damped = difficulty - (3.0194 * (2 * left - 1) * (10 - difficulty)) / 9
-        return { stability: Math.max(stability, Math.min(grown, mostStability)), difficulty: state.age <= 0 ? difficulty : Math.min(Math.max(0.001 * -4.77 + 0.999 * damped, 1), 10) }
+        const grown = stability * (1 + gain * Math.exp(-hard * (difficulty - 1)) * stability ** -held * (Math.exp(spacing * (1 - left)) - 1))
+        // nobody grades a recall, so how hard it was is told by how much had been forgotten
+        const damped = difficulty - (change * (2 * left - 1) * (10 - difficulty)) / 9
+        return { stability: Math.max(stability, Math.min(grown, mostStability)), difficulty: state.age <= 0 ? difficulty : Math.min(Math.max(back * backTo + (1 - back) * damped, 1), 10) }
       },
     } : {}),
     past: (floor) => (floor > 0 ? (floor ** (1 / decay) - 1) / factor : Infinity),

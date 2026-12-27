@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import type { MemoryEntry } from '../src/index.ts'
+import { inPieces, type MemoryEntry } from '../src/index.ts'
 import { day, embedder, folder, home, ids, memoryOf } from './help.ts'
 
 test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
@@ -172,6 +172,69 @@ test('a reason was said with what took the place, and is forgotten with that', a
   for (const word of ['uixotic', '换了工']) assert.ok(left.every((bytes) => !bytes.includes(word)), word)
 })
 
+test('two that are there already can be told apart later: the one took the place of the other, and why', async (t) => {
+  for (const [paris, berlin, why, query] of [['Mei lives in Paris.', 'Mei lives in Berlin.', 'She found work there.', 'Mei lives'], ['小梅住在巴黎。', '小梅住在柏林。', '她在那边找到了工作。', '小梅住在']] as const) {
+    const memory = memoryOf(t), old = await memory.remember({ ...home, content: paris }), now = await memory.remember({ ...home, content: berlin })
+    assert.equal(await memory.end(old.id, { taskKey: 'me', by: now.id, reason: ` ${why} ` }), true)
+    const { items } = await memory.recall({ taskKey: 'me', query, lens: 'lookup' })
+    assert.deepEqual(items.map((i) => [i.id, i.earlier?.map((e) => [e.id, e.reason])]), [[now.id, [[old.id, why]]]])
+    assert.equal(await memory.end(old.id, { taskKey: 'me', by: now.id, reason: 'Again.' }), false, 'the first reason stands')
+    await memory.reopen(old.id, { taskKey: 'me' })
+    assert.equal((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.length, 2)
+  }
+
+  const memory = memoryOf(t), at = new Date('2025-12-10'), early = await memory.remember({ ...home, content: 'The office is in Rome.', validFrom: new Date('2025-01-01') }), late = await memory.remember({ ...home, content: 'The office is in Oslo.', validFrom: new Date('2025-06-01') })
+  await memory.end(early.id, { taskKey: 'me', by: late.id, reason: 'The rent went up.' })
+  assert.deepEqual((await memory.expand(early.id)).items[0]?.validity?.end, new Date('2025-06-01'), 'when the other began')
+  await memory.reopen(early.id, { taskKey: 'me' }), await memory.end(early.id, { taskKey: 'me', by: late.id, reason: 'The rent went up.', at })
+  assert.deepEqual((await memory.expand(early.id)).items[0]?.validity?.end, at, 'or when you say')
+  // what a write that supersedes may not do, this may not either
+  const bonn = await memory.remember({ ...home, content: 'The office is in Bonn.' }), sum = await memory.remember({ ...home, content: 'It moves a lot.', from: [late.id, bonn.id], derived: true })
+  await assert.rejects(memory.end(late.id, { taskKey: 'me', by: early.id, reason: 'no' }), /entry 1 has an end of its own|entry 2 replaces entry 1/)
+  await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: bonn.id, reason: 'no' }), /cannot replace itself/)
+  await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: sum.id, reason: 'no' }), /is made of entry 3, and cannot replace it/)
+  await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: 99, reason: 'no' }), /there is no entry 99/)
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'office', lens: 'lookup' })).items.map((i) => i.id).sort(), [late.id, bonn.id])
+})
+
+test('what is said for new words alone leaves what was said of those that are there', async (t) => {
+  const memory = memoryOf(t), rule = { ...home, content: 'Never open the red valve.' }, stamp = { ifNew: { grade: 'associative', metadata: { from: 'a model' }, note: 'as it said', headline: 'Valve' } } as const
+  const held = await memory.remember({ ...rule, grade: 'authoritative', metadata: { page: '12' } }), again = await memory.remember({ ...rule, ...stamp }), other = await memory.remember({ ...home, content: 'The valve is loud.', headline: 'Loud', ...stamp })
+  const told = await memory.entries({ taskKey: 'me' })
+  assert.equal(again.id, held.id)
+  assert.deepEqual(told.map((i) => [i.grade, i.metadata, i.note, i.headline]), [['authoritative', { page: '12' }, undefined, rule.content], ['associative', { from: 'a model' }, 'as it said', 'Loud']], 'and what is said in any case comes before it')
+  assert.deepEqual([told[0]?.revision, other.id], [0, 2])
+})
+
+test('whether one has told it already can be asked by the words themselves', async (t) => {
+  const memory = memoryOf(t), say = (content: string, more: object = {}) => memory.remember({ ...home, content, ...more }), held = async (content: string, more: object = {}) => ids(await memory.entries({ taskKey: 'me', content, ...more }))
+  const plain = await say('Call me back.'), mine = await say('Call me back.', { by: 'Mei' }), kind = await say('Call me back.', { kind: 'promise' }), away = await memory.remember({ taskKey: 'me', scope: 'work', content: 'Call me back.' })
+  await say('Call me back, please.'), await say('回我电话。')
+  await memory.end(plain.id, { taskKey: 'me', reason: 'She did.' })
+  const anew = await say('Call me back.')
+  assert.deepEqual([await held('Call me back.'), await held('Call me back.', { scope: 'work' }), await held('Call me back.', { kind: 'promise' }), await held('Call me'), await held('回我电话。')], [[plain.id, mine.id, kind.id, away.id, anew.id], [away.id], [kind.id], [], [6]])
+})
+
+test('an entry tells what others say it has to do with them, as well as what its own writer said', async (t) => {
+  const memory = memoryOf(t), fee = await memory.remember({ ...home, content: 'The fee is ten.' }), doubt = await memory.remember({ ...home, content: 'The fee was twelve last time.', links: [{ to: fee.id, kind: 'disputes', note: 'by the bill' }] })
+  await memory.link(fee.id, doubt.id, { kind: 'reminds-of', symmetric: true })
+  const { items } = await memory.recall({ taskKey: 'me', query: 'fee', lens: 'lookup' }), of = (id: number) => items.find((i) => i.id === id)
+  assert.deepEqual([of(fee.id)?.links, of(fee.id)?.linkedBy], [[{ to: doubt.id, kind: 'reminds-of' }], [{ from: doubt.id, kind: 'disputes', note: 'by the bill' }]])
+  assert.deepEqual([of(doubt.id)?.links?.map((l) => l.kind), of(doubt.id)?.linkedBy], [['disputes', 'reminds-of'], undefined])
+  assert.equal((await memory.recall({ taskKey: 'me', query: 'fee', lens: 'lookup', limit: 1 })).items[0]?.linkedBy, undefined, 'only where that one is told as well')
+  assert.deepEqual((await memory.ties([fee.id], ['disputes'])), [{ from: doubt.id, to: fee.id, kind: 'disputes', weight: 1, note: 'by the bill' }])
+})
+
+test('a long text is put in pieces where a reader would stop, and nothing of it is lost', () => {
+  const pieces = (text: string, most: number) => { const all = inPieces(text, most); assert.equal(all.join(''), text); assert.ok(all.every((p) => p.length <= most)); return all }
+  assert.deepEqual(pieces('One line.\nAnother.\n\nA new part. It goes on.', 30), ['One line.\nAnother.\n\n', 'A new part. It goes on.'])
+  assert.deepEqual(pieces('One line here.\nAnother one here.', 20), ['One line here.\n', 'Another one here.'])
+  assert.deepEqual(pieces('It rains. It pours. It ends.', 22), ['It rains. It pours. ', 'It ends.'])
+  assert.deepEqual(pieces('今天下雨了。我们没有出门。明天再说吧。', 14), ['今天下雨了。我们没有出门。', '明天再说吧。'])
+  assert.deepEqual([pieces('abcdefghij', 4), pieces('ab😀cd', 3), pieces('', 5), pieces('short', 5)], [['abcd', 'efgh', 'ij'], ['ab', '😀c', 'd'], [], ['short']])
+  assert.throws(() => inPieces('a', 0), /one character at least/)
+})
+
 test('an end that was a mistake can be taken back', async (t) => {
   const memory = memoryOf(t), paris = await memory.remember({ ...home, content: 'Mei lives in Paris.' }), rome = await memory.remember({ ...home, content: 'Mei lives in Rome.', supersedes: [paris.id] })
   await memory.end(rome.id, { taskKey: 'me', reason: 'she never did' })
@@ -194,7 +257,7 @@ test('what has a recheck comes due until somebody looked, and that is no use of 
   const before = (await memory.expand(fee.id, { lens: 'lookup' })).items[0]!, start = memory.now()
   assert.deepEqual(ids(await memory.due({ taskKey: 'me' })), [fee.id, gate.id])
   await memory.confirm(fee.id, { taskKey: 'me' })
-  assert.deepEqual([ids(await memory.due({ taskKey: 'me' })), ids(await memory.due({ taskKey: 'me', since: start }))], [[gate.id, fee.id], [gate.id]])
+  assert.deepEqual([ids(await memory.due({ taskKey: 'me' })), ids(await memory.due({ taskKey: 'me', since: start })), ids(await memory.due({ taskKey: 'me', limit: 1 }))], [[gate.id, fee.id], [gate.id], [gate.id]])
   assert.deepEqual({ ...(await memory.expand(fee.id, { lens: 'lookup' })).items[0]!, confirmed: undefined }, { ...before, confirmed: undefined })
   await memory.end(gate.id, { taskKey: 'me', reason: 'it is blue now' })
   assert.deepEqual(ids(await memory.due({ taskKey: 'me' })), [fee.id])

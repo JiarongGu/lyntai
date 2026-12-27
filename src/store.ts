@@ -3,6 +3,16 @@
 
 import type { MemoryEntry, MemorySource, MemoryTie } from './types.ts'
 
+/** A tie as it is kept. */
+export interface Tie extends MemoryTie {
+  /** Where the memory stood when it was last made. */
+  position: number
+  /** Whether it counts among the ties that keep an entry remembered. */
+  connects: boolean
+  /** Of a tie to what an entry came from: how that stood then. */
+  seen?: string
+}
+
 /** An entry, with what tells how well it is remembered. */
 export interface Node extends MemoryEntry {
   /** Where the memory stood when it was last used: how far it has moved on since then is the age. */
@@ -18,6 +28,8 @@ export interface Node extends MemoryEntry {
   tiedAt: number
   /** What was stated of it as such, and not only put into the metadata: by this one happening is told from another. */
   said: Pick<MemoryEntry, 'by' | 'at' | 'source' | 'story'>
+  /** The two ends its validity is made of: the one that was stated or decided, and that at which another took its place. */
+  ends: { stated?: Date; replaced?: Date }
 }
 
 /** What makes two writes one entry, as long as they speak of the same time. */
@@ -32,7 +44,13 @@ export interface NewNode extends Identity, Stated {
   apart?: true
   position: number
   stability: number
+  /** As every new entry has them when left out. */
+  difficulty?: number
+  salience?: number
+  /** When it is written. */
   now: Date
+  /** The number it had elsewhere: it is given that again where no other has it. */
+  id?: number
 }
 
 /** Whose entries: those that no kind was named for are the ones that are not kept apart. */
@@ -47,6 +65,7 @@ export interface Which {
   taskKey: string
   ids?: number[]
   scope?: string
+  content?: string
   kind?: string
   occurrence?: string
   story?: string
@@ -130,7 +149,7 @@ export interface MemoryStore {
   /** What these are tied to in their task, one tie of each kind to each, the strongest first. */
   neighbours(ids: number[], taskKey: string, reads: { kinds?: string[]; without?: string[]; perKind: number; total: number }): Neighbour[]
   /** The ties these have, to and from. */
-  ties(ids: Iterable<number>, kinds?: string[]): MemoryTie[]
+  ties(ids: Iterable<number>, kinds?: string[]): Tie[]
   /** The entry written before this one that is no kind of its own: in the same scope, or anywhere in the task with the same value under a metadata key. */
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined
   /** What each came from. */

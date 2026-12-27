@@ -47,6 +47,11 @@ export interface MemoryWrite {
   grade?: Grade
   /** Yours to read back, whatever else you know of it. Replaced whole when given again, and taken away by `{}`. */
   metadata?: Record<string, string>
+  /**
+   * What is said of it only where these words are new. Where they are held already, what was said of them stays. For whoever puts the same on all that it writes, such as a tool that a model calls: said once more,
+   * nothing that you had noted of an entry is written over, and one that must not be forgotten stays one.
+   */
+  ifNew?: Pick<MemoryWrite, 'grade' | 'metadata' | 'headline' | 'note' | 'recheck'>
   /** When it began to hold in the world, which need not be when it was written. What replaces another holds from `at`, else from now. */
   validFrom?: Date
   /** When it stopped holding. */
@@ -71,6 +76,13 @@ export interface MemoryLink {
   kind: string
   symmetric?: boolean
   /** What the two have to do with one another, in words. */
+  note?: string
+}
+
+/** What the writer of another entry said that one has to do with this. It is the word of that writer, and no finding. */
+export interface MemoryLinkedBy {
+  from: number
+  kind: string
   note?: string
 }
 
@@ -110,11 +122,11 @@ export interface MemoryQuery {
   /** These entries alone, also where they are kept `apart`. Read as `lookup` does, unless you name a lens. */
   kind?: string
   where?: Where
-  /** 10 when left out. `Infinity` for all there are. */
+  /** `sizes.page` when left out, which is 10. `Infinity` for all there are. */
   limit?: number
   /** `headline` when left out: a recall is a cheap index, and `expand` opens an entry. */
   detail?: Detail
-  /** The longest passage `matching` returns: 400 characters when left out. */
+  /** The longest passage `matching` returns: `sizes.passage` when left out, which is 400 characters. */
   passageLength?: number
   /** Leaves out what does not fit in so many characters, though never the first entry or an authoritative one. */
   charBudget?: number
@@ -131,12 +143,12 @@ export interface MemoryQuery {
   ranking?: string
   /** What to tell where something `derived` is found, for this recall alone. `sources` for `lookup` when left out, else `itself`. */
   derived?: DerivedAs
-  /** Tells in `candidates` what else was found, and why it is not among the items. */
+  /** Tells in `candidates` what else was found, and why it is not among the items; and how near in meaning each of them is. */
   explain?: boolean
 }
 
 export interface ExpandOptions {
-  /** How many ties away to go: 1 when left out, 2 at most. */
+  /** How many ties away to go: 1 when left out, and `sizes.hops` at most, which is 2. */
   hops?: number
   detail?: 'headline' | 'full'
   charBudget?: number
@@ -147,6 +159,8 @@ export interface ExpandOptions {
   kinds?: string[]
   /** Find nothing when the entry belongs to another task. */
   taskKey?: string
+  /** False where a program opens it by itself, and nobody chose it: then it is not remembered better for that. */
+  chosen?: boolean
   /** The way that led you to it, the item's `reach`: with `learning.walked` the last tie of it weighs more for that. */
   via?: Reach
 }
@@ -234,6 +248,8 @@ export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
   foundBy?: string[]
   /** What a writer said this entry has to do with others of the same answer. */
   links?: MemoryLink[]
+  /** And what the writers of these said that theirs have to do with this one, such as that one `disputes` it. A tie that was stated both ways is among the `links`. */
+  linkedBy?: MemoryLinkedBy[]
   reach?: Reach
 }
 
@@ -252,6 +268,11 @@ export interface Earlier {
 
 export interface MemoryRecall {
   items: MemoryItem[]
+  /**
+   * Of a recall, by which channels it was looked for. One that is missing was not asked, failed, or had nothing to go by: without `meaning` nobody looked for the meaning of the question, and that
+   * nothing was found by it says nothing.
+   */
+  channels?: string[]
   /** With `verify`, whether any of what was found answers. Missing where nobody judged that. */
   answered?: boolean
   /** With `explain`, all that was found, in the order it was put in. */
@@ -263,12 +284,16 @@ export interface RecallCandidate {
   headline: string
   /** Its place in each channel that has an opinion of it. */
   places: Record<string, number>
+  /** What each of these made of it in a measure of its own, 0 to 1. Of `meaning` that is how near it is: where that is low for all of them, nothing close is known. How low is low, your embedder says. */
+  measures: Record<string, number>
   hop: number
   /**
-   * `cut` for want of room, by the limit or the budget; `sources` where what it was made of stands in its place; `outside` what does not hold in this reading, or `where` left out; `dropped`
-   * by the ranking.
+   * `cut` by the limit, and `budget` by the characters; `unanswering` where whoever looked at it did not name it, and only what is named is told; `sources` where what it was made of stands in its
+   * place; `outside` what does not hold in this reading, or `where` left out; `dropped` by the ranking.
    */
-  outcome: 'returned' | 'cut' | 'sources' | 'outside' | 'dropped'
+  outcome: 'returned' | 'cut' | 'budget' | 'unanswering' | 'sources' | 'outside' | 'dropped'
+  /** With `verify`, whether it was said to answer. Missing where nobody was shown it. */
+  verified?: boolean
 }
 
 export interface WalkOptions {
@@ -297,6 +322,8 @@ export interface EntriesQuery {
   taskKey: string
   ids?: number[]
   scope?: string
+  /** In these very words: whether you have told it already. */
+  content?: string
   kind?: string
   /** The happening its writer named: whether it is held already, ended or not. */
   occurrence?: string
@@ -324,6 +351,8 @@ export interface DueQuery {
   scope?: string
   /** What was looked at since then is left out. All that has a `recheck` when left out. */
   since?: Date
+  /** The most to tell: all when left out. */
+  limit?: number
 }
 
 /** A tie as somebody stated it, or the memory made it. */
@@ -372,3 +401,14 @@ export interface Embedder {
 
 /** Has a language model answer, in words. */
 export type Ask = (prompt: { system: string; user: string }) => Promise<string>
+
+/** Something that a language model can be given to call: plain data and a function, for whatever runs your model. */
+export interface Tool {
+  name: string
+  /** What the model is told of it. */
+  description: string
+  /** What it takes, as a JSON schema. */
+  parameters: { type: 'object'; properties: Record<string, unknown>; required?: string[] }
+  /** Takes what the model gave, as an object or as the text of one, and gives the text the model is told. What cannot be done is said there, as an `error` it can act on. */
+  run(given: unknown): Promise<string>
+}

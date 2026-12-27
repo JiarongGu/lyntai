@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { bare, narrow, pairsAsked, shortIn, waysToWrite, wordsIn } from '../search-terms.ts'
-import type { Among, Hit, Identity, MemoryStore, NewNode, NewTie, Neighbour, Node, Source, Stated, Which } from '../store.ts'
-import type { MemorySource, MemoryTie } from '../types.ts'
+import type { Among, Hit, Identity, MemoryStore, NewNode, NewTie, Neighbour, Node, Source, Stated, Tie, Which } from '../store.ts'
+import type { MemorySource } from '../types.ts'
 import { grades, hashOf, keptAs, metadataFor, namesOf, nodeOf, timeOf, timeText, type Row } from './rows.ts'
 import { indexOf, indexPairs, openDatabase, ownOf, type Standing } from './schema.ts'
 
@@ -124,13 +124,13 @@ export class SqliteStore implements MemoryStore {
     const values = {
       taskKey: node.taskKey, scope: node.scope, headline: node.headline, content: node.content, hash: hashOf(node), occurrence: node.occurrence, grade: grades[node.grade ?? 'associative'],
       metadata: metadataFor(node), now: timeText(node.now), position: node.position, stability: node.stability, validFrom: timeText(node.validFrom), validTo: timeText(node.validTo),
-      kind: node.kind, standing, days: node.days?.join(' '), recheck: node.recheck, derived: node.derived && 1,
+      kind: node.kind, standing, days: node.days?.join(' '), recheck: node.recheck, derived: node.derived && 1, id: node.id, difficulty: node.difficulty, salience: node.salience,
     }
     // the entry last begun has the key of the words, and one before it makes way
     this.#run(`UPDATE lyntai_memory_node SET content_hash = content_hash || '#' || id WHERE engine = ${engine} AND task_key = @taskKey AND scope = @scope AND content_hash = @hash`, values)
-    const { id } = this.#get(`INSERT INTO lyntai_memory_node (engine, task_key, scope, headline, content, content_hash, occurrence, grade, metadata, created_at, written_at,
+    const { id } = this.#get(`INSERT INTO lyntai_memory_node (id, difficulty, salience, engine, task_key, scope, headline, content, content_hash, occurrence, grade, metadata, created_at, written_at,
         last_recalled_position, stability, valid_from, valid_to, entry_kind, standing, days, recheck, derived)
-      VALUES (${engine}, @taskKey, @scope, @headline, @content, @hash, @occurrence, @grade, @metadata, @now, @now, @position, @stability, @validFrom, @validTo, @kind, @standing, @days, @recheck, @derived)
+      VALUES ((SELECT @id WHERE NOT EXISTS (SELECT 1 FROM lyntai_memory_node WHERE id = @id)), COALESCE(@difficulty, 5), COALESCE(@salience, 1), ${engine}, @taskKey, @scope, @headline, @content, @hash, @occurrence, @grade, @metadata, @now, @now, @position, @stability, @validFrom, @validTo, @kind, @standing, @days, @recheck, @derived)
       RETURNING id`, values)!
     indexPairs(this.#db, id)
     return id
@@ -165,11 +165,11 @@ export class SqliteStore implements MemoryStore {
     return this.#nodes(`${inTask} AND n.content_hash >= @hash AND n.content_hash < @hash || '$' ORDER BY n.id DESC`, { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity) })
   }
 
-  list({ taskKey, ids, scope, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
+  list({ taskKey, ids, scope, content, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
     const has = [...(story === undefined ? [] : [[namesOf.story, story] as const]), ...(source === undefined ? [] : [[namesOf.source, source] as const]), ...Object.entries(metadata).map(([key, value]) => [[keptAs(key)], value] as const)]
     const values = Object.fromEntries(has.flatMap(([keys, value], i) => [[`keys${i}`, JSON.stringify(keys)], [`value${i}`, value]]))
-    return this.#nodes(`${ids ? `${byIds} AND +` : ''}${inTask} AND (@kind IS NULL OR n.entry_kind = @kind)${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
-      ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, kind, occurrence, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
+    return this.#nodes(`${ids ? `${byIds} AND +` : ''}${inTask} AND (@kind IS NULL OR n.entry_kind = @kind)${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~'"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
+      ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, hash: content === undefined ? undefined : hashOf({ content }), kind, occurrence, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
   }
 
   #nodes(where: string, values: Row): Node[] {
@@ -271,10 +271,10 @@ export class SqliteStore implements MemoryStore {
     }).map((row) => noted(row) as Neighbour)
   }
 
-  ties(ids: Iterable<number>, kinds?: string[]): MemoryTie[] {
-    const by = (end: string) => `SELECT from_id AS "from", to_id AS "to", kind, weight, note FROM lyntai_memory_edge
+  ties(ids: Iterable<number>, kinds?: string[]): Tie[] {
+    const by = (end: string) => `SELECT from_id AS "from", to_id AS "to", kind, weight, note, strengthened_position AS position, connects, seen FROM lyntai_memory_edge
       WHERE ${end} IN (SELECT value FROM json_each(@ids)) AND (@kinds IS NULL OR kind IN (SELECT value FROM json_each(@kinds)))`
-    return this.#all(`${by('from_id')} UNION ${by('to_id')} ORDER BY 1, 2, 3`, { ids: listed(ids), kinds: kinds && JSON.stringify(kinds) }).map((row) => noted(row) as MemoryTie)
+    return this.#all(`${by('from_id')} UNION ${by('to_id')} ORDER BY 1, 2, 3`, { ids: listed(ids), kinds: kinds && JSON.stringify(kinds) }).map((row) => ({ ...noted(row), connects: row.connects === 1, seen: row.seen ?? undefined }) as Tie)
   }
 
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined {

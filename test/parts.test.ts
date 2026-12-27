@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   associations, blend, byCalendar, byKind, everything, wander, bySequence, derivedFirst, fusion, identifiers, inBursts, lookup, openMemory, paced, perLength, perWrite, powerLaw, product, SqliteStore, subjectsBy, together, usualChannels, usualLinking, usualRanking, words,
-  type Channel, type Linking, type MemoryOptions, type Ranking,
+  type Channel, type Laws, type Linking, type MemoryOptions, type Ranking, type Used,
 } from '../src/index.ts'
 import { day, embedder, home, ids, memoryOf } from './help.ts'
 
@@ -53,6 +53,90 @@ test('what comes first is for the ranking to say, for all recalls or for one by 
   await assert.rejects(order('newest'), /there is no ranking 'newest'/)
   assert.deepEqual(ids((await (await fill({ ranking: oldest })).recall({ taskKey: 'me', query: 'boiler' })).items), [1, 2, 3])
   assert.throws(() => fusion({ fresh: -1 }), /a number from 0 up/)
+})
+
+test('a ranking can be told from where on what it holds weak is not worth a place', async (t) => {
+  const told = async (ranking: Ranking) => {
+    const memory = memoryOf(t, { ranking })
+    for (const content of ['The boiler is loud, that loud boiler.', 'The boiler is old.', 'It rained on the boiler and on the roof, and on all that was left out there.']) await memory.remember({ ...home, content })
+    await memory.recall({ taskKey: 'me', query: 'loud boiler', channels: ['words'], limit: 1 })
+    const { items, candidates } = await memory.recall({ taskKey: 'me', query: 'loud boiler', explain: true, channels: ['words'] })
+    return [items.length, candidates?.filter((c) => c.outcome === 'dropped').length]
+  }
+  assert.deepEqual([await told(fusion()), await told(fusion({ fresh: 0, near: 0, floor: 0.99 })), await told(blend(fusion(), product(), { floor: 0.99 }))], [[3, 0], [1, 2], [1, 2]])
+  for (const floor of [-0.1, 1, NaN]) for (const make of [() => fusion({ floor }), () => product({ floor })]) assert.throws(make, /a share of the best/)
+})
+
+test('a recall says by which channels it was looked for, and what each made of what it found', async (t) => {
+  const down: { is: boolean } = { is: false }, memory = memoryOf(t, { embedder: { model: 'm', embed: async (texts, role) => { if (down.is) throw new Error('down'); return embedder.embed(texts, role) } }, onModelError: () => {} })
+  const car = await memory.remember({ ...home, content: 'The car is red.' }), cat = await memory.remember({ ...home, content: 'A cat sleeps.' })
+  const ask = (more: object = {}) => memory.recall({ taskKey: 'me', query: 'automobile', lens: 'lookup', explain: true, ...more }), of = (r: Awaited<ReturnType<typeof ask>>, id: number) => r.candidates?.find((c) => c.id === id)
+  const both = await ask()
+  assert.deepEqual([both.channels, Object.keys(of(both, car.id)!.measures)], [['words', 'meaning'], ['meaning']])
+  assert.ok(of(both, car.id)!.measures.meaning! > 0.9 && of(both, cat.id)!.measures.meaning! < 0.1, 'so that one can say that nothing close is known')
+  assert.deepEqual([(await ask({ channels: ['words'] })).channels, (await memory.recall({ taskKey: 'me', query: 'car' })).channels], [['words'], ['words', 'meaning', 'subjects']])
+  down.is = true
+  assert.deepEqual([(await ask()).channels, (await ask()).items], [['words'], []], 'nothing was found, for nobody looked for the meaning')
+  // what a channel made of it is there for a ranking of yours as well
+  const nearest: Ranking = (found) => [...found].sort((a, b) => (b.measures.meaning ?? 0) - (a.measures.meaning ?? 0)), other = memoryOf(t, { embedder, ranking: nearest })
+  for (const content of ['The car, a car.', 'It rained on the lease of the automobile.']) await other.remember({ ...home, content })
+  assert.equal((await other.recall({ taskKey: 'me', query: 'the lease of the car' })).items[0]?.id, 2)
+})
+
+test('to see why an entry was not told, one is told which bound it was that kept it out', async (t) => {
+  const fill = async (options: MemoryOptions) => {
+    const memory = memoryOf(t, options)
+    for (const content of ['The boiler, the boiler.', 'A boiler in the cellar.', 'Otto mends whatever is broken, a boiler as well.']) await memory.remember({ ...home, content })
+    return async (more: object) => (await memory.recall({ taskKey: 'me', query: 'boiler', lens: 'lookup', explain: true, ...more })).candidates!.map((c) => [c.id, c.outcome, c.verified])
+  }
+  const plain = await fill({}), only = await fill({ verify: { judge: async () => [3], depth: 2, verdict: 'only' } })
+  assert.deepEqual([await plain({ limit: 1 }), await plain({ charBudget: 30 })].map((all) => all.map(([, outcome]) => outcome)), [['returned', 'cut', 'cut'], ['returned', 'budget', 'budget']])
+  assert.deepEqual((await only({ limit: 1 })).sort(), [[1, 'unanswering', false], [2, 'unanswering', false], [3, 'unanswering', undefined]], 'the third was not shown to it')
+  assert.deepEqual((await only({ limit: 2 })).sort(), [[1, 'unanswering', false], [2, 'unanswering', false], [3, 'returned', true]])
+})
+
+test('how much of each is for you to say, and what cannot be is refused', async (t) => {
+  const fill = async (sizes: MemoryOptions['sizes'], options: MemoryOptions = {}) => {
+    const memory = memoryOf(t, { sizes, ...options })
+    for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `The boiler hums, day ${i}. ${'It is loud and old. '.repeat(20)}` })
+    return memory
+  }
+  const usual = await fill({}), small = await fill({ page: 3, headline: 20, passage: 40, expand: 60, longest: 500, hops: 1, faded: 0.9 }), recall = { taskKey: 'me', query: 'boiler', detail: 'matching' } as const
+  const [many, few] = [await usual.recall(recall), await small.recall(recall)]
+  assert.deepEqual([many.items.length, few.items.length, few.items[0]!.headline, few.items[0]!.passage!.text.length <= 40, many.items[0]!.passage!.text.length > 300], [10, 3, 'The boiler hums, day…', true, true])
+  assert.ok((await usual.expand(5, { lens: 'wander', hops: 2 })).items.length > 2 && (await small.expand(5, { lens: 'wander' })).items.length === 1, 'an entry that is opened is there, however long it is')
+  assert.ok((await small.expand(5, { lens: 'wander', charBudget: 5000, hops: 2 })).items.every((i) => !i.reach || i.reach.steps === 1))
+  await assert.rejects(small.remember({ ...home, content: 'x'.repeat(501) }), /501 characters, and 500 are the most/)
+  assert.ok((await small.count('me')).entries === 20 && (await small.count('me')).faded > (await usual.count('me')).faded)
+  assert.ok(await small.prune('me') > 0)
+  assert.throws(() => openMemory(':memory:', { sizes: { page: 0 } }), /page is 1 or more/)
+  assert.throws(() => openMemory(':memory:', { sizes: { faded: 2 } }), /faded is between 0 and 1/)
+  assert.throws(() => openMemory(':memory:', { sizes: { pages: 5 } as never }), /none called 'pages'/)
+
+  // what a model is shown, and how many texts at once
+  const shown: number[][] = [], batches: number[] = [], annotate: MemoryOptions['annotate'] = async ({ known, recent }) => { shown.push([known.length, recent.length]); return [`name ${shown.length}`] }
+  const told = await fill({ recent: 2, known: 1, batch: 5 }, { annotate, embedder: { model: 'other', embed: async (texts, role) => { batches.push(texts.length); return embedder.embed(texts, role) } } })
+  batches.length = 0
+  await told.amend(1, { taskKey: 'me', foundBy: Array.from({ length: 12 }, (_, i) => `other words ${i}`) })
+  assert.deepEqual([shown.at(-1), batches], [[1, 2], [5, 5, 2]])
+  assert.ok((await told.findUpdates({ ...home, content: 'boiler' }, 3)).length === 3)
+})
+
+test('who would see how it does is told what was used, and how well it had been remembered', async (t) => {
+  const told: [string, Used[]][] = [], memory = memoryOf(t, { onUsed: (used, by) => told.push([by, used]), learning: { most: 1 }, verify: { judge: async ({ found }) => found.slice(0, 2).map((f) => f.id) }, forgetting: powerLaw({ gain: 2 }) })
+  for (const content of ['The boiler hums.', 'The boiler, the old boiler.', 'A boiler in the cellar of the house.']) await memory.remember({ ...home, content })
+  const rule = await memory.remember({ ...home, content: 'Never open the boiler.', grade: 'authoritative' })
+  for (let i = 0; i < 20; i++) await memory.remember({ taskKey: 'me', scope: 'log', content: `Line ${i}.` })
+  await memory.recall({ taskKey: 'me', query: 'boiler', lens: 'lookup' })
+  assert.equal(told.length, 0, 'what was only looked at was not used')
+  const { items } = await memory.recall({ taskKey: 'me', query: 'boiler' }), [by, used] = told.at(-1)!
+  assert.deepEqual([by, used.length, used.some((u) => u.id === rule.id), used.map((u) => [u.verified, u.after !== undefined])], ['recall', items.length - 1, false, used.map((_, i) => [i < 2, i < 1])])
+  assert.ok(used[0]!.before.age > 19 && used[0]!.retrievability < 0.6 && used[0]!.after!.stability > used[0]!.before.stability)
+  await memory.expand(2), await memory.expand(2, { chosen: false })
+  assert.deepEqual([told.length, told[1]![0], told[1]![1].map((u) => [u.id, 'verified' in u])], [2, 'expand', [[2, false]]], 'and one that nobody chose was not used either')
+  const during: string[] = [], other = memoryOf(t, { onUsed: () => { throw new Error('no') }, onModelError: (_, d) => during.push(d) })
+  await other.remember({ ...home, content: 'The boiler hums.' })
+  assert.deepEqual([(await other.recall({ taskKey: 'me', query: 'boiler' })).items.length, during], [1, ['learn']])
 })
 
 test('a ranking may drop what it holds too weak, but never what must not be forgotten', async (t) => {
@@ -122,6 +206,15 @@ test('how fast an entry fades can go by what it is, and using one can hold it lo
   assert.ok(await used(2) > await used(0) + 0.05)
 })
 
+test('what the laws of the curve count for is for whoever has fitted them to say', () => {
+  const state = { age: 20, stability: 20, difficulty: 5, salience: 1, strength: 0, strengthAge: 0 }, after = (laws?: Partial<Laws>) => powerLaw({ gain: 1, laws }).reinforce!(state, {} as never)
+  const usual = after()
+  assert.deepEqual([Number(usual.stability.toFixed(3)), Number(usual.difficulty.toFixed(3))], [24.894, 4.99], 'as the .NET library has it')
+  assert.ok(after({ spacing: 3 }).stability > usual.stability && after({ hard: 1 }).stability < usual.stability && after({ held: 1 }).stability < usual.stability)
+  assert.ok(after({ back: 1, backTo: 9 }).difficulty === 9 && after({ back: 0 }).difficulty === 5)
+  assert.throws(() => powerLaw({ laws: { hard: -1 } }), /a number from 0 up/)
+})
+
 test('which ties a write makes can be chosen, and one of yours stands beside them', async (t) => {
   const byPlace: Linking = { kinds: ['same-place'], links: ({ entry }, read) => { const place = entry.metadata?.place, to = place && read.before({ key: 'place', value: place }); return to ? [{ to, kind: 'same-place', back: 'same-place' }] : [] } }
   const memory = memoryOf(t, { linking: [byPlace] })
@@ -131,6 +224,45 @@ test('which ties a write makes can be chosen, and one of yours stands beside the
   await assert.rejects(memory.link(1, 2, { kind: 'same-place' }), /written by the memory itself/)
   assert.throws(() => openMemory(':memory:', { linking: [bySequence(), bySequence()] }), /'precedes' are written by more than one/)
   assert.throws(() => openMemory(':memory:', { channels: [words(), words()] }), /two named 'words'/)
+})
+
+test('a rule for ties can look at what it ties to, and say which way the tie leads and whether it holds the two', async (t) => {
+  const near: unknown[] = [], answers: Linking = {
+    kinds: ['answered-by'], waits: true,
+    links: ({ entry }, read) => {
+      const before = read.before({ scope: entry.scope }), asked = before === undefined ? undefined : read.entry(before)
+      near.push([read.near(1, 2).map((n) => n.id), read.entry(99), read.ties([1]).length])
+      return asked?.content.endsWith('?') && asked.by !== entry.by ? [{ to: asked.id, back: 'answered-by' }] : []
+    },
+  }
+  const memory = memoryOf(t, { embedder, linking: [answers] })
+  for (const [by, content] of [['Mei', 'Where is the car?'], ['Mei', 'And who has the cat?'], ['Otto', 'The automobile is in the yard.'], ['Lin', 'It rains.']] as const) await memory.remember({ ...home, by, content })
+  assert.deepEqual((await memory.ties([1, 2, 3, 4])).map((l) => [l.from, l.to, l.kind]), [[2, 3, 'answered-by']], 'from the question to the answer, and not back')
+  assert.deepEqual(near.at(-1), [[3, 4], undefined, 0])
+
+  const held = async (connects: boolean) => {
+    const other = memoryOf(t, { linking: [bySequence({ connects })] })
+    for (let i = 0; i < 3; i++) await other.remember({ ...home, content: `Line ${i}.` })
+    return (await other.entries({ taskKey: 'me' })).map((i) => i.degree)
+  }
+  assert.deepEqual([await held(false), await held(true)], [[0, 0, 0], [1, 2, 1]])
+})
+
+test('ties can be made anew in one scope alone, and what leads out of it stays', async (t) => {
+  const memory = memoryOf(t, { linking: usualLinking('thread') }), all: number[] = []
+  for (const [scope, content] of [['a', 'One.'], ['b', 'Two.'], ['a', 'Three.'], ['b', 'Four.']] as const) all.push((await memory.remember({ taskKey: 'me', scope, content, metadata: { thread: 't' } })).id)
+  const before = await memory.ties(all)
+  await memory.relink('me', { scope: 'a' })
+  assert.deepEqual(await memory.ties(all), before)
+})
+
+test('an embedder that no channel makes use of is told of', async (t) => {
+  const told: string[] = [], hear = (warning: Error) => { if (warning.message.startsWith('lyntai: there is an embedder')) told.push(warning.message) }
+  process.on('warning', hear)
+  memoryOf(t, { embedder, channels: [words()] }), memoryOf(t, { embedder }), memoryOf(t, { channels: [words()] })
+  await new Promise((resolve) => setImmediate(resolve))
+  process.off('warning', hear)
+  assert.equal(told.length, 1)
 })
 
 test('a way of following ties can pass by what is hardly remembered, or whatever a rule of yours says', async (t) => {
@@ -158,8 +290,8 @@ test('once the linking is another, what is there already can be tied by it as we
   await other.link(1, 2, { kind: 'mine' })
   await other.relink('me')
   assert.deepEqual([...new Set((await other.ties(said)).map((l) => l.kind))].sort(), ['follows', 'follows-in-thread', 'mine', 'precedes', 'precedes-in-thread', 'resembles', 'shares-subject'])
-  await other.relink('me', ['resembles', 'precedes', 'follows'])
-  await assert.rejects(other.relink('me', ['mine']), /no policy writes/)
+  await other.relink('me', { kinds: ['resembles', 'precedes', 'follows'] })
+  await assert.rejects(other.relink('me', { kinds: ['mine'] }), /no policy writes/)
 })
 
 /** The same three entries, written while nothing was tied and read by whoever ties. */

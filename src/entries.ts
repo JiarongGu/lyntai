@@ -3,8 +3,6 @@
 import { createHash } from 'node:crypto'
 import type { MemoryEntry, MemoryItem, MemoryWrite, Reading, Validity } from './types.ts'
 
-const headlineLength = 120
-
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
 /** The day by the clock of the computer, which is the day of whoever sits at it. */
@@ -75,16 +73,16 @@ export function within(budget: number | undefined, items: MemoryItem[]): MemoryI
 }
 
 /** The start of the content on one line, cut at a space where there is one near enough, and never inside a character. */
-export function headlineOf(content: string): string {
+export function headlineOf(content: string, most: number): string {
   const line = content.replace(/\r\n|[\n\r\f\v\x1c-\x1e\x85\u2028\u2029]/g, ' ').trim()
-  if (line.length <= headlineLength) return line
-  let cut = line.lastIndexOf(' ', headlineLength)
-  if (cut < headlineLength / 2) {
+  if (line.length <= most) return line
+  let cut = line.lastIndexOf(' ', most)
+  if (cut < most / 2) {
     cut = 0
     for (const { segment } of new Intl.Segmenter().segment(line)) {
-      if (cut + segment.length > headlineLength) break
+      if (cut + segment.length > most) break
       cut += segment.length
     }
   }
-  return `${line.slice(0, cut || headlineLength).trimEnd()}…`
+  return `${line.slice(0, cut || most).trimEnd()}…`
 }
