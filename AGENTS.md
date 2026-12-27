@@ -15,14 +15,16 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - Nothing an application writes is taken for something the memory noted, in new files and in old: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`,
   and read through `metadataIn`; and which entries a dream wrote stands in a table of its own, by the record of that dream. What a dream takes back or a deletion takes along is of its own task.
 - An entry goes on changing after something was made of it. So whoever answers later than it asked says which version it saw, and what it says of another counts for nothing: a model that names
-  what a write is about, one that decides what comes first, a dream before it is accepted. Which version that is tells `versionOf`, and `isOtherwise` whether what was told is not so any more.
+  what a write is about, one that decides what comes first, a dream before it is accepted. Which version that is tells `versionOf`, by as much as was told: of a time the day alone, and nothing of what was hidden. `isOtherwise` tells whether that is not so any more. Which write a model has answered is counted, for two may be of one instant, and that something is about nothing is an answer.
 - What becomes of all that dreams made of an entry once more is said of it, or something else, is worked out in `#saidAnew` alone, whatever they made: a summary, a correction, a link, a merged entry, a name. Whoever changes
-  what an entry says calls that. What stands in the place of others says what follows from its `parts`, each of them whole, by `wholeOf`, and is never patched:
-  whatever has an entry among its parts is worked out anew with that one, be it in its place still or not.
-- Whether anybody says a word still is asked of `#unsaid` alone. It is asked when an entry goes and when something is no longer said beside the words of one, of all that had a name from elsewhere, be it a dream or what a model said an entry is about: so it is all one who goes first.
+  what an entry says calls that. What stands in the place of others says what follows from its `parts`, each of them whole, and before that what somebody has said of it itself, by `wholeOf`, and is never patched:
+  whatever has an entry among its parts is worked out anew with that one, be it in its place still or not. What is said of it itself is noted when it is said, be it that something is taken away, by `ownAs`: whose word a value is cannot be told
+  afterwards by what it is.
+- Whether anybody says a word still is asked of `#unsaid` alone, and by that very word, of `piecesOf`; that another word is like it, `isLike`, tells only where a dream may have it from. It is asked when an entry goes and when one says less than it did, of all that had a name from elsewhere, be it a dream or what a model said an entry is about: so it is all one who goes first.
+  All that an entry says is `#saidIn`, for who loses a word and for who has it still. It is asked of the words alone that were lost there, or whoever forgets one thing waits for all there is; what cannot go yet, or is only to be seen to later, is noted, `dream.unsure`, and asked with the next that is forgotten.
 - What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`#byWords`, `#first`, `widened`),
   by number and by what `glance` tells: whole is read only what is found so. SQL that asks for entries by their numbers goes by `byIds`, or it goes through all there are. Whoever is shown an entry, be it the one who
-  decides, is told of others by `withoutHidden` alone.
+  decides, or a model that dreams or checks a dream, is told of others by `withoutHidden` alone. Of what is gone that goes by its own place, and what is not known of it is never taken from the one that tells it.
 - What was worked out when a file was opened is worked out again once somebody else has written to it, whichever version that was: by who writes with the file in hand, and by who reads for the very state that is read.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
   its ties, what it came from and when it held; a feeling or a promise is one use of that, and no code knows such a kind by name but
