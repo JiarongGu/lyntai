@@ -52,8 +52,9 @@ After resolution, use a fresh `occurrence` or omit it. The library never infers 
 from age, frequency or emotional intensity.
 
 `matterOf(item, now = new Date())` returns an open matter with optional `opens` and `raised`
-dates, or `undefined`. `tellMatters(matters, heading?)` returns one line per matter or
-an empty string. [`matterTool`](tools.md#write-tools) exposes opening to a model.
+dates, or `undefined`. `tellMatters(matters, heading?)` returns one line per matter with
+its ID in brackets, or an empty string. [`matterTool`](tools.md#write-tools) exposes
+opening to a model.
 
 ## Feelings
 

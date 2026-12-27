@@ -103,7 +103,7 @@ export type Matters = ReturnType<typeof openMatters>
 export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name = 'note_unsettled', stamp }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'> }): Tool => ({
   name,
   description: 'Note something the person said is not settled yet, so a later conversation can come back to it: a promise either of you made, an answer being waited for, a quarrel not made up. How strongly they feel is not the test. A promise said flatly is one; '
-    + 'a strong feeling about something that is over is not. If you are not sure it is unsettled, ask them instead of noting it.',
+    + 'a strong feeling about something that is over is not. If you are not sure it is unsettled, ask them instead of noting it. It comes up again until it is ended by its \'id\': do that as soon as you hear that it is settled.',
   parameters: {
     type: 'object', required: ['matter'], properties: {
       matter: { type: 'string', description: 'What is unsettled, in one short sentence and the person\'s own language.' },
@@ -116,9 +116,12 @@ export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name =
   }),
 })
 
-/** Format one line per matter for a conversation prompt. Returns an empty string for no matters. */
-export const tellMatters = (matters: Pick<Matter, 'headline' | 'content'>[], heading = '## Still unsettled, as they were told to you. Bring one up only where it fits'): string =>
-  (matters.length === 0 ? '' : `${heading}\n${matters.map((m) => `- ${oneLine(m.content ?? m.headline)}`).join('\n')}`)
+/**
+ * Format one line per matter for a conversation prompt, with its ID in brackets so that a model can end it. Returns
+ * an empty string for no matters.
+ */
+export const tellMatters = (matters: (Pick<Matter, 'headline' | 'content'> & { id?: number })[], heading = '## Still unsettled, as they were told to you. Bring one up only where it fits'): string =>
+  (matters.length === 0 ? '' : `${heading}\n${matters.map((m) => `- ${m.id === undefined ? '' : `[${m.id}] `}${oneLine(m.content ?? m.headline)}`).join('\n')}`)
 
 function startOf(day: string): Date {
   const [year, month, date] = day.split('-').map(Number), start = new Date(year!, month! - 1, date), is = [start.getFullYear(), start.getMonth() + 1, start.getDate()].map((n) => String(n).padStart(2, '0')).join('-')

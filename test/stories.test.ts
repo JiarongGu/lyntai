@@ -61,7 +61,8 @@ test('what is unsettled comes back by itself on its day, until somebody says how
   const quarrel = await memory.remember({ ...home, content: 'Argued with the landlord.' }), deposit = await book.open({ ...home, content: 'The landlord owes the deposit.', from: [quarrel.id] })
   const interview = await book.open({ ...home, content: 'How the interview went.' }, { from: new Date(memory.now().getTime() + 4 * day) })
   assert.deepEqual([await due(), (await book.all({ taskKey: 'me' })).length], [[deposit.id], 2])
-  assert.equal(tellMatters(await book.due({ taskKey: 'me', quietDays: 3 })).split('\n')[1], '- The landlord owes the deposit.')
+  assert.equal(tellMatters(await book.due({ taskKey: 'me', quietDays: 3 })).split('\n')[1], '- [2] The landlord owes the deposit.', 'by its number, or a model could not say of which one it hears that it is settled')
+  assert.equal(tellMatters([{ headline: 'Ring\nOtto.' }]).split('\n')[1], '- Ring Otto.')
 
   // told again while it is open it is the same one, and brought up it is left alone for a while
   assert.equal((await book.open({ ...home, content: 'The landlord owes the deposit.' })).id, deposit.id)

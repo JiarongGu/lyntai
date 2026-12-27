@@ -36,6 +36,10 @@ memory.close()
 ```
 
 Send `definitions` in the format your provider expects. `parameters` is a JSON Schema.
+The descriptions say when to call each tool, so your own instructions don't have to.
+[Three Claude models](measurements.md#an-agent-with-these-tools) used them without a word
+about memory in the system prompt.
+
 For each model request, pass the name and arguments to `dispatch`. `Tool.run` accepts
 an object or its JSON string and returns a promise for a string. Pass that string back
 with the provider's call ID. Let the model ask again within your call and token limits.
@@ -120,10 +124,13 @@ code. It shares `prefix`, `where` and `scopes` with the read tools.
 - `memory_remember` accepts `content`, optional `headline`, `disputes` and `amends`
   (ID arrays that create links). It returns `id` and usually `mayReplace` suggestions.
   To propose a change, send the same content with `supersedes` as **objects containing
-  both ID and revision**, a `reason` and optional `evidence`. The core [write API](writing.md)
+  both ID and revision**, a `reason` and optional `evidence`. The reviewer gets the
+  evidence. The memory doesn't store it. The core [write API](writing.md)
   takes a plain ID array instead.
 - `memory_end` requires `id`, `revision` and `reason`. Supply `by` for an existing
   replacement ID, `at` for a nonfuture date or `evidence` for the reviewer.
+- A date without a time, such as `2026-03-02`, starts at local midnight. As `at` for
+  `memory_end`, today's date means now.
 - `approve({ entries, by?, reason, evidence?, at? })` receives full target items and
   the proposed successor item, if any. Return `true` to approve, `false` or a message
   to decline. A promise works too. Missing or failed approval leaves targets unchanged.
@@ -143,7 +150,9 @@ even an authoritative one. An explicit end with its own reason is protected.
 `matterTool(book, { taskKey, scope, name = 'note_unsettled', stamp? })` creates a separate
 write tool. It accepts `matter` and optional `from` (date), returns `{ id, open, from? }`
 and can only open [matters](extensions.md#open-matters). Its stamp supports `by`,
-`source`, `story`, `from` (entry IDs) and `metadata`.
+`source`, `story`, `from` (entry IDs) and `metadata`. The model closes a matter with
+`memory_end`. Put `tellMatters(await book.due({ taskKey, quietDays }))` in the prompt when
+a conversation starts, so that the model knows what is open and under which ID.
 
 ## Format a prompt
 

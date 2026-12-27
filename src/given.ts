@@ -39,10 +39,11 @@ export class Given {
     return Number.isInteger(number) ? number : fail(`'${name}' is a whole number, and not ${JSON.stringify(value)}`)
   }
 
-  /** One that cannot be read is said to be so. Taken for none, it would be thought to have been noted. */
+  /** One that cannot be read is said to be so. Taken for none, it would be thought to have been noted. A day by itself is a day here, where it begins, as every day is that is told. */
   date(name: string): Date | undefined {
-    const text = this.text(name), date = text === undefined ? undefined : new Date(text)
-    return date && (Number.isNaN(date.getTime()) || !/^\d{4}-\d\d/.test(text!)) ? fail(`'${name}' is '${text!.slice(0, 64)}', and no date such as 2026-11-15 or 2026-11-15T09:30:00Z; put it right or leave it out`) : date
+    const text = this.text(name), [, year, month, day = '01'] = /^(\d{4})-(\d\d)(?:-(\d\d))?$/.exec(text ?? '') ?? []
+    const date = text === undefined ? undefined : year === undefined ? new Date(text) : new Date(Number(year), Number(month) - 1, Number(day)), isNone = year !== undefined && date!.getDate() !== Number(day)
+    return date && (isNone || Number.isNaN(date.getTime()) || !/^\d{4}-\d\d/.test(text!)) ? fail(`'${name}' is '${text!.slice(0, 64)}', and no date such as 2026-11-15 or 2026-11-15T09:30:00Z; put it right or leave it out`) : date
   }
 
   list(name: string, most: number): unknown[] {

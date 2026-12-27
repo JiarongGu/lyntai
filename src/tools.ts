@@ -87,10 +87,11 @@ export function readingTools(memory: Memory, settings: ReadingSettings): Tool[] 
   return [
     {
       name: `${prefix}_lookup`,
-      description: 'Look something up in what is remembered, by its words and by its meaning. It changes nothing. Returns short headlines, best first, each with an \'id\'; '
-        + `call ${prefix}_open with an id to read all of it, and what it is tied to. What is authoritative is exact, and comes whole. 'before' says what an entry took the place of, and why. `
-        + '\'meaning\', where it is told, is how close an entry is to the query (1 is the same). Nothing found, or only low values, means that nothing close is known: try another word, or say that you do not know.',
-      parameters: { type: 'object', required: ['query'], properties: { query: text('What to look up: a few words that the entry would hold.'), limit: { type: 'integer', description: `The most entries to return, ${mostFinds} at most.` }, ...place } },
+      description: 'Look up what is remembered, from earlier conversations as well, of which you know nothing by yourself. Do so before you answer or advise wherever something told earlier may bear on it: who can or cannot have what, what was planned, promised or decided, when and where. '
+        + `People do not say that they told it before. It changes nothing. Returns short headlines, best first, each with an 'id'; call ${prefix}_open with an id to read all of it, and what it is tied to. What is authoritative is exact, and comes whole. 'before' says what an entry took the place of, and why. `
+        + '\'lookedBy\' says how it was looked for: by \'words\' alone, what was told in another language or by another word is not found. \'meaning\', where it is told, is how close an entry is to the query (1 is the same). '
+        + 'Nothing found, or only low values, means that nothing close is known: try another word, or say that you do not know.',
+      parameters: { type: 'object', required: ['query'], properties: { query: text('What to look up: a few words that the entry would hold. A name finds all that is known of somebody.'), limit: { type: 'integer', description: `The most entries to return, ${mostFinds} at most.` }, ...place } },
       run: (given) => answered(async () => {
         const asked = new Given(given), query = asked.needed('query', 'what to look up'), limit = asked.number('limit')
         const { items, candidates = [], channels } = await memory.recall({ taskKey, scope: placeOf(asked), query, where, detail, lens: 'lookup', explain: true, limit: limit === undefined ? undefined : Math.min(Math.max(limit, 1), mostFinds) })
@@ -171,14 +172,15 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
   return [
     {
       name: `${prefix}_remember`,
-      description: `Remember one fact. Returns its 'id' and, in 'mayReplace', the entries that hold now and that it may be a new version of, each with its 'id' and 'revision'. Writing replaces none of them. To replace one, call this again with the same `
+      description: `Remember one thing that a later conversation should know, such as a fact, a plan, a decision or a change: nothing is kept of this one but what is written so. Call it once for each thing. Returns its 'id' and, in 'mayReplace', the entries that hold now and that it may be a new version of, each with its 'id' and 'revision'. Writing replaces none of them. To replace one, call this again with the same `
         + 'content, and name it in \'supersedes\' with the \'revision\' you read and the \'reason\'; somebody else decides whether that is done. \'disputes\' and \'amends\' name entries that this one speaks against, or corrects in one point: they change nothing, and are told with both.',
       parameters: {
         type: 'object', required: ['content'], properties: {
           content: text('The fact, so that it is understood by itself: with names in the place of "she" or "it", and the day where that matters.'), headline: text('A line for it, where the content is long.'),
           ...(scopes ? { scope: text('Where it belongs, where that is not the usual place.') } : {}), ...(times ? { validFrom: text('Since when it holds, such as 2026-11-15.'), validTo: text('Until when it held.') } : {}),
           supersedes: { type: 'array', description: 'The entries it replaces, each as you read it.', items: { type: 'object', required: ['id', 'revision'], properties: { id: id('Its \'id\'.'), revision: id('Its \'revision\'.') } } },
-          reason: text('Why it replaces them. It goes with \'supersedes\', and is told to whoever finds the new one: what a later reader has to know before changing it back.'), evidence: text('What speaks for it, for whoever decides.'),
+          reason: text('Why it replaces them, as it was told. It goes with \'supersedes\', and is told to whoever finds the new one: what a later reader has to know before changing it back. Where nobody said why, say who changed it, and that no reason was given.'),
+          evidence: text('What speaks for it, for whoever decides on \'supersedes\'. It is not kept: what a later reader needs belongs in the content.'),
           disputes: { type: 'array', description: 'The \'id\' of each entry that this says is wrong, or in doubt.', items: { type: 'integer' } }, amends: { type: 'array', description: 'The \'id\' of each entry that this corrects or adds to in one point, and that holds otherwise.', items: { type: 'integer' } },
         },
       },
@@ -200,7 +202,8 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
     },
     {
       name: `${prefix}_end`,
-      description: 'Propose that an entry holds no longer. It is done only when somebody approves, and only while the entry is as you read it; else you are told why not. What is ended stays readable as history, with the reason.',
+      description: 'Propose that an entry holds no longer: a promise was kept, something unsettled is settled, a plan was dropped. To remember that it is done does not end it. It is done only when somebody approves, and only while the entry is as you read it; else you are told why not. '
+        + 'What is ended stays readable as history, with the reason.',
       parameters: {
         type: 'object', required: ['id', 'revision', 'reason'], properties: {
           id: id('The \'id\' of the entry.'), revision: id('Its \'revision\', as you read it.'), reason: text('Why it holds no longer.'), by: id('The \'id\' of the entry that took its place, where there is one.'),
@@ -208,7 +211,9 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
         },
       },
       run: (given) => answered(async () => {
-        const asked = new Given(given), own = asked.number('id') ?? NaN, revision = asked.number('revision') ?? NaN, reason = asked.needed('reason', 'why it holds no longer', longest), at = asked.date('at')
+        const asked = new Given(given), own = asked.number('id') ?? NaN, revision = asked.number('revision') ?? NaN, reason = asked.needed('reason', 'why it holds no longer', longest)
+        // today is now, and not when the day began: what is ended may have begun since
+        const at = asked.text('at') === dayOf(now()) ? undefined : asked.date('at')
         if (Number.isNaN(own) || Number.isNaN(revision)) throw new Mistake('give the \'id\' and the \'revision\' of the entry, as you read them')
         if (at && at > now()) throw new Mistake(`'at' is after today (${dayOf(now())}): say when it stopped holding, which has happened, or leave it out for now`)
         const by = asked.number('by')

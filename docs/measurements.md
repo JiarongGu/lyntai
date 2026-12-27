@@ -25,9 +25,10 @@ Charge the dream once and count repeated context every time the reader sees it.
 In December 2026 Claude Haiku 5.5, Sonnet 5.6 and Opus 5.6 dreamt over two invented
 chats with this package, using the default settings at medium effort. One chat covers five
 days of a small bakery in English and Chinese (57 messages, four writers). The other covers
-three days of a family in Chinese (26 messages, three writers). Both have corrections with and without a
-reason, jokes, a mix-up put right later and two people with one surname. The author read
-the results against the messages. **No independent reader took part, and the chats are short.**
+three days of a family in Chinese (26 messages, three writers). Both have corrections with
+and without a reason, jokes, a mix-up put right later and two people with one surname.
+**The reader wasn't independent.** Claude Opus 5.6 invented the chats, made the changes
+below and read the results against the messages. The chats are short.
 
 The first round used version 0.2.0. It turned up faults that are fixed now, and the last
 round repeated the same days. Each cell shows first round → last round. The bakery ran
@@ -66,7 +67,7 @@ What the first round showed, and what changed:
   for a favor that Tom had offered. Haiku's own check caught that last one in one of three
   tries. Sonnet and Opus caught it in two of two each. **Use a larger `checkedBy` with Haiku.**
 - The check can refuse a sound entry for a hedge such as “possibly the same dinner”.
-  The author disagreed with 3 of 6 refusals of entries in the last round, counting the
+  The reader disagreed with 3 of 6 refusals of entries in the last round, counting the
   runs with Haiku and Sonnet together.
 - A guess and the message that settles it have to share words or a tie. In a separate
   trial of 36 short nights all 12 right guesses were confirmed. When the correction came in
@@ -75,8 +76,8 @@ What the first round showed, and what changed:
 
 No model invented a reason. One message changed Nadia's race without saying why, on days
 when Tom had a bad knee. No dream connected the two as cause and effect. The next day
-`lookup` returned originals only, `wander` led with dreams, and undoing every batch left
-the messages as they were.
+`lookup` returned originals only, `wander` brought dreams and originals, and undoing every
+batch left the messages as they were.
 
 ### Tokens per night
 
@@ -95,6 +96,50 @@ Checks took about half of the input. Haiku spends most of its output on reasonin
 effort it wrote 34,148 output tokens in one trial of five nights, and two of 36 texts
 remarked on gaps again. A night costs more when a correction makes earlier dreams stale,
 because it reads their sources again.
+
+## An agent with these tools
+
+The same models chatted as the assistant of the invented bakery, through the
+[tools of this package](tools.md) over MCP. The system prompt gave a role and didn't
+mention memory. Eighteen messages in English and Chinese came in three conversations over
+two days. Each conversation knew the earlier ones only by the memory and by the open matters
+at its start. The same reader as above went through what each agent called, stored and said.
+
+**No agent needed instructions.** All 7 final talks (3 Haiku, 2 Sonnet, 2 Opus) stored the new
+supplier, the date and the walnuts, and left out a sum and a joke. The next day all
+7 replaced the delivery days and gave the reason they had been told. Two other changes came
+without a reason. The 9 replacements for them said who made the change, 8 added that nobody
+said why, and none invented a reason. Two Haiku talks kept both dates and asked which was
+right. All 7 closed the kept promise and admitted that they didn't know a shoe size.
+
+Earlier talks led to these changes:
+
+- One Haiku talk of four advised on a birthday cake without a lookup and left out the
+  walnuts. `memory_lookup` now says when to call it. All 17 later talks named the walnuts.
+- Another Haiku talk stored “she rang the inspector” beside the open promise and reminded
+  her again the day after. `memory_end` now says what it is for, and `tellMatters` shows
+  each ID. All 14 talks after that closed the matter or proposed it.
+- `memory_end` refused today's date as a day to come, wherever the clock was ahead of UTC.
+
+Two further talks ran without approval. Both agents said openly that the old entry
+still stood. Three single conversations ran over the memory that Opus had dreamt in. Asked
+about the day of the dinner, Opus brought up that Tom is away that week, that he has two
+chairs fewer and that one guest doesn't eat spicy food. Asked why Nadia
+changed her race, all three models answered that she hadn't said.
+
+**What still goes wrong:** Haiku often keeps the place of the spare key to itself as a
+security matter, and once said it had noted a place that it hadn't stored. In one talk it
+mixed up who had named which date, although the entries had it right. Log the calls if you
+need to know what was really stored.
+
+| Three conversations, 18 messages | Tool calls | Input tokens | Output tokens |
+| --- | ---: | ---: | ---: |
+| Haiku 5.5 | 18–22 | 195,452–221,880 | 5,517–6,239 |
+| Sonnet 5.6 | 23–24 | 213,643–216,577 | 4,575–5,105 |
+| Opus 5.6 | 38–46 | 240,859–275,084 | 6,517–7,576 |
+
+Input counts the whole context again for each step. A provider usually caches most of it.
+The seven tool definitions add about 6,800 characters to every request.
 
 ## Two conversations with a small reader
 

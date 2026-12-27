@@ -71,7 +71,9 @@ test('what a model writes holds from then on, with what you want noted of it; an
   assert.equal((await memory.entries({ taskKey: 'me', scope: 'elsewhere' })).length, 0)
   const free = writer(memory, { scopes: true, times: true })
   await free('remember', { content: 'It was paid.', scope: 'elsewhere', validFrom: '2025-01-02', validTo: '2025-03-04' })
-  assert.deepEqual((await memory.entries({ taskKey: 'me', scope: 'elsewhere' }))[0]?.validity?.end, new Date('2025-03-04'))
+  const [{ validity } = {}] = await memory.entries({ taskKey: 'me', scope: 'elsewhere' })
+  assert.deepEqual([validity?.from, validity?.end], [new Date(2025, 0, 2), new Date(2025, 2, 4)], 'a day is one here, as it is told')
+  assert.match((await free('remember', { content: 'The fee is six.', validFrom: '2025-02-30' })).error, /'validFrom' is '2025-02-30', and no date such as/)
   assert.match((await free('remember', { content: 'The fee is six.', validFrom: 'last week' })).error, /'validFrom' is 'last week', and no date such as/)
   // it says that one speaks against another, and both stay
   const doubt = await call('remember', { content: 'The fee was twelve last time.', disputes: [fee!.id] }), { items } = await call('lookup', { query: 'fee' })
@@ -114,6 +116,20 @@ test('an entry is ended for a model only as it had read it, and nobody is asked 
   assert.equal((await call('end', { id: later.id, revision: 0, reason: 'It was painted.', by: 3, at: '2025-12-31' })).status, 'ended')
   assert.deepEqual([asked.length, asked[0]?.by?.content, (await call('lookup', { query: 'gate' })).items.map((i: { id: number; before?: { reason: string }[] }) => [i.id, i.before?.[0]?.reason])], [1, 'The gate is blue.', [[3, 'It was painted.']]])
   assert.equal((await call('end', { id: later.id, revision: 1, reason: 'It was painted.' })).status, 'ended-before')
+})
+
+test('a model that says today, or another day, means the day where it is', async (t) => {
+  // wherever the clock stands, early in the morning it is another day somewhere else
+  for (const hour of [0, 8, 23]) {
+    const at = new Date(2026, 2, 2, hour, 30), now = () => at, memory = memoryOf(t, { now }), call = writer(memory, { approve: () => true, now })
+    const old = await memory.remember({ ...home, content: 'The key is under the mat.' }), key = await memory.remember({ ...home, content: 'The key is in the hall.', supersedes: [old.id] }), call_ = await memory.remember({ ...home, content: 'Ring the inspector.' })
+    assert.equal((await call('end', { id: key.id, revision: 0, reason: 'It is lost.', at: '2026-03-02' })).status, 'ended', 'it had begun today')
+    assert.equal((await call('end', { id: call_.id, revision: 0, reason: 'She rang.', at: '2026-03-01' })).status, 'ended')
+    assert.deepEqual((await memory.entries({ taskKey: 'me', ids: [key.id, call_.id] })).map((e) => e.validity?.end), [at, new Date(2026, 2, 1)])
+    assert.deepEqual((await call('open', { id: call_.id, hops: 0 })).items[0].until, '2026-03-01')
+    const rain = await memory.remember({ ...home, content: 'It rains.' })
+    assert.match((await call('end', { id: rain.id, revision: 0, reason: 'So it says.', at: '2026-03-03' })).error, /'at' is after today \(2026-03-02\)/)
+  }
 })
 
 test('what is hidden from a model it cannot name either, and what goes wrong with the file is not told to it as its own mistake', async (t) => {
