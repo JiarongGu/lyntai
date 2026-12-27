@@ -1,5 +1,8 @@
 // What a model gives to a tool, and how it is told of a mistake: in words it can act on, for it cannot see what went on.
 
+/** What a model is told where what it wrote is hidden from it as such: that has no number for it. */
+export const keptUnseen = 'It is kept, and is not among what you can read here, so there is no \'id\' to give you.'
+
 /** Something the model has to give in another way. */
 export class Mistake extends Error {}
 

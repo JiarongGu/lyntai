@@ -52,6 +52,11 @@ export interface MemoryWrite {
   /** Application data. Replaces all prior application metadata. Pass `{}` to clear it. */
   metadata?: Record<string, string>
   /**
+   * Bookkeeping for the code that writes this entry, for example JSON with the IDs it refers to. Search ignores it.
+   * A read with `where` leaves it out, since it can name entries that the filter hides.
+   */
+  internal?: string
+  /**
    * Defaults applied only on insertion. Explicit top-level values take precedence. Use this to avoid overwriting
    * prior annotations on a repeat write.
    */
@@ -193,6 +198,8 @@ export interface MemoryEntry {
   grade: Grade
   kind?: string
   metadata?: Record<string, string>
+  /** Bookkeeping of the code that wrote the entry. Absent on every result of a read with `where`. */
+  internal?: string
   occurrence?: string
   /** Time of first insertion, independent of the event time. */
   written: Date

@@ -42,7 +42,7 @@ export interface Node extends MemoryEntry {
 export type Identity = Pick<MemoryEntry, 'taskKey' | 'scope' | 'content' | 'occurrence' | 'kind' | 'derived'>
 
 /** Mutable entry fields. Omitted fields keep their values. */
-export type Stated = Partial<Pick<MemoryEntry, 'headline' | 'grade' | 'metadata' | 'days' | 'by' | 'at' | 'source' | 'story' | 'note' | 'recheck'>> & { validFrom?: Date; validTo?: Date }
+export type Stated = Partial<Pick<MemoryEntry, 'headline' | 'grade' | 'metadata' | 'days' | 'by' | 'at' | 'source' | 'story' | 'note' | 'recheck' | 'internal'>> & { validFrom?: Date; validTo?: Date }
 
 export interface NewNode extends Identity, Stated {
   headline: string

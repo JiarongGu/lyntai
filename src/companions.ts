@@ -47,7 +47,7 @@ export interface Resting { on: Saying; took?: string }
 
 const said = 'said', understood = 'understood', lived = 'lived', mark = 'rests-on'
 
-/** How an understanding came to be, kept in the metadata of its entry so that it is written in the same change. */
+/** How an understanding came to be, kept with its entry so that it is written in the same change. It names entries, so it is none of what is told through a filter. */
 interface Account {
   source: string
   why?: string
@@ -58,7 +58,11 @@ interface Account {
   line?: string[]
   kept?: { source: string; why: string; because?: number[] }[]
 }
-const accountOf = (item: Pick<MemoryItem, 'metadata' | 'occurrence'>): Account => (item.metadata?.understanding ? JSON.parse(item.metadata.understanding) as Account : { source: item.occurrence ?? '' })
+/** An earlier version kept it among the metadata, and so it is in a task that was exported then. */
+const accountIn = ({ internal, metadata }: Pick<MemoryItem, 'internal' | 'metadata'>): string | undefined => internal ?? metadata?.understanding
+const accountOf = (item: Pick<MemoryItem, 'internal' | 'metadata' | 'occurrence'>): Account => { const kept = accountIn(item); return kept ? JSON.parse(kept) as Account : { source: item.occurrence ?? '' } }
+/** What the application said of it, without the account where that had stood among it. */
+const metadataOf = ({ internal, metadata = {} }: Pick<MemoryItem, 'internal' | 'metadata'>): Record<string, string> => { const { understanding, ...others } = metadata; return internal === undefined || understanding === undefined ? others : metadata }
 
 /** The sayings an entry rests on, each with what had become of it when the companion last thought it over. It names the correction and no time, for a correction may be dated back to when the words were said. */
 const citedIn = (recheck = ''): { id: number; seen: string }[] => recheck.split('\n').flatMap((line) => { const [is, id, seen] = line.split(' '); return is === mark && seen ? [{ id: Number(id), seen }] : [] })
@@ -66,16 +70,17 @@ const stateOf = (words: Saying[]): string => (words.length === 0 ? 'erased' : `$
 
 /** Remap companion references when importing a task with `lyntai/carry`. */
 export const companionNumbers = {
-  entry(item: Pick<MemoryItem, 'metadata' | 'recheck' | 'occurrence'>, numberOf: (id: number) => number | undefined): { metadata: Record<string, string>; recheck: string } | undefined {
+  entry(item: Pick<MemoryItem, 'metadata' | 'internal' | 'recheck' | 'occurrence'>, numberOf: (id: number) => number | undefined): { metadata: Record<string, string>; internal: string; recheck: string } | undefined {
     const cited = citedIn(item.recheck), account = accountOf(item), is = (id: number) => numberOf(id) ?? 0, all = (ids: number[]) => ids.flatMap((id) => numberOf(id) ?? [])
     if (cited.length === 0) return undefined
     const { took, because, before, kept, ...rest } = account
     return {
       recheck: cited.map(({ id, seen }) => `${mark} ${is(id)} ${seen.replace(/^\d+/, (was) => String(is(Number(was))))}`).join('\n'),
-      metadata: { ...item.metadata, understanding: JSON.stringify({
+      metadata: metadataOf(item),
+      internal: JSON.stringify({
         ...rest, ...(took ? { took: Object.fromEntries(Object.entries(took).map(([id, what]) => [is(Number(id)), what])) } : {}), ...(because ? { because: all(because) } : {}), ...(before === undefined ? {} : { before: is(before) }),
         ...(kept ? { kept: kept.map((k) => ({ ...k, ...(k.because ? { because: all(k.because) } : {}) })) } : {}),
-      }) },
+      }),
     }
   },
 }
@@ -189,7 +194,7 @@ function companionOf(memory: Memory, words: Pick<SharedWords, 'taskKey' | 'since
     const took = Object.fromEntries(rests.flatMap((r) => (r.took === undefined ? [] : [[r.on.id, r.took]])))
     return {
       taskKey, scope: understood, content: text, occurrence: account.source, recheck: rests.map(({ on }) => `${mark} ${on.id} ${stateOf([on])}`).join('\n'),
-      metadata: { ...metadata, understanding: JSON.stringify({ ...account, ...(Object.keys(took).length > 0 ? { took } : {}) }) },
+      metadata, internal: JSON.stringify({ ...account, ...(Object.keys(took).length > 0 ? { took } : {}) }),
       links: (account.because ?? []).map((to) => ({ to, kind: 'because-of', symmetric: true })),
     }
   }
@@ -260,7 +265,7 @@ function companionOf(memory: Memory, words: Pick<SharedWords, 'taskKey' | 'since
       const isKept = await memory.change((change) => {
         const now = change.entry(old.id)
         if (now?.revision !== old.entry.revision || now.validity?.end) return false
-        change.remember({ taskKey, scope: understood, content: old.text, occurrence: now.occurrence, recheck, metadata: { ...now.metadata, understanding: JSON.stringify({ ...account, kept: [...account.kept ?? [], { source, why, ...(because ? { because } : {}) }] }) } })
+        change.remember({ taskKey, scope: understood, content: old.text, occurrence: now.occurrence, recheck, metadata: metadataOf(now), internal: JSON.stringify({ ...account, kept: [...account.kept ?? [], { source, why, ...(because ? { because } : {}) }] }) })
         for (const to of because ?? []) change.link(old.id, to, { kind: 'because-of', symmetric: true })
         return true
       })

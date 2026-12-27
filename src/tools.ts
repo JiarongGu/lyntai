@@ -1,7 +1,7 @@
 // The application owns the task, write attribution and approval decisions. The model supplies arguments.
 
-import { dayOf, whenOf } from './entries.ts'
-import { answered, Given, Mistake } from './given.ts'
+import { dayOf, occurrenceOf, whenOf } from './entries.ts'
+import { answered, Given, keptUnseen, Mistake } from './given.ts'
 import type { Changes, Memory } from './memory.ts'
 import type { Detail, MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 
@@ -136,6 +136,21 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
   const { taskKey, scope, prefix = 'memory', stamp: { metadata, note, ...stated } = {}, approve, scopes = false, times = false, longest = 2000, most = 20, candidates = 10, where, now = () => new Date() } = settings
 
   const read = (ids: number[]) => memory.entries({ taskKey, ids, where })
+  /**
+   * A write as it is made. Told in the very words of an entry that is hidden here it would be that entry, which the model may not know of, and could not read again what it was told: so it is one of its
+   * own, and the same one when it is told once more.
+   */
+  async function asOwn(write: MemoryWrite): Promise<MemoryWrite> {
+    if (!where) return write
+    const occurrence = occurrenceOf(write), same = { taskKey, scope: write.scope, content: write.content }, seen = new Set((await memory.entries({ ...same, where })).map((e) => e.id))
+    const isHidden = (await memory.entries(same)).some((e) => !seen.has(e.id) && !e.derived && e.kind === write.kind && e.occurrence === occurrence)
+    return isHidden ? { ...write, occurrence: `${occurrence ?? ''}/beside` } : write
+  }
+  /** Why it cannot be done, as the memory says it; but that names what has taken a place already, which may be an entry that is hidden here. */
+  async function refusalOf({ message }: Error, ids: number[], by: number | undefined): Promise<string> {
+    const seen = new Set((await read(ids)).filter((e) => e.validity?.supersededBy !== undefined).map((e) => e.id)), given = by === undefined ? undefined : (await memory.entries({ taskKey, ids })).find((e) => e.validity?.supersededBy !== undefined && !seen.has(e.id))
+    return given ? `entry ${given.id} gave way to another before, so nothing else can take its place` : message
+  }
   /** Before anything is written. Whether one is another's, hidden or not there is not for the model to know. */
   async function areThere(ids: number[]): Promise<void> {
     const there = new Set((await read(ids)).map((e) => e.id)), missing = ids.find((other) => !there.has(other))
@@ -143,7 +158,9 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
   }
 
   async function propose(targets: { id: number; revision: number }[], { by, at, reason, evidence, isNew = false }: { by?: number; at?: Date; reason: string; evidence?: string; isNew?: boolean }): Promise<object> {
-    const isWritten = isNew ? ' What you wrote is there, holds beside the other, and replaces nothing.' : '', entries = await read(targets.map((t) => t.id)), [taker] = by === undefined ? [] : await memory.entries({ taskKey, ids: [by] })
+    const isWritten = isNew ? ' What you wrote is there, holds beside the other, and replaces nothing.' : '', entries = await read(targets.map((t) => t.id))
+    // whoever approves is told of it even where it is hidden as such, for it is what they decide on; but not of what it names and is hidden
+    const [taker] = by === undefined ? [] : await memory.entries({ taskKey, ids: [by], where: where && ((e) => e.id === by || where(e)) })
     // what is to take their place has to be what it was as well when somebody was asked
     const asRead = [...targets, ...(taker ? [{ id: taker.id, revision: taker.revision }] : [])]
     const isAsRead = (change: Changes) => asRead.every((t) => change.entry(t.id)?.revision === t.revision), endAll = (change: Changes) => targets.every((t) => change.end(t.id, { taskKey, reason, by, at }))
@@ -158,7 +175,7 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
       return hasChanged()
     } catch (error) {
       if ((error as { code?: string }).code !== undefined) throw error
-      if (!(error instanceof OnlyTried)) return { status: 'refused', message: `${(error as Error).message}.${isWritten}` }
+      if (!(error instanceof OnlyTried)) return { status: 'refused', message: `${await refusalOf(error as Error, targets.map((t) => t.id), by)}.${isWritten}` }
     }
     if (!isDone) return { status: 'ended-before', message: `One of these had been ended already, and nothing was changed.${isWritten}` }
     if (!approve) return { status: 'not-approved', message: `Nobody is there to approve it, so nothing was ended.${isWritten}` }
@@ -196,11 +213,12 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
         const supersedes = asked.list('supersedes', most).map((value) => { const { id: other, revision } = ofEach(value); return { id: other ?? NaN, revision: revision ?? NaN } }), links = ['disputes', 'amends'].flatMap((kind) => numbers(kind).map((to) => ({ to, kind })))
         if (supersedes.some((t) => Number.isNaN(t.id) || Number.isNaN(t.revision))) throw new Mistake('each of \'supersedes\' has the \'id\' and the \'revision\' that you read')
         if (supersedes.length > 0 && !reason) throw new Mistake('say in \'reason\' why it replaces them')
-        const write: MemoryWrite = { ...stated, taskKey, scope: (scopes ? asked.text('scope') : undefined) ?? scope, content, validFrom: asked.date('validFrom'), validTo: asked.date('validTo'), links, ifNew: { grade: 'associative', headline, metadata, note } }
+        const said: MemoryWrite = { ...stated, taskKey, scope: (scopes ? asked.text('scope') : undefined) ?? scope, content, validFrom: asked.date('validFrom'), validTo: asked.date('validTo'), links, ifNew: { grade: 'associative', headline, metadata, note } }
         await areThere([...supersedes.map((t) => t.id), ...links.map((l) => l.to)])
-        const { id: own } = await memory.remember(write), change = supersedes.length > 0 ? await propose(supersedes, { by: own, reason: reason!, evidence, isNew: true }) : {}
+        const write = await asOwn(said), { id: own } = await memory.remember(write), change: { message?: string } = supersedes.length > 0 ? await propose(supersedes, { by: own, reason: reason!, evidence, isNew: true }) : {}
         const others = candidates > 0 ? (await memory.findUpdates(write, candidates)).map((c) => c.item).filter((item) => item.id !== own && (!where || where({ ...item, content: item.content! }))) : []
-        return { id: own, ...change, ...(candidates > 0 ? { mayReplace: others.map((item) => ({ id: item.id, revision: item.revision, by: item.by, day: dayOf(whenOf(item)), headline: item.headline })) } : {}) }
+        const known = (await read([own])).length > 0 ? { id: own, ...change } : { ...change, message: `${keptUnseen}${change.message ? ` ${change.message}` : ''}` }
+        return { ...known, ...(candidates > 0 ? { mayReplace: others.map((item) => ({ id: item.id, revision: item.revision, by: item.by, day: dayOf(whenOf(item)), headline: item.headline })) } : {}) }
       }),
     },
     {

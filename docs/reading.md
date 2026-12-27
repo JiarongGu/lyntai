@@ -88,7 +88,9 @@ a hidden entry to find a visible one. It can widen channel searches to fill the 
 The filter also applies to earlier versions, explanations and story entries.
 A result names no hidden entry. `from`, `changed`, `supersededBy` and `reach` leave its ID
 out, and a tie to it loses its note. `reach.steps` still counts it. An empty `changed`
-array means that only hidden sources changed.
+array means that only hidden sources changed. `internal` is absent from every result of a
+filtered read, since it can name any entry. The [model tools](tools.md) keep to the same rule in
+refusals and write replies. Your own `metadata`, `note`, `reason` and text come back as written.
 To select entries and keep every reference, filter the returned array instead.
 
 An error in `where` rejects the call. A predicate that returns a promise is an error too.

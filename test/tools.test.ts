@@ -164,6 +164,39 @@ test('a day that is in no calendar is refused, and not taken for another', async
   }
 })
 
+test('no answer of a tool names an entry that where hides, be it a refusal, a write or what is asked of whoever approves', async (t) => {
+  for (const [friday, mine, sunday, box, why] of [['The goods come on Friday.', 'I take the goods in.', 'The goods come on Sunday.', 'There is a letter box.', 'The time changed.'], ['送货改到周五。', '由我收货。', '周日送货。', '门口有一个信箱。', '时间变了。']] as const) {
+    const memory = memoryOf(t), secret = { metadata: { secret: 'yes' } }, asked: Proposal[] = [], where = (e: { metadata?: Record<string, string> }) => !e.metadata?.secret, call = writer(memory, { where, approve: (proposal) => { asked.push(proposal); return true } }), revision = async (id: number) => (await memory.entries({ taskKey: 'me', ids: [id] }))[0]!.revision
+    for (let i = 0; i < 20; i++) await memory.remember({ taskKey: 'other', scope: 'home', content: `${i}` })
+    const old = await memory.remember({ ...home, content: friday }), own = await memory.remember({ ...home, content: mine }), hidden = await memory.remember({ ...home, content: sunday, supersedes: [old.id], ...secret }), names = (said: unknown) => new RegExp(`\\b${hidden.id}\\b`).test(JSON.stringify(said))
+    // that it has given way already is no secret, for it says until when it held
+    for (const said of [await call('end', { id: old.id, revision: await revision(old.id), by: own.id, reason: why }), await call('remember', { content: `${friday} (2)`, supersedes: [{ id: old.id, revision: await revision(old.id) }], reason: why })]) {
+      assert.deepEqual([said.status, names(said)], ['refused', false])
+      assert.match(said.message, new RegExp(`entry ${old.id} gave way to another before`))
+    }
+    // who may see all is told which
+    assert.match((await writer(memory, { approve: () => true })('end', { id: old.id, revision: await revision(old.id), by: own.id, reason: why })).message, new RegExp(`by entry ${hidden.id};`))
+
+    // told in the very words of one that is hidden, it is an entry of its own, which can be read again, and is the same one the next time
+    const known = await memory.remember({ ...home, content: box, ...secret }), before = await revision(known.id), first = await call('remember', { content: box }), again = await call('remember', { content: box })
+    assert.deepEqual([first.id !== known.id, again.id, (await call('open', { id: first.id })).items[0].content, await revision(known.id)], [true, first.id, box, before])
+    // and where what a model writes is hidden as such, it is kept and gets no number
+    const quiet = writer(memory, { where: (e) => !e.content.includes('4711'), approve: () => true }), kept = await quiet('remember', { content: `${box} 4711` })
+    assert.deepEqual([kept.id, (await memory.entries({ taskKey: 'me', content: `${box} 4711` })).length], [undefined, 1])
+    assert.match(kept.message, /kept/)
+
+    // whoever approves sees what takes the place, and of that no more than the model could
+    const made = await memory.remember({ ...home, content: `${mine} (2)`, from: [hidden.id, own.id], links: [{ to: hidden.id, kind: 'is-about' }] })
+    assert.equal((await call('end', { id: own.id, revision: await revision(own.id), by: made.id, reason: why })).status, 'ended')
+    assert.deepEqual([asked[0]?.by?.id, asked[0]?.by?.from, names(asked)], [made.id, [own.id], false])
+
+    // what is unsettled as well: the same words that are hidden are another matter
+    const book = openMatters(memory), promise = await book.open({ ...home, content: sunday, ...secret }), note = matterTool(book, { ...home, where }), noted = JSON.parse(await note.run({ matter: sunday })), told = JSON.parse(await note.run({ matter: sunday }))
+    assert.deepEqual([noted.id !== promise.id, told.id], [true, noted.id])
+    assert.equal(JSON.parse(await matterTool(book, { ...home, where: () => false }).run({ matter: mine })).id, undefined)
+  }
+})
+
 test('what is hidden from a model it cannot name either, and what goes wrong with the file is not told to it as its own mistake', async (t) => {
   const memory = memoryOf(t), secret = await memory.remember({ ...home, content: 'A present for Mei.', metadata: { secret: 'yes' } }), call = writer(memory, { where: (e) => !e.metadata?.secret, approve: () => true })
   for (const given of [{ disputes: [secret.id] }, { supersedes: [{ id: secret.id, revision: 0 }], reason: 'so' }]) assert.match((await call('remember', { content: 'No present for Mei.', ...given })).error, /there is no entry 1 here/)

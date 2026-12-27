@@ -39,7 +39,7 @@ Pass its ID in the write's `from` array. The event stays true after resolution.
 
 | Call | Result |
 | --- | --- |
-| `open(write, { from? } = {})` | `{ id }`. The second argument sets the first reminder time, a Date or local `YYYY-MM-DD`. Default is immediately. |
+| `open(write, { from?, where? } = {})` | `{ id }`. `from` sets the first reminder time, a Date or local `YYYY-MM-DD`. Default is immediately. With `where`, a hidden matter in the same words stays as it is and a new one opens. |
 | `all({ taskKey, scope?, where? })` | All open `Matter` items, including future reminders. |
 | `due({ taskKey, scope?, where?, quietDays, limit = 10 })` | Due matters, never raised first, then least recently raised. `quietDays` is required. Supply a number or a function of the matter. Rescheduling to a date after the last mention overrides the quiet period. |
 | `raised(matter)` | Boolean. Records the mention. |
@@ -141,6 +141,8 @@ The following methods return promises.
 An understanding includes `id`, `text`, `source`, optional `why`, `influences`,
 `because`, `kept`, `before`, `stands` and `entry`. An influence lists `words`, optional
 `took` and whether they `changed`. Use `companionNumbers` when [moving tasks](files.md#move-one-task).
+The helper keeps its references to other entries in the entry's `internal` field, which
+reads with `where` leave out. `metadata` holds only what you supplied.
 
 ## Build an extension
 
@@ -187,6 +189,8 @@ memory.close()
   and releases entries those dependents replaced.
 - A generated link can use `derived: true` too. Stating the same tie yourself
   takes ownership. Store progress with `note` and `notes`. IDs are never reused.
+- Refer to another entry with `from`, `links` or `internal`. An ID inside `content`,
+  `reason` or `metadata` shows through a filter and goes stale when the task moves.
 - `entries` and `ties` don't call a model. `channels: ['words']` avoids query
   embedding. A configured `verify` can still run. `expand(id, { chosen: false })`
   opens an entry without learning.

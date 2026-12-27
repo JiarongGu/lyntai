@@ -96,7 +96,7 @@ other entries. Vectors are omitted. Run `memory.reindex()` with an embedder afte
 | `scope` | Force all entries into this scope. Omit it to preserve scopes. |
 | `aging` | Pass the same policy as `openMemory` if age also advances while idle, for example `byCalendar()`. |
 | `numbers` | Map from an earlier import, for example the shared words a companion refers to. |
-| `renumbering` | Array of adapters, default `[]`. Supply `dreamNumbers`, `companionNumbers` or your own `note(name, value, numberOf)` and `entry(entry, numberOf)` functions. |
+| `renumbering` | Array of adapters, default `[]`. Supply `dreamNumbers`, `companionNumbers` or your own `note(name, value, numberOf)` and `entry(entry, numberOf)` functions. `entry` can return new `metadata`, `internal` and `recheck`. |
 
 A new file can preserve the first task's IDs. Later imports can preserve IDs above
 the highest previously assigned number. Always check the result's `numbers` map

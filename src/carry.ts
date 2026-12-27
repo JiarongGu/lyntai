@@ -16,6 +16,7 @@ interface EntryLine {
   kind?: string
   occurrence?: string
   metadata?: Record<string, string>
+  internal?: string
   by?: string
   at?: string
   source?: string
@@ -55,7 +56,7 @@ export type NumberOf = (id: number) => number | undefined
 export interface Renumbering {
   /** Return the rewritten JSON string or `undefined` for a note this adapter doesn't own. */
   note?(name: string, value: string, numberOf: NumberOf): string | undefined
-  entry?(entry: Node, numberOf: NumberOf): Pick<Stated, 'metadata' | 'recheck'> | undefined
+  entry?(entry: Node, numberOf: NumberOf): Pick<Stated, 'metadata' | 'internal' | 'recheck'> | undefined
 }
 
 /** Counts, skipped notes and the ID map for a completed task import. */
@@ -85,9 +86,9 @@ export function exportTask(store: MemoryStore, { taskKey, scope }: { taskKey: st
     return [
       line('from', { at: here, moved, numbered: store.numbered() } satisfies { [K in keyof FromLine]: FromLine[K] | Date }),
       ...nodes.map((n) => {
-        const subjects = store.subjectsOf(n.id), { id, content, headline, grade, kind, occurrence, metadata, by, at, source, story, note, derived, apart, recheck, confirmed, written, restated, days, validity, ends, position, stability, difficulty, salience } = n
+        const subjects = store.subjectsOf(n.id), { id, content, headline, grade, kind, occurrence, metadata, internal, by, at, source, story, note, derived, apart, recheck, confirmed, written, restated, days, validity, ends, position, stability, difficulty, salience } = n
         return line('entry', {
-          id, scope: n.scope, content, headline, grade, kind, occurrence, metadata, by, at, source, story, note, derived, apart, recheck, confirmed, written, restated, days, validFrom: validity?.from, validTo: ends.stated, replaced: ends.replaced,
+          id, scope: n.scope, content, headline, grade, kind, occurrence, metadata, internal, by, at, source, story, note, derived, apart, recheck, confirmed, written, restated, days, validFrom: validity?.from, validTo: ends.stated, replaced: ends.replaced,
           supersededBy: validity?.supersededBy, reason: validity?.endedReason, reasonCame: ends.reasonCame, age: here - position, stability, difficulty, salience, foundBy: wordings.get(id), subjects: subjects.length > 0 ? subjects : undefined,
         } satisfies { [K in keyof EntryLine]: EntryLine[K] | Date })
       }),
@@ -109,11 +110,11 @@ export function importTask(store: MemoryStore, lines: Iterable<string>, { taskKe
     const here = standIn(store, origin, aging), numbers = new Map<number, number>(), made = new Map<number, EntryLine>(), done: Carried = { entries: 0, there: 0, ties: 0, loose: 0, left: [], numbers }, dateOf = (text: string | undefined) => (text === undefined ? undefined : new Date(text))
     const known = new Set(entries.map((e) => e.id)), endOf = (e: EntryLine) => [e.validTo, e.replaced].flatMap((d) => dateOf(d) ?? []).sort((a, b) => a.getTime() - b.getTime())[0]
     for (const e of entries) {
-      const { content, headline, grade, kind, occurrence, metadata, by, source, story, note, derived, apart, recheck, days, stability, difficulty, salience } = e, identity = { taskKey, scope: scope ?? e.scope, content, kind, occurrence, derived }, validFrom = dateOf(e.validFrom)
+      const { content, headline, grade, kind, occurrence, metadata, internal, by, source, story, note, derived, apart, recheck, days, stability, difficulty, salience } = e, identity = { taskKey, scope: scope ?? e.scope, content, kind, occurrence, derived }, validFrom = dateOf(e.validFrom)
       // what came back in the same words is another entry, and of those that were carried just now the ends are not told yet
       const until = endOf(e), isOfThen = ({ validity }: Node) => overlaps(validity, validFrom, until) || (validity?.from?.getTime() === validFrom?.getTime() && validity?.end?.getTime() === until?.getTime())
       const held = store.inWords(identity).find((n) => !made.has(n.id) && isOfThen(n)), id = held?.id ?? store.insert({
-        ...identity, headline, grade, metadata, by, at: dateOf(e.at), source, story, note, apart, recheck, days, stability, difficulty, salience, validFrom, id: e.id, now: new Date(e.written), restated: dateOf(e.restated), position: here - e.age,
+        ...identity, headline, grade, metadata, internal, by, at: dateOf(e.at), source, story, note, apart, recheck, days, stability, difficulty, salience, validFrom, id: e.id, now: new Date(e.written), restated: dateOf(e.restated), position: here - e.age,
         // without the one that took its place it is over all the same
         validTo: dateOf(e.validTo ?? (e.supersededBy !== undefined && known.has(e.supersededBy) ? undefined : e.replaced)),
       })

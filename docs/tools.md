@@ -119,14 +119,17 @@ memory.close()
 ```
 
 `writingTools(memory, settings)` requires `taskKey` and `scope`. Set both in application
-code. It shares `prefix`, `where` and `scopes` with the read tools.
+code. It shares `prefix`, `where` and `scopes` with the read tools. Pass the same `where`
+to all of them.
 
 - `memory_remember` accepts `content`, optional `headline`, `disputes` and `amends`
   (ID arrays that create links). It returns `id` and usually `mayReplace` suggestions.
   To propose a change, send the same content with `supersedes` as **objects containing
   both ID and revision**, a `reason` and optional `evidence`. The reviewer gets the
   evidence. The memory doesn't store it. The core [write API](writing.md)
-  takes a plain ID array instead.
+  takes a plain ID array instead. If `where` hides an entry with the same words, the
+  tool stores a separate one. If `where` hides the new entry itself, the reply has a
+  `message` and no `id`.
 - `memory_end` requires `id`, `revision` and `reason`. Supply `by` for an existing
   replacement ID, `at` for a nonfuture date or `evidence` for the reviewer.
 - A date without a time, such as `2026-03-02`, starts at local midnight. A date that isn't
@@ -134,7 +137,7 @@ code. It shares `prefix`, `where` and `scopes` with the read tools.
   date means now, with or without `by`. Without `at`, an entry ends now, or when the
   entry in `by` began. If that is still to come, the reply names the day.
 - `approve({ entries, by?, reason, evidence?, at? })` receives full target items and
-  the proposed successor item, if any. Return `true` to approve, `false` or a message
+  the proposed successor item, if any. None of them names an entry that `where` hides. Return `true` to approve, `false` or a message
   to decline. A promise works too. Missing or failed approval leaves targets unchanged.
   Target and successor revisions are checked again before applying the decision.
 - Proposal `status` is `'ended'`, `'not-approved'`, `'changed'`, `'ended-before'` or
@@ -149,9 +152,10 @@ code. It shares `prefix`, `where` and `scopes` with the read tools.
 `times: true` a repeat write can end or extend a matching entry without approval,
 even an authoritative one. An explicit end with its own reason is protected.
 
-`matterTool(book, { taskKey, scope, name = 'note_unsettled', stamp? })` creates a separate
+`matterTool(book, { taskKey, scope, name = 'note_unsettled', stamp?, where? })` creates a separate
 write tool. It accepts `matter` and optional `from` (date), returns `{ id, open, from? }`
-and can only open [matters](extensions.md#open-matters). Its stamp supports `by`,
+and can only open [matters](extensions.md#open-matters). With `where`, a hidden matter in
+the same words isn't refreshed or named. Its stamp supports `by`,
 `source`, `story`, `from` (entry IDs) and `metadata`. The model closes a matter with
 `memory_end`. Put `tellMatters(await book.due({ taskKey, quietDays }))` in the prompt when
 a conversation starts, so that the model knows what is open and under which ID.

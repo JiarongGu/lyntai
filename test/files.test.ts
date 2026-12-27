@@ -1,5 +1,5 @@
-// Files that earlier versions of the package wrote, as SQL in `files/`: `first.sql` by the one that had the core alone, `main.sql` by the last one before this, and `middle.sql` by one between them. In `replaced.sql`, by the last
-// one, a dream had put what it wrote in the place of others. All of it is made up.
+// Files that earlier versions of the package wrote, as SQL in `files/`: `first.sql` by the one that had the core alone, `main.sql` by the last one before 0.2, and `middle.sql` by one between them. In `replaced.sql`, by that
+// last one, a dream had put what it wrote in the place of others. `named.sql` is by 0.2.0, which put the numbers of entries among words. All of it is made up.
 
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { sharedWords } from '../src/companions.ts'
 import { dreaming, dreamOf } from '../src/dreaming/index.ts'
 import { openMemory, type Memory, type MemoryOptions } from '../src/index.ts'
 import { matterOf, openMatters } from '../src/matters.ts'
@@ -155,8 +156,26 @@ test('what is forgotten goes from what a dream had once made of it as well, be t
   for (const word of ['oose soil', '松土', 'harge: nine', '九块']) assert.ok(!bytes.includes(word), word)
 })
 
+test('where the version before this put the number of an entry among words, it stands where a filter and a move see to it', async (t) => {
+  const now = () => new Date(Date.UTC(2026, 5, 1)), path = fileOf(t, 'named')
+  for (const way of [alone(path), path, path]) {
+    const memory = memoryOf(t, { now }, way), all = await inWords(memory, 'history'), drill = all.get('Mei cannot sleep for the drill next door, and tea has nothing to do with it.')!, away = all.get('小鹿没病，她没来上课是去看外婆了。')!
+    for (const [guess, by] of [['Tea keeps Mei awake.', drill], ['小鹿淋雨病了，所以没来。', away]] as const) {
+      const { id, validity } = all.get(guess)!
+      assert.deepEqual([validity?.end !== undefined, validity?.endedReason, (await memory.ties([id], ['disputes'])).map((l) => [l.from, l.to, l.derived])], [true, 'something said later speaks against it', [[by.id, id, true]]])
+    }
+    const ahe = sharedWords(memory, 'said').companionOf('ahe'), [tired] = await ahe.recall('tired'), door = (await memory.entries({ taskKey: 'ahe', content: 'She shut the door.' }))[0]!
+    assert.deepEqual([tired?.text, tired?.before.map((u) => [u.text, u.influences[0]?.took, ids(u.because)]), tired?.kept.map((k) => ids(k.because)), (await ahe.find('3'))?.text], ['She is tired', [['She wants to be alone', 'a goodbye', [door.id]]], [[door.id]], 'She wants to be alone'])
+    assert.ok((await memory.entries({ taskKey: 'ahe', where: () => true })).every((e) => e.metadata === undefined && !('internal' in e)))
+    memory.close()
+  }
+  // and a dream that found one wrong can still be taken back
+  const memory = memoryOf(t, { now }, path), dreams = dreaming(memory, { ask: async () => '{"changes": [], "reviews": []}' })
+  assert.deepEqual([await dreams.undo(2, { taskKey: 'me' }), (await dreams.hunches('me')).open.map((e) => e.content), (await dreams.hunches('me')).corrected.length, (await memory.ties(ids(await memory.entries({ taskKey: 'me' })), ['disputes'])).length], [true, ['Tea keeps Mei awake.'], 1, 1])
+})
+
 test('opened once it is brought up to date for good, and opened for reading alone it tells the same and does not change by a byte', async (t) => {
-  for (const [name, options] of [['first', {}], ['middle', { embedder, threadKey: 'thread' }], ['main', { embedder, threadKey: 'thread' }], ['replaced', {}]] as [string, MemoryOptions][]) {
+  for (const [name, options] of [['first', {}], ['middle', { embedder, threadKey: 'thread' }], ['main', { embedder, threadKey: 'thread' }], ['replaced', {}], ['named', {}]] as [string, MemoryOptions][]) {
     const [path, other] = [fileOf(t, name), fileOf(t, name)], now = () => new Date(Date.UTC(2026, 5, 1)), learning = { recall: false, expand: false }, bytes = readFileSync(path)
     for (let time = 0; time < 2; time++) openMemory(other, options).close()
     const old = openMemory(alone(path), { ...options, now }), brought = openMemory(other, { ...options, now, learning }), unread = async (memory: Memory) => (await dreaming(memory, { ask: async () => '{"changes": [], "reviews": []}' }).dream({ taskKey: 'me' })).read
@@ -168,7 +187,7 @@ test('opened once it is brought up to date for good, and opened for reading alon
 })
 
 test('who reads an older file goes on reading while somebody else brings it up to date, and writes to it', async (t) => {
-  for (const name of ['first', 'middle', 'main', 'replaced']) {
+  for (const name of ['first', 'middle', 'main', 'replaced', 'named']) {
     const path = fileOf(t, name), now = () => new Date(Date.UTC(2026, 5, 1)), learning = { recall: false, expand: false }, reader = memoryOf(t, { now }, alone(path)), before = await answers(reader)
     const writer = memoryOf(t, { now, learning }, path)
     assert.deepEqual(await answers(reader), before, name)

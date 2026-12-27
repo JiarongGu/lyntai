@@ -28,7 +28,7 @@ async function toldOf(memory: Memory, taskKey: string, was: (id: number) => numb
 }
 
 async function fill(memory: Memory, pass: (time: number) => void): Promise<void> {
-  const flight = await memory.remember({ ...home, by: 'Mei', at: new Date('2025-11-02'), source: 'chat/7', content: 'Mei cannot sleep before a flight.', metadata: { page: '12', 'said.by': 'ours' }, foundBy: ['flugangst', '怕坐飞机'] })
+  const flight = await memory.remember({ ...home, by: 'Mei', at: new Date('2025-11-02'), source: 'chat/7', content: 'Mei cannot sleep before a flight.', metadata: { page: '12', 'said.by': 'ours' }, internal: '{"of":"the trip"}', foundBy: ['flugangst', '怕坐飞机'] })
   const tea = await memory.remember({ ...home, content: '小梅十点喝了茶。', story: 'the night', note: 'she laughed', recheck: 'ask her' }), sum = await memory.remember({ ...home, content: 'Tea keeps her up.', from: [flight.id, tea.id], derived: true })
   await memory.link(flight.id, tea.id, { kind: 'disputes', note: 'so she says' }), await memory.link(flight.id, tea.id, { kind: 'disputes' })
   const nine = await memory.remember({ ...home, content: 'The fee is nine.', validFrom: new Date('2025-01-01') }), ten = await memory.remember({ ...home, content: 'The fee is ten.', supersedes: [nine.id], reason: 'The rent went up.' })
@@ -151,6 +151,11 @@ test('what names entries by their numbers names the same ones afterwards', async
   const carry = (taskKey: string, numbers?: Carried['numbers']) => importTask(to.store, exportTask(from.store, { taskKey }), { taskKey, numbers, renumbering: [dreamNumbers, companionNumbers] })
   const heard = carry('said'), mine = carry('ahe', heard.numbers), night = carry('me')
   assert.deepEqual([mine.left, night.left, [...night.numbers].some(([old, now]) => old === now)], [[], [], false])
+  // as version 0.2 wrote such a task out, with the account among the metadata
+  const older = exportTask(from.store, { taskKey: 'ahe' }).map((line) => { const { internal, metadata, ...entry } = JSON.parse(line); return JSON.stringify(internal === undefined ? { ...entry, metadata } : { ...entry, metadata: { ...metadata, understanding: internal } }) }), elder = importTask(to.store, older, { taskKey: 'elder', numbers: heard.numbers, renumbering: [companionNumbers] })
+  const told = async (taskKey: string, { numbers }: Carried) => { const was = new Map([...numbers].map(([old, now]) => [now, old])); return (await to.memory.entries({ taskKey })).map(({ content, metadata, internal, recheck }) => [content, metadata, internal?.replaceAll(/\b\d+\b(?=[\],])/g, (id) => String(was.get(Number(id)))), recheck]) }
+  assert.ok(older.some((line) => line.includes('understanding')) && (await told('elder', elder)).some(([, , internal]) => internal))
+  assert.deepEqual(await told('elder', elder), await told('ahe', mine))
   const there = sharedWords(to.memory, 'said').companionOf('ahe'), tell = (u: Awaited<ReturnType<typeof there.recall>>[number] | undefined) => [u?.text, u?.influences.map((i) => [i.took, i.changed, i.words.map((w) => w.text)]), u?.because.map((e) => e.content), u?.kept.map((k) => [k.why, k.because.map((e) => e.content)])]
   assert.deepEqual(tell((await there.recall('alone'))[0]), tell((await ahe.recall('alone'))[0]))
   assert.deepEqual([(await there.toReconsider()).length, (await there.recall('alone'))[0]?.influences[0]?.words.length], [(await ahe.toReconsider()).length, 2])
@@ -165,6 +170,28 @@ test('what names entries by their numbers names the same ones afterwards', async
   const bare = kept(t)
   await bare.memory.remember({ taskKey: 'other', scope: 'home', content: 'One.' })
   assert.deepEqual(importTask(bare.store, exportTask(from.store, { taskKey: 'me' }), { taskKey: 'me' }).left, ['dreaming/1'])
+})
+
+test('what a dream says of a guess that was wrong, and of what it folded away, means nobody else where it comes to', async (t) => {
+  for (const [contents, guess, later, short] of [[['Mei drank tea.', 'Mei cannot sleep.'], 'Tea keeps Mei awake.', 'Mei cannot sleep for the drill next door.', 'Mei, and the drill next door.'], [['小梅喝了茶。', '小梅睡不着。'], '喝茶让小梅睡不着。', '小梅睡不着是因为隔壁装修。', '小梅和隔壁的装修。']] as const) {
+    const from = kept(t), to = kept(t), dreams = dreaming(from.memory, { check: false, ask: async () => '{"changes": []}' }), written: number[] = [], accept = async (found: object[], more: object = {}) => dreams.accept({ ...await dreams.dream({ taskKey: 'me', ...more }), found: found as never })
+    for (const content of contents) written.push((await from.memory.remember({ ...home, content })).id)
+    const { entries: [hunch] } = await accept([{ what: 'entry', form: 'topic', text: guess, from: written, hunch: true }]), { id: drill } = await from.memory.remember({ ...home, content: later })
+    await accept([{ what: 'verdict', of: hunch, outcome: 'corrected', from: [drill] }])
+    await from.memory.remember({ taskKey: 'me', scope: 'work', content: short })
+    for (let i = 0; i < 9; i++) await to.memory.remember({ taskKey: 'other', scope: 'home', content: `Something else ${i}.` })
+    const carry = () => importTask(to.store, exportTask(from.store, { taskKey: 'me' }), { taskKey: 'me', renumbering: [dreamNumbers, companionNumbers] }), { numbers } = carry(), there = dreaming(to.memory, { ask: async () => '{"changes": []}' })
+    const { corrected: [wrong] } = await there.hunches('me')
+    assert.deepEqual([wrong?.id, /\d/.test(wrong!.validity!.endedReason!), (await to.memory.ties([wrong!.id], ['disputes'])).map((l) => [l.from, l.to])], [numbers.get(hunch!), false, [[numbers.get(drill), numbers.get(hunch!)]]])
+    assert.equal((await to.memory.entries({ taskKey: 'me', ids: [numbers.get(drill)!] }))[0]?.content, later)
+
+    // what was folded away is gone, so in another memory there is no number for it
+    const { entries: [folded] } = await dreams.accept({ ...await dreams.dream({ taskKey: 'me', direction: 'other', fold: true, check: 'soft' }), found: [{ what: 'entry', form: 'merge', text: short, from: written }] }), other = kept(t)
+    for (let i = 0; i < 9; i++) await other.memory.remember({ taskKey: 'other', scope: 'home', content: `Something else ${i}.` })
+    const then = importTask(other.store, exportTask(from.store, { taskKey: 'me' }), { taskKey: 'me', renumbering: [dreamNumbers] })
+    const [item] = await other.memory.entries({ taskKey: 'me', ids: [then.numbers.get(folded!)!] })
+    assert.deepEqual([(await from.memory.entries({ taskKey: 'me', ids: [folded!] }))[0]?.metadata?.['dream.folded'], item?.content, item?.metadata?.['dream.folded']], [JSON.stringify(written), short, '[]'])
+  }
 })
 
 test('a text that is not whole is refused before anything is written, by the line', async (t) => {

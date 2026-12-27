@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { oneLine } from './entries.ts'
-import { answered, Given } from './given.ts'
+import { answered, Given, keptUnseen } from './given.ts'
 import type { Memory } from './memory.ts'
 import type { MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 
@@ -44,10 +44,11 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
   return {
     /**
      * Open a matter or refresh a matching open one. Set `from` to a Date or local YYYY-MM-DD string. Reuse the
-     * existing reminder by omitting `from`. Choose a new occurrence after resolution.
+     * existing reminder by omitting `from`. Choose a new occurrence after resolution. With `where`, a hidden matter
+     * is never the matching one.
      */
-    async open(write: MemoryWrite, { from }: { from?: string | Date } = {}): Promise<{ id: number }> {
-      const { taskKey, scope, content, occurrence } = write, held = sameAs(write, await all({ taskKey, scope }))
+    async open(write: MemoryWrite, { from, where }: { from?: string | Date; where?: Where } = {}): Promise<{ id: number }> {
+      const { taskKey, scope, content, occurrence } = write, held = sameAs(write, await all({ taskKey, scope, where }))
       if (!held && occurrence !== undefined && (await memory.entries({ taskKey, scope, occurrence: `${mark}/${occurrence}`, where: (e) => e.content === content })).length > 0) {
         throw new Error(`the matter told as '${occurrence}' is over; under another occurrence it is open again`)
       }
@@ -98,9 +99,9 @@ export type Matters = ReturnType<typeof openMatters>
 
 /**
  * Create the `note_unsettled` tool. It can open matters. Use the separate end tool for reviewed closure
- * proposals.
+ * proposals. Pass the same `where` as to the other tools, so that the model learns of no hidden matter.
  */
-export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name = 'note_unsettled', stamp }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'> }): Tool => ({
+export const matterTool = (book: Pick<Matters, 'open'> & Partial<Pick<Matters, 'all'>>, { taskKey, scope, name = 'note_unsettled', stamp, where }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'>; where?: Where }): Tool => ({
   name,
   description: 'Note something the person said is not settled yet, so a later conversation can come back to it: a promise either of you made, an answer being waited for, a quarrel not made up. How strongly they feel is not the test. A promise said flatly is one; '
     + 'a strong feeling about something that is over is not. If you are not sure it is unsettled, ask them instead of noting it. It comes up again until it is ended by its \'id\': do that as soon as you hear that it is settled.',
@@ -111,8 +112,9 @@ export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name =
     },
   },
   run: (given) => answered(async () => {
-    const asked = new Given(given), content = asked.needed('matter', 'what is unsettled'), day = asked.text('from'), from = day !== undefined && /^\d{4}-\d\d-\d\d$/.test(day) ? day : asked.date('from'), { id } = await book.open({ ...stamp, taskKey, scope, content }, { from })
-    return { id, open: content, from: day }
+    const asked = new Given(given), content = asked.needed('matter', 'what is unsettled'), day = asked.text('from'), from = day !== undefined && /^\d{4}-\d\d-\d\d$/.test(day) ? day : asked.date('from'), { id } = await book.open({ ...stamp, taskKey, scope, content }, { from, where })
+    const isSeen = !where || (await book.all?.({ taskKey, scope, where }))?.some((m) => m.id === id)
+    return { ...(isSeen ? { id } : { message: keptUnseen }), open: content, from: day }
   }),
 })
 

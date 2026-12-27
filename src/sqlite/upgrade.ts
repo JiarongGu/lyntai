@@ -30,13 +30,45 @@ const stoodFor = `(EXISTS (SELECT 1 FROM ${placed} AND c.successor = n.id) AND $
 /** What the metadata of an entry held for the memory alone. */
 const inner = ['dream.what', 'dream.holds', 'dream.through', 'dream.heard', 'dream.own', 'dream.out', 'dream.again', 'dream.anew', 'dream.kept', 'dream.said', 'dream.unsure', 'from.over']
 
+/**
+ * What version 0.2 wrote into tables that are today's: the number of an entry among the words that say why a guess had ended, and the account of an understanding among the metadata, where a filter told it
+ * to anybody. `of` is the part of the file, for one that is read alone has a copy beside it.
+ */
+const named = "ended_reason GLOB 'entry [0-9]* says otherwise'"
+const guesses = (of = '') => `FROM ${of}lyntai_memory_note t, json_each(CASE WHEN json_valid(t.value) THEN t.value ELSE '{}' END, '$.corrected') c JOIN ${of}lyntai_memory_node n ON n.id = c.value WHERE t.name GLOB 'dreaming/*' AND n.derived = 1 AND n.${named}`
+const accounts = (of = '') => `FROM ${of}lyntai_memory_node_meta m JOIN ${of}lyntai_memory_node n ON n.id = m.node_id WHERE m.key = 'understanding' AND n.recheck GLOB 'rests-on *' AND json_extract(n.metadata, '$."said.internal"') IS NULL`
+/** Whether a file whose tables are today's holds any of that. */
+export const isBehind = (database: DatabaseSync): boolean => [guesses('main.'), accounts('main.')].some((from) => database.prepare(`SELECT 1 ${from} LIMIT 1`).get() !== undefined)
+
 /** `lacking` names the columns of an entry that the file had not until now: by these one sees who wrote it. */
 export function upgrade(database: DatabaseSync, lacking: string[]): void {
+  // Neither the .NET library nor the first version knew of dreams: there every key of the metadata is the application's, whatever it is called
+  if (lacking.includes('derived') && !lacking.includes('entry_kind')) dreams(database)
+  numbers(database)
+}
+
+function numbers(database: DatabaseSync): void {
+  const all = (sql: string) => database.prepare(sql).all() as Record<string, any>[]
+  database.exec(`UPDATE lyntai_memory_node SET metadata = json_set(json_remove(metadata, '$.understanding'), '$."said.internal"', json_extract(metadata, '$.understanding')) WHERE id IN (SELECT n.id ${accounts()})`)
+
+  const say = database.prepare('UPDATE lyntai_memory_node SET ended_reason = ? WHERE id = ?'), note = database.prepare('UPDATE lyntai_memory_note SET value = ? WHERE engine = ? AND task_key = ? AND name = ?')
+  const tie = database.prepare(`INSERT OR IGNORE INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects, derived)
+    SELECT id, ?, 'disputes', 1, last_recalled_position, 1, 1 FROM lyntai_memory_node WHERE id = ? AND engine = ? AND task_key = ? AND derived IS NULL`)
+  for (const { engine, task_key, name, value } of all(`SELECT DISTINCT t.engine, t.task_key, t.name, t.value ${guesses()}`)) {
+    const { read = [], tied = [], corrected, ...record } = JSON.parse(value) as { read?: number[]; tied?: [number, number, string][]; corrected: number[] }, own = [...tied]
+    for (const { id, ended_reason } of all(`SELECT id, ended_reason FROM lyntai_memory_node WHERE id IN (SELECT value FROM json_each('${JSON.stringify(corrected.map(Number))}')) AND ${named}`)) {
+      const other = Number(String(ended_reason).split(' ')[1])
+      say.run('something said later speaks against it', id)
+      // in a task that was carried since it may be the number of another: the one that is meant had been read then, and was said after the guess
+      if (other > id && read.includes(other) && Number(tie.run(id, other, engine, task_key).changes) > 0) own.push([other, id, 'disputes'])
+    }
+    note.run(JSON.stringify({ ...record, read, tied: own, corrected }), engine, task_key, name)
+  }
+}
+
+function dreams(database: DatabaseSync): void {
   const all = (sql: string) => database.prepare(sql).all() as Record<string, any>[]
   const has = (table: string) => all(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = '${table}'`).length > 0
-
-  // Neither the .NET library nor the first version knew of dreams: there every key of the metadata is the application's, whatever it is called
-  if (!lacking.includes('derived') || lacking.includes('entry_kind')) return
 
   database.exec("UPDATE lyntai_memory_node SET derived = 1 WHERE entry_kind IN ('dream', 'dream-note')")
   if (has('lyntai_memory_claim')) {

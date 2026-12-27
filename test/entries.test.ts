@@ -573,6 +573,21 @@ test('a filter that fails is told of, in whatever script one asks, and never loo
   }
 })
 
+test('what a part keeps with an entry for itself comes back to it, and never to who reads through a filter', async (t) => {
+  for (const [content, query] of [['She wants to be alone.', 'alone'], ['她想一个人待着。', '一个人']] as const) {
+    const memory = memoryOf(t), internal = JSON.stringify({ because: [7] }), { id } = await memory.remember({ ...home, content, internal, metadata: { 'said.internal': 'ours' } }), where = () => true
+    const told = async (more: object = {}) => [(await memory.entries({ taskKey: 'me', ...more }))[0], (await memory.recall({ taskKey: 'me', query, lens: 'lookup', ...more })).items[0], (await memory.expand(id, more)).items[0], (await memory.around(id, more))[0]]
+    assert.deepEqual((await told()).map((i) => [i?.internal, i?.metadata]), Array(4).fill([internal, { 'said.internal': 'ours' }]))
+    assert.deepEqual((await told({ where })).map((i) => [i!.id, 'internal' in i!, i?.metadata]), Array(4).fill([id, false, { 'said.internal': 'ours' }]))
+    // written again without it, it stays, and with another it is that
+    await memory.remember({ ...home, content })
+    assert.equal((await told())[0]?.internal, internal)
+    await memory.remember({ ...home, content, internal: '{}' })
+    assert.equal((await told())[0]?.internal, '{}')
+    assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'because', lens: 'lookup' })).items, [], 'and it is never looked for')
+  }
+})
+
 test('how well an entry answers is measured by the best that may be told, and not by one that is hidden or over', async (t) => {
   for (const [long, near, far, fill] of [
     ['昨晚故意拿一袋面粉放回地下室，今早做出来又塌了；同一个酵种、楼上那袋面粉，好好的。就是潮的事，不怪酵种。', '我看是地下室太潮了，面粉摸着都发黏。', '小林今天送面粉晚了两个小时。', (i: number) => `今天第${i}位客人买了豆浆。`],

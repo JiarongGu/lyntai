@@ -21,7 +21,7 @@ const own = /^(?:said|moment)\./, setApart = /^(?:yours\.)+(?:said|moment|from|d
 /** The name under which a key of the application's is kept: whatever it is called, it is never one of ours. */
 export const keptAs = (key: string): string => (own.test(key) || setApart.test(key) ? `yours.${key}` : key)
 
-const statements = ['by', 'at', 'source', 'story', 'note'] as const
+const statements = ['by', 'at', 'source', 'story', 'note', 'internal'] as const
 /** Under which names an entry may have each of these: what a write states, what a sample noted, and what an application had put there by itself. */
 export const namesOf = { story: ['said.story', 'moment.story', 'story', 'thread'], source: ['said.source', 'moment.source', 'source'] }
 
@@ -34,6 +34,7 @@ function saidIn(metadata: Metadata): Pick<Node, (typeof statements)[number]> {
     // a sample named the story `thread` when it had no other name for it
     story: stated('story') ?? metadata.story ?? (metadata['moment.at'] === undefined ? undefined : metadata.thread),
     note: metadata['said.note'] ?? metadata['moment.felt'],
+    internal: metadata['said.internal'],
   }
 }
 

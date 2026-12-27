@@ -153,6 +153,8 @@ export interface DreamMark {
 interface Loose { id: number; originals: number[] }
 
 const kind = 'dream', notes = 'dreaming/'
+/** Why a hunch ended, where nobody gave a reason. */
+const spokenAgainst = 'something said later speaks against it'
 
 /** Read dream provenance from an item's metadata. Returns `undefined` for an unmarked entry. */
 export function dreamOf({ metadata = {} }: Pick<MemoryItem, 'metadata'>): DreamMark | undefined {
@@ -160,8 +162,13 @@ export function dreamOf({ metadata = {} }: Pick<MemoryItem, 'metadata'>): DreamM
   return id === undefined ? undefined : { id: Number(id), direction, ...(form ? { form: form as DreamMark['form'] } : {}), ...has('hunch'), ...has('confirmed'), ...has('general'), ...(reason ? { reason } : {}) }
 }
 
-/** Remap IDs in dream records during `importTask` from `lyntai/carry`. */
+/** Remap IDs in dream records and folded entries during `importTask` from `lyntai/carry`. */
 export const dreamNumbers = {
+  /** What was folded away is gone, and its number belongs to another entry where this one comes to. */
+  entry({ metadata }: Pick<MemoryItem, 'metadata'>, numberOf: (id: number) => number | undefined): { metadata: Record<string, string> } | undefined {
+    const folded = metadata?.['dream.id'] === undefined ? undefined : metadata['dream.folded']
+    return folded === undefined ? undefined : { metadata: { ...metadata, 'dream.folded': JSON.stringify((JSON.parse(folded) as number[]).flatMap((id) => numberOf(id) ?? [])) } }
+  },
   note(name: string, value: string, numberOf: (id: number) => number | undefined): string | undefined {
     if (!name.startsWith(notes)) return undefined
     const { read, wrote, made = {}, tied, confirmed, corrected, ...record } = JSON.parse(value) as DreamRecord, all = (ids: number[] = []) => ids.flatMap((id) => numberOf(id) ?? [])
@@ -236,13 +243,13 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
           if (!fold) record.made![wrote] = f.from
         }
         else if (f.what === 'link') {
-          const [from, to] = f.from as [number, number], tie = f.kind ?? 'reminds-of'
-          // somebody has tied them so already, and that stays theirs
-          if (change.ties([from], [tie]).some((t) => t.to === to || t.from === to)) { left.push(f); continue }
-          change.link(from, to, { kind: tie, symmetric: tie === 'reminds-of', note: f.text, derived: true })
-          record.tied.push([from, to, tie], ...(tie === 'reminds-of' ? [[to, from, tie] as [number, number, string]] : []))
+          if (!tieUp(change, record, f.from as [number, number], f.kind ?? 'reminds-of', f.text)) left.push(f)
         } else if (f.outcome === 'confirmed') bearOut(change, taskKey, f.of), record.confirmed!.push(f.of)
-        else if (change.end(f.of, { taskKey, reason: f.reason ?? `entry ${f.from[0]} says otherwise` })) record.corrected!.push(f.of)
+        else if (change.end(f.of, { taskKey, reason: f.reason ?? spokenAgainst })) {
+          record.corrected!.push(f.of)
+          // which one it was stands as a tie: a number among the words would be told to who may not see that one, and mean another in another memory
+          for (const original of f.from) tieUp(change, record, [original, f.of], 'disputes')
+        }
       }
       if (fold) {
         const folded = sound.flatMap((f) => (f.what === 'entry' ? f.from : []))
@@ -262,6 +269,15 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     // what stands in the place of deleted entries is all there is of them, and says which they were
     if (fold) return change.remember({ ...own, from: f.from, metadata: { ...metadata, 'dream.folded': JSON.stringify(f.from) } })
     return change.remember({ ...own, derived: true, from: [...f.from, ...f.builtOn ?? []], ...(f.revises === undefined ? {} : { supersedes: [f.revises], reason: f.hunch ? undefined : f.reason }), metadata })
+  }
+
+  /** Ties two entries, and notes it for whoever takes the dream back. Where somebody has tied them so already, that stays theirs. */
+  function tieUp(change: Changes, record: DreamRecord, [from, to]: [number, number], kind: string, note?: string): boolean {
+    if (change.ties([from], [kind]).some((t) => t.to === to || t.from === to)) return false
+    const symmetric = kind === 'reminds-of'
+    change.link(from, to, { kind, symmetric, note, derived: true })
+    record.tied.push([from, to, kind], ...(symmetric ? [[to, from, kind] as [number, number, string]] : []))
+    return true
   }
 
   function bearOut(change: Changes, taskKey: string, entry: number): void {

@@ -472,9 +472,9 @@ export class Memory {
     const { at, moved } = this.#store.position(), tick = isQuiet ? undefined : this.#parts.aging.tick(write, now, moved), here = tick ? at + tick.advance : this.#here(now)
     if (tick) this.#store.moveTo(here, now)
     // what is said for new words alone gives way to what is said of them in any case
-    const { by, at: when, source, story, note, recheck, grade, metadata, headline } = held || !write.ifNew ? write : { ...write.ifNew, ...Object.fromEntries(Object.entries(write).filter(([, value]) => value !== undefined)) } as MemoryWrite
+    const { by, at: when, source, story, note, recheck, grade, metadata, headline, internal } = held || !write.ifNew ? write : { ...write.ifNew, ...Object.fromEntries(Object.entries(write).filter(([, value]) => value !== undefined)) } as MemoryWrite
     const stated = {
-      by, at: when, source, story, note, recheck, grade, metadata, validTo, days: daysWith(write, sources, held, now),
+      by, at: when, source, story, note, recheck, grade, metadata, internal, validTo, days: daysWith(write, sources, held, now),
       // what replaces another, or comes back after it had ended, does not reach back before it
       validFrom: validFrom ?? ((replaced.length > 0 || (same.length > 0 && !held)) && !held?.validity?.from ? start : undefined),
     }
@@ -863,13 +863,14 @@ export class Memory {
     // an entry that `where` hides is not so much as named beside another
     const beside = rows.flatMap(({ node, reach }) => [node.validity?.supersededBy, reach?.from, reach?.origin].filter((id) => id !== undefined)), hidden = new Set(where ? this.#store.get(new Set(beside)).filter((n) => !isWanted(where, n)).map((n) => n.id) : [])
     return rows.map((row) => {
-      const { node, relevance = 0, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, ends: _e, restated: _r, content, ...entry } = node
+      const { node, relevance = 0, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, ends: _e, restated: _r, content, internal, ...entry } = node
       const all = sources.get(node.id) ?? [], from = all.filter((s) => isWanted(where, s.node)), isChanged = (s: Source) => isOtherwise(s.node, s.seen, now), changed = all.some(isChanged) ? from.filter(isChanged).map((s) => s.node.id) : undefined
       const reach = row.reach && wayTold(row.reach, hidden)
       if (entry.validity?.supersededBy !== undefined && hidden.has(entry.validity.supersededBy)) { const { supersededBy: _b, ...validity } = entry.validity; entry.validity = validity }
       const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && n.taskKey === node.taskKey && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end!, ...(n.validity!.endedReason === undefined ? {} : { reason: n.validity!.endedReason }) }))
       return {
-        ...entry, content: whole ? content : undefined, passage, score, relevance, retrievability: this.#remembered(node, here), reach,
+        // whom that names nobody knows but the part that wrote it
+        ...entry, ...(internal === undefined || where ? {} : { internal }), content: whole ? content : undefined, passage, score, relevance, retrievability: this.#remembered(node, here), reach,
         from: from.length > 0 ? from.map((s) => s.node.id) : undefined, changed, earlier: before.length > 0 ? before : undefined,
         foundBy: whole ? wordings.get(node.id) : undefined, links: stated.get(node.id)?.map(({ to, kind, note }) => ({ to, kind, ...(note === undefined ? {} : { note }) })),
         ...(toEach.has(node.id) ? { linkedBy: toEach.get(node.id)!.map(({ from, kind, note }) => ({ from, kind, ...(note === undefined ? {} : { note }) })) } : {}),

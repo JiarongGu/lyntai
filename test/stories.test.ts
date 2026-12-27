@@ -6,6 +6,7 @@ import { sharedWords } from '../src/companions.ts'
 import { feelings } from '../src/feelings.ts'
 import { matterOf, openMatters, tellMatters } from '../src/matters.ts'
 import { retrace, stories, tellStories } from '../src/retrace.ts'
+import { readingTools } from '../src/tools.ts'
 import type { Memory } from '../src/index.ts'
 import { day, folder, home, ids, memoryOf } from './help.ts'
 
@@ -108,6 +109,20 @@ test('a feeling goes with what was said, and takes no place from what was asked 
   assert.deepEqual(ids(items), [dread.id])
   assert.deepEqual([ids((await memory.expand(dread.id, { lens: 'wander' })).items), ids((await memory.recall({ taskKey: 'me', kind: 'feeling', query: 'voice' })).items)], [[dread.id], [shook.id]])
   assert.deepEqual([ids(await heart.beside({ taskKey: 'me', items })), ids(await heart.beside({ taskKey: 'me', items, query: 'lines' })), await heart.beside({ taskKey: 'me', items: [] })], [[shook.id], [shook.id, glad.id], []])
+})
+
+test('what one makes of the words names no experience that is hidden from who reads it, and loses none for itself', async (t) => {
+  for (const [stop, door, sad, alone, tired, why] of [["Let's stop here", 'She shut the door.', 'She had wept.', 'She wants to be alone', 'She is tired', 'as last time'], ['就到这儿吧', '她把门关上了。', '她哭过。', '她想一个人待着', '她累了', '上回也是这样']] as const) {
+    const memory = memoryOf(t), words = sharedWords(memory, 'said'), ahe = words.companionOf('ahe'), where = (e: { metadata?: Record<string, string> }) => !e.metadata?.secret
+    for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `${i}` })
+    const said = await words.keep(stop, { by: 'xiaoman', source: 'a' }), hidden = await ahe.remember(door, { source: 'b', metadata: { secret: 'yes' } }), wept = await ahe.remember(sad, { source: 'c', metadata: { secret: 'yes' } })
+    const first = await ahe.understand(alone, [{ on: said, took: why }], { source: 'd', why, because: [hidden], metadata: { page: 'x' } }), next = await ahe.change(first, tired, { source: 'e', why, because: [wept] }), kept = await ahe.keep(next!, { source: 'f', why, because: [hidden] })
+    assert.deepEqual([kept?.because.map((e) => e.content), kept?.kept.map((k) => k.because.map((e) => e.content)), kept?.before.map((u) => [u.text, u.because.map((e) => e.content), u.influences[0]?.took])], [[sad], [[door]], [[alone, [door], why]]])
+    // by day a reader with a filter sees the thought, what the application said of it, and neither of the two
+    const shown = [await memory.entries({ taskKey: 'ahe', where }), (await memory.recall({ taskKey: 'ahe', query: tired, lens: 'lookup', where, detail: 'full' })).items, ...await Promise.all([first.id, next!.id].map(async (id) => readingTools(memory, { taskKey: 'ahe', where, show: ['understanding', 'page'] }).at(-1)!.run({ id })))].map((some) => (typeof some === 'string' ? some : JSON.stringify(some)))
+    for (const text of shown) assert.ok(text.includes(tired) && ![hidden, wept].some((id) => new RegExp(`\\b${id}\\b`).test(text)), text)
+    assert.ok(shown[2]!.includes('"page":"x"'))
+  }
 })
 
 test('several heard the same words, each made its own of them, and a correction changes nobody\'s mind', async (t) => {

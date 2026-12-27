@@ -46,6 +46,7 @@ See [all policy defaults](policies.md#memoryoptions) for the rest.
 | `source`, `story` | strings | Origin reference and story name. |
 | `note` | string | Unindexed comment shown with the entry. |
 | `metadata` | string-to-string object | Application data. Replaced as a unit. `{}` clears it. |
+| `internal` | string | Bookkeeping for the code that writes the entry, for example JSON with IDs. Search ignores it, and reads with `where` leave it out. |
 | `headline` | first 120 characters, approximately | Display text. Defaults to full content for an authoritative insert. |
 | `foundBy` | string array | Extra searchable wordings. Replaces the list. `[]` clears it. |
 | `grade` | `'associative'` | `'authoritative'` entries never fade and appear in full when selected. An optional annotator can grade a new ungraded entry. |
@@ -114,6 +115,7 @@ Each result includes the following fields from `MemoryEntry`.
 | `taskKey`, `scope`, `headline`, `grade` | Owner, group, display text and retention grade. |
 | `written`, `days` | Initial write time and sorted local `YYYY-MM-DD` dates from events and sources. |
 | `by?`, `at?`, `source?`, `story?`, `kind?`, `occurrence?`, `metadata?`, `note?` | Details supplied on the entry. |
+| `internal?` | Bookkeeping supplied on the entry. Absent on every result of a read with `where`. |
 | `apart?`, `derived?` | Present as `true` when applicable. |
 | `recheck?`, `confirmed?` | Review instruction and last confirmation date. |
 | `validity?` | `{ from?, end?, supersededBy?, endedReason? }`. The successor is an ID, absent if `where` hides it. |

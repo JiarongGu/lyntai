@@ -247,8 +247,9 @@ to their originals. Use `what` to distinguish the three kinds of finding.
   The default `kind` is symmetric `'reminds-of'`. You can choose a directional kind
   such as `'disputes'` by setting `kind` on the finding before acceptance.
 - `what: 'verdict'` names a previous hunch in `of` and an `outcome` of `'confirmed'`
-  or `'corrected'`. A correction defaults to a reason of the form `entry 12 says otherwise`,
-  using the first conflicting ID. Supply a more specific `reason` before accepting if available.
+  or `'corrected'`. A correction defaults to the reason `something said later speaks against it`
+  and ties the entry in `from` to the hunch with a generated `'disputes'` link. Read it with
+  `memory.ties([hunchId], ['disputes'])`. Supply a more specific `reason` before accepting if available.
 
 ## Choose what to read
 

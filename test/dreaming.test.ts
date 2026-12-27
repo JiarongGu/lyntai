@@ -267,6 +267,20 @@ test('a hunch is marked, borne out or found wrong by what is said later, and cou
   assert.deepEqual(ids((await dreams.hunches('me')).open), entries)
 })
 
+test('which entry spoke against a guess is told by a tie, and by no number among the words', async (t) => {
+  for (const [contents, guess, later] of [[['Mei drank tea.', 'Mei cannot sleep.'], 'Tea keeps Mei awake.', 'Mei cannot sleep for the drill next door.'], [['小梅喝了茶。', '小梅睡不着。'], '喝茶让小梅睡不着。', '小梅睡不着是因为隔壁装修。']] as const) {
+    const memory = memoryOf(t), { ask } = model((rows) => (rows.length === 2 ? [{ kind: 'topic', text: guess, evidence: cite(1, 2) }] : []), { check: () => ({ support: [[]] }), review: () => [{ target: 1, source: 1, outcome: 'corrected' }] }), dreams = dreaming(memory, { ask })
+    await fill(memory, [...contents])
+    const { entries: [hunch] } = await dreams.accept(await dreams.dream({ taskKey: 'me' })), [drill] = await fill(memory, [later]), { id } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+    const { corrected: [wrong] } = await dreams.hunches('me'), tie = async () => (await memory.ties([hunch!], ['disputes'])).map(({ from, to, derived }) => [from, to, derived])
+    assert.deepEqual([wrong?.id, /\d/.test(wrong?.validity?.endedReason ?? '1'), await tie()], [hunch, false, [[drill, hunch, true]]])
+    // whoever may not see that one learns that the guess was wrong, and not by which
+    const shown = JSON.stringify([await memory.entries({ taskKey: 'me', where: (e) => e.id !== drill }), await memory.expand(hunch!, { where: (e) => e.id !== drill })])
+    assert.deepEqual([shown.includes(wrong!.validity!.endedReason!), new RegExp(`\\b${drill}\\b`).test(shown.replaceAll(/"(revision|degree)":\d+/g, ''))], [true, false])
+    assert.deepEqual([await dreams.undo(id, { taskKey: 'me' }), await tie(), ids((await dreams.hunches('me')).open)], [true, [], [hunch]])
+  }
+})
+
 test('a wrong guess is taken back alone, does not come back in the same words, and what was built on it is made anew', async (t) => {
   const memory = memoryOf(t), wrong = 'Otto drank the tea.'
   const { ask } = model((rows) => {

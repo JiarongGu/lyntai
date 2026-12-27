@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn, wholeWord } from '../search-terms.ts'
-import { outgrown, upgrade } from './upgrade.ts'
+import { isBehind, outgrown, upgrade } from './upgrade.ts'
 
 /**
  * Where a row stands: an entry that every recall may tell when there is nothing here, or one that is kept apart, `beside`. A `cue` is another wording that finds an entry
@@ -166,7 +166,7 @@ function formOf(database: DatabaseSync) {
     const held = columnsOf(database, table)
     return held.length === 0 ? [] : Object.entries(columns).filter(([column]) => !held.includes(column)).map(([column, type]) => ({ table, column, type }))
   })
-  return { there, lacking, isNew: !there.includes('lyntai_memory_node'), isOlder: lacking.length > 0 || [...schema.matchAll(tables)].some(([, name]) => !there.includes(name!)) }
+  return { there, lacking, isNew: !there.includes('lyntai_memory_node'), isOlder: lacking.length > 0 || [...schema.matchAll(tables)].some(([, name]) => !there.includes(name!)) || isBehind(database) }
 }
 const ofEntries = (lacking: { table: string; column: string }[]): string[] => lacking.filter((c) => c.table === 'lyntai_memory_node').map((c) => c.column)
 
