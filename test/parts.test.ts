@@ -6,6 +6,7 @@ import {
   associations, blend, byCalendar, byKind, everything, wander, bySequence, derivedFirst, fusion, identifiers, inBursts, lookup, openMemory, paced, perLength, perWrite, powerLaw, product, SqliteStore, subjectsBy, together, usualChannels, usualLinking, usualRanking, words,
   type Channel, type Laws, type Linking, type MemoryOptions, type Ranking, type Used,
 } from '../src/index.ts'
+import { dreaming } from '../src/dreaming/index.ts'
 import { day, embedder, home, ids, memoryOf } from './help.ts'
 
 test('a channel of yours finds beside the usual ones, and can be asked for alone', async (t) => {
@@ -69,6 +70,24 @@ test('fusion weighs channels separately, in a lens or in a named ranking', async
   await assert.rejects((await fill({ lenses: { lookup: lookup({ relevance: { word: 2 } }) } }))(), /relevance: there is no channel 'word'/)
   assert.deepEqual(await (await fill({ lenses: { lookup: lookup({ relevance: { meaning: 2 } }) } }))({ channels: ['words'] }), [1, 2], 'a weight for a configured channel is fine when this recall skips it')
   for (const relevance of [-1, { words: -1 }, { words: NaN }]) assert.throws(() => fusion({ relevance }), /a number from 0 up/)
+})
+
+test('unknown option and field names are rejected in every call', async (t) => {
+  const [isOpen, isDone] = [true, false] as boolean[], memory = memoryOf(t), write = { ...home, content: 'I bring the ladder back.' }, { id } = await memory.remember({ ...write, ...(isDone && { followUp: true }), ...{ followUp: undefined } }), other = await memory.remember({ ...home, content: 'Otto has the ladder.' })
+  // TypeScript lets each of these through
+  await assert.rejects(memory.remember({ ...write, ...(isOpen && { followUp: true }) }), /remember: unknown name 'followUp'\. Version 0\.1 had it\. Use `openMatters\(memory\)\.open/)
+  for (const [options, what] of [[{ beside: { log: 0 } }, /'beside'.*apart/], [{ fades: 0 }, /'fades'.*paced/], [{ weight: () => 1 }, /'weight'.*ranking/], [{ ask: async () => '' }, /'ask'.*subjectsBy/], [{ trheadKey: 'chat' }, /'trheadKey'\. Known names: engine, .*threadKey/], [{ learning: { recal: false } }, /learning: .*'recal'/]] as const) assert.throws(() => openMemory(':memory:', { ...options as object }), what)
+  const extra = { limt: 3 } as object, all = { taskKey: 'me' }
+  for (const call of [
+    () => memory.recall({ ...all, ...extra }), () => memory.entries({ ...all, ...extra }), () => memory.expand(id, extra), () => memory.around(id, extra), () => memory.due({ ...all, ...extra }), () => memory.amend(id, { ...all, ...extra }), () => memory.findUpdates({ ...write, ...extra }),
+    () => memory.prune('me', { below: 1, ...extra }), () => memory.relink('me', extra), () => memory.confirm(id, { ...all, ...extra }), () => memory.reopen(id, { ...all, ...extra }), () => memory.change((change) => change.unlink(id, other.id, { kind: 'about', ...extra })),
+    () => memory.end(id, { ...all, reason: 'so', ...extra }), () => memory.link(id, other.id, { kind: 'about', ...extra }), () => memory.remember({ ...write, ifNew: extra }), () => memory.remember({ ...write, links: [{ to: other.id, kind: 'about', ...extra }] }),
+    async () => { for await (const _ of memory.walk(all, extra)); }, () => dreaming(memory, { ask: async () => '', ...extra }).dream(all),
+  ]) await assert.rejects(async () => call(), /: unknown name 'limt'/, String(call))
+  await assert.rejects(dreaming(memory, { ask: async () => '' }).dream({ ...all, ...{ originals: 'keep' } }), /'originals'\. Version 0\.1 had it/)
+  await assert.rejects(dreaming(memory, { ask: async () => '', wording: 'brief' }).dream(all), /an option in version 0\.1/)
+  await assert.rejects(memory.recall({ ...all, query: 'ladder', channels: ['word'] }), /there is no channel 'word'/)
+  assert.deepEqual([(await memory.count('me')).entries, (await memory.entries({ ...all, validity: 'current' })).length, (await memory.ties([id], ['about'])).length], [2, 2, 0], 'none of the rejected calls changed anything')
 })
 
 test('a ranking can be told from where on what it holds weak is not worth a place', async (t) => {

@@ -2,6 +2,7 @@
 // can be made of it, such as dreams or a story, stands on `Memory` from outside, as anything of yours can.
 
 import { admits, daysWith, headlineOf, inTime, isOtherwise, occurrenceOf, overlaps, standOf, startOf, whenOf, dayOf, within } from './entries.ts'
+import { names, onlyKnown } from './known.ts'
 import { matcherOf } from './matching.ts'
 import { Originals, type Original } from './originals.ts'
 import { inBursts, type Aging } from './policies/aging.ts'
@@ -119,6 +120,10 @@ export interface Changes {
   note(taskKey: string, name: string, value: unknown): void
   /** Read the entry including changes already made in this transaction. Missing IDs return `undefined`. */
   entry(id: number): MemoryEntry | undefined
+  /** List entries as `memory.entries` does, including changes already made in this transaction. */
+  entries(query: EntriesQuery): MemoryItem[]
+  /** List entries to review as `memory.due` does, including changes already made in this transaction. */
+  due(query: DueQuery): MemoryItem[]
   ties(ids: number[], kinds?: string[]): MemoryTie[]
   notes<T = unknown>(taskKey: string, prefix?: string): { name: string; value: T }[]
   /** IDs of entries derived directly from the supplied IDs. */
@@ -134,10 +139,11 @@ export class Memory {
   readonly #reserved: Set<string>
 
   constructor(store: MemoryStore, options: MemoryOptions = {}) {
+    onlyKnown('openMemory', options, names.options), onlyKnown('learning', options.learning, names.learning)
     const { channels = usualChannels(), ranking = usualRanking(), traversal = associations(), linking = usualLinking(options.threadKey), aging = inBursts(), forgetting = powerLaw(), salience = novelty(), learning, lenses } = options
     const claimed = [...linking.flatMap((policy) => policy.kinds), ...statedKinds], twice = claimed.find((kind, i) => claimed.indexOf(kind) !== i)
     if (twice !== undefined) throw new RangeError(`linking: ties of kind '${twice}' are written by more than one`)
-    const names = channels.map((channel) => channel.name), same = names.find((name, i) => names.indexOf(name) !== i)
+    const called = channels.map((channel) => channel.name), same = called.find((name, i) => called.indexOf(name) !== i)
     if (same !== undefined) throw new RangeError(`channels: there are two named '${same}'`)
     if (!(options.reserve === undefined || options.reserve >= 0)) throw new RangeError('reserve says how many places, 0 or more')
     this.#store = store
@@ -203,18 +209,22 @@ export class Memory {
     return {
       remember: (write) => this.#remember(write, fresh),
       amend: (id, stated) => this.#amend(id, stated, fresh),
-      link: (from, to, how) => this.#link(from, { ...how, to }, true),
-      unlink: (from, to, { kind, symmetric }) => {
+      link: (from, to, how) => { onlyKnown('link', how, names.link); this.#link(from, { ...how, to }, true) },
+      unlink: (from, to, how) => {
+        onlyKnown('unlink', how, names.unlink)
+        const { kind, symmetric } = how
         this.#mayState(kind)
         this.#store.untie(from, to, [kind])
         if (symmetric) this.#store.untie(to, from, [kind])
       },
       end: (id, how) => this.#end(id, how),
-      confirm: (id, { taskKey, at = this.#now() }) => this.#store.confirm(this.#own(id, taskKey).id, at),
+      confirm: (id, how) => { onlyKnown('confirm', how, names.confirm); this.#store.confirm(this.#own(id, how.taskKey).id, how.at ?? this.#now()) },
       forget: (taskKey, what) => this.#forget(taskKey, what),
       note: (taskKey, name, value) => this.#store.note(taskKey, name, value === undefined ? undefined : JSON.stringify(value)),
-      reopen: (id, { taskKey }) => this.#store.reopen(this.#own(id, taskKey).id),
+      reopen: (id, how) => { onlyKnown('reopen', how, names.reopen); this.#store.reopen(this.#own(id, how.taskKey).id) },
       entry: (id) => this.#entry(id),
+      entries: (query) => this.#entries(query),
+      due: (query) => this.#due(query),
       ties: (ids, kinds) => this.#store.ties(ids, kinds).map(tieOf),
       notes: <T>(taskKey: string, prefix = '') => this.#notes<T>(taskKey, prefix),
       derivedFrom: (ids) => this.#store.derivedFrom(ids),
@@ -226,6 +236,9 @@ export class Memory {
    * learning.
    */
   async recall(query: MemoryQuery): Promise<MemoryRecall> {
+    onlyKnown('recall', query, names.query)
+    const missing = query.channels?.find((name) => !this.#parts.channels.some((c) => c.name === name))
+    if (missing !== undefined) throw new RangeError(`there is no channel '${missing}'`)
     const lens = this.#lens(query.lens ?? (query.kind === undefined ? undefined : 'lookup')), said = query.query?.trim() || undefined
     if (query.ranking !== undefined && !Object.hasOwn(this.#options.rankings ?? {}, query.ranking)) throw new RangeError(`there is no ranking '${query.ranking}'`)
     if (query.derived !== undefined && !['itself', 'sources', 'nothing'].includes(query.derived)) throw new RangeError(`derived: '${query.derived}' is neither 'itself' nor 'sources' nor 'nothing'`)
@@ -249,29 +262,36 @@ export class Memory {
    * empty page.
    */
   async expand(id: number, options: ExpandOptions = {}): Promise<MemoryRecall> {
+    onlyKnown('expand', options, names.expand)
     return this.#expand(id, options, options.chosen !== false && this.#learns(this.#lens(options.lens)).expand)
   }
 
   /** Yield the initial recall, then expand selected entries until no new information appears or you stop iterating. */
   walk(query: MemoryQuery, options: WalkOptions = {}): AsyncGenerator<WalkStep, void> {
+    onlyKnown('recall', query, names.query), onlyKnown('walk', options, names.walk)
     // what the walk opens of itself is not remembered better for it; what you choose is
     const learns = options.choose !== undefined && this.#learns(this.#lens(query.lens)).expand, { taskKey, validity, lens, detail, kind, where } = query
     return walk(() => this.recall(query), ({ id, reach }) => this.#expand(id, { taskKey, validity, lens, where, kind, via: reach, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns, query.derived === 'nothing'), options)
   }
 
   /** List full entries in event order without searching. Includes history and isolated kinds by default. */
-  async entries({ where, validity = 'history', ...which }: EntriesQuery): Promise<MemoryItem[]> {
-    return this.#store.reading(() => {
-      const now = this.#now(), here = this.#here(now)
-      return this.#items(inTime(this.#store.list(which).filter((n) => admits(validity, n.validity, now) && isWanted(where, n))).map((node) => ({ node })), { full: true, where, now, here })
-    })
+  async entries(query: EntriesQuery): Promise<MemoryItem[]> {
+    return this.#store.reading(() => this.#entries(query))
+  }
+
+  #entries(query: EntriesQuery): MemoryItem[] {
+    onlyKnown('entries', query, names.entries)
+    const { where, validity = 'history', ...which } = query, now = this.#now(), here = this.#here(now)
+    return this.#items(inTime(this.#store.list(which).filter((n) => admits(validity, n.validity, now) && isWanted(where, n))).map((node) => ({ node })), { full: true, where, now, here })
   }
 
   /**
    * Return the entry and up to three visible neighbors on each side. Prefer a shared thread, then source, then
    * scope.
    */
-  async around(id: number, { before = 3, after = 3, where, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
+  async around(id: number, options: AroundOptions = {}): Promise<MemoryItem[]> {
+    onlyKnown('around', options, names.around)
+    const { before = 3, after = 3, where, taskKey } = options
     return this.#store.reading(() => {
       const [node] = this.#store.get([id]), { threadKey } = this.#options, now = this.#now()
       if (!node || (taskKey !== undefined && taskKey !== node.taskKey)) return []
@@ -307,12 +327,15 @@ export class Memory {
   }
 
   /** List current entries with `recheck`. Never-confirmed items come first, then the oldest confirmations. */
-  async due({ taskKey, scope, since, where, limit }: DueQuery): Promise<MemoryItem[]> {
-    return this.#store.reading(() => {
-      const now = this.#now(), seen = (n: Node) => n.confirmed?.getTime() ?? -Infinity
-      const due = this.#store.list({ taskKey, scope, rechecked: true }).filter((n) => admits('current', n.validity, now) && !(since && n.confirmed && n.confirmed >= since) && isWanted(where, n))
-      return this.#items(due.sort((a, b) => seen(a) - seen(b) || a.id - b.id).slice(0, limit).map((node) => ({ node })), { full: true, where, now, here: this.#here(now) })
-    })
+  async due(query: DueQuery): Promise<MemoryItem[]> {
+    return this.#store.reading(() => this.#due(query))
+  }
+
+  #due(query: DueQuery): MemoryItem[] {
+    onlyKnown('due', query, names.due)
+    const { taskKey, scope, since, where, limit } = query, now = this.#now(), seen = (n: Node) => n.confirmed?.getTime() ?? -Infinity
+    const due = this.#store.list({ taskKey, scope, rechecked: true }).filter((n) => admits('current', n.validity, now) && !(since && n.confirmed && n.confirmed >= since) && isWanted(where, n))
+    return this.#items(due.sort((a, b) => seen(a) - seen(b) || a.id - b.id).slice(0, limit).map((node) => ({ node })), { full: true, where, now, here: this.#here(now) })
   }
 
   /** Record a review without refreshing the entry. Use `end` or `remember` if the fact changed. */
@@ -340,6 +363,7 @@ export class Memory {
 
   /** Suggest likely current predecessors in this scope without changing them. Defaults to `sizes.page` (10). */
   async findUpdates(write: MemoryWrite, limit = this.#sizes.page): Promise<UpdateCandidate[]> {
+    onlyKnown('remember', write, names.write)
     const vector = await this.#embed(write.content, 'document')
     return this.#store.reading(() => {
       const { taskKey, scope, content, kind, derived } = write, among = { taskKey, scope, kind }, now = this.#now(), window = Math.max(limit * 5, 20)
@@ -373,7 +397,9 @@ export class Memory {
    * Delete eligible entries below the retention threshold (default 0.05) or last written before the supplied date.
    * Protects history, authoritative and isolated entries, rechecks and source entries.
    */
-  async prune(taskKey: string, { scope, below = this.#sizes.faded, before }: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
+  async prune(taskKey: string, options: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
+    onlyKnown('prune', options, names.prune)
+    const { scope, below = this.#sizes.faded, before } = options
     if (!(below >= 0 && below <= 1)) throw new RangeError('below lies between 0 and 1')
     return this.#store.transaction(() => {
       const here = this.#here(this.#now()), old = new Set(before ? this.#store.fading(taskKey, scope, { position: here, past: Infinity, before }) : [])
@@ -420,7 +446,9 @@ export class Memory {
    * Rebuild automatic ties using current policies and stored vectors. Never calls a model. Vector comparisons can
    * cost about one search per entry.
    */
-  async relink(taskKey: string, { scope, kinds = this.#parts.linking.flatMap((policy) => policy.kinds) }: { scope?: string; kinds?: string[] } = {}): Promise<void> {
+  async relink(taskKey: string, options: { scope?: string; kinds?: string[] } = {}): Promise<void> {
+    onlyKnown('relink', options, names.relink)
+    const { scope, kinds = this.#parts.linking.flatMap((policy) => policy.kinds) } = options
     const policies = this.#parts.linking.filter((policy) => policy.kinds.some((kind) => kinds.includes(kind))), owned = policies.flatMap((policy) => policy.kinds)
     const unknown = kinds.find((kind) => !owned.includes(kind))
     if (unknown !== undefined) throw new RangeError(`no policy writes ties of kind '${unknown}'`)
@@ -461,6 +489,8 @@ export class Memory {
   // ——— writing ———
 
   #remember(write: MemoryWrite, fresh: Fresh[]): number {
+    onlyKnown('remember', write, names.write), onlyKnown('ifNew', write.ifNew, names.ifNew)
+    for (const link of write.links ?? []) onlyKnown('links', link, names.linkOfWrite)
     const { taskKey, scope, content, kind, validFrom, validTo, derived } = write, now = this.#now()
     if (!content.trim()) throw new TypeError('content is blank')
     if (content.length > this.#sizes.longest) throw new RangeError(`content has ${content.length} characters, and ${this.#sizes.longest} are the most that is taken; \`inPieces\` cuts it where a reader would stop`)
@@ -501,7 +531,9 @@ export class Memory {
     return id
   }
 
-  #amend(id: number, { taskKey, foundBy, ...stated }: Amendment, fresh: Fresh[]): void {
+  #amend(id: number, amendment: Amendment, fresh: Fresh[]): void {
+    onlyKnown('amend', amendment, names.amendment)
+    const { taskKey, foundBy, ...stated } = amendment
     notBlank(stated, ['by', 'source', 'story'])
     const node = this.#own(id, taskKey), now = this.#now(), { scope, content, kind, derived } = node
     // the day it was written stood for the day it was said, for as long as nobody told that
@@ -542,7 +574,9 @@ export class Memory {
     }
   }
 
-  #end(id: number, { taskKey, reason, by, at: when }: Ending): boolean {
+  #end(id: number, ending: Ending): boolean {
+    onlyKnown('end', ending, names.ending)
+    const { taskKey, reason, by, at: when } = ending
     if (!reason.trim()) throw new TypeError('reason is blank')
     const { validity } = this.#own(id, taskKey), now = this.#now(), at = when ?? now
     if (by !== undefined) {

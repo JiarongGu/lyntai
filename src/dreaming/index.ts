@@ -2,6 +2,7 @@
 // The default keeps originals and adds derived entries and ties. Folding deletes originals.
 
 import { randomUUID } from 'node:crypto'
+import { onlyKnown, type Names } from '../known.ts'
 import type { Changes, Memory } from '../memory.ts'
 import type { Ask, MemoryItem, Where } from '../types.ts'
 import { checked, isSame, proposedBy, recordsOf, reviewed } from './answers.ts'
@@ -152,6 +153,7 @@ export interface DreamMark {
 /** What dreams wrote that is told no longer, with the entries it was made of. */
 interface Loose { id: number; originals: number[] }
 
+const known: Names<DreamOptions> = { ask: true, check: true, checkedBy: true, wording: true, entries: true, characters: true, end: true, taskKey: true, scope: true, direction: true, wants: true, where: true, fold: true }
 const kind = 'dream', notes = 'dreaming/'
 /** Why a hunch ended, where nobody gave a reason. */
 const spokenAgainst = 'something said later speaks against it'
@@ -199,9 +201,12 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
 
   /** Prepare one batch for review. Does not accept it. Model or reply format errors reject the promise. */
   async function dream(options: DreamOptions): Promise<Dream> {
+    onlyKnown('dreaming', { ...settings, ...options }, known)
     const { taskKey, scope, direction = 'default', wants, where, fold = false, ask, check = 'soft', checkedBy = ask, wording = proposing, entries = 40, characters = 32_000, end = 'oldest' } = { ...settings, ...options }
     if (!direction.trim()) throw new TypeError('direction is blank')
     if (check !== false && check !== 'soft' && check !== 'strict') throw new RangeError(`check: '${check}' is neither false nor 'soft' nor 'strict'`)
+    // version 0.1 took these names here, and the model would now get the bare word as its instructions
+    if (wording === 'full' || wording === 'brief') throw new RangeError(`wording: '${wording}' was an option in version 0.1. Leave it out for the built-in instructions, or pass your own text`)
     if (fold && !check) throw new RangeError('what takes the place of others that are deleted has to be checked')
     if (!(entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const book = await bookOf(taskKey, direction), reading = await nextReading(memory, { taskKey, scope, where, entries, characters, newest: end === 'newest' || (end === 'both' && book.turns % 2 === 0) }, book)

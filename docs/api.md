@@ -9,6 +9,11 @@ Import the core from `lyntai`. The tables give **resolved** values. Use `await` 
 `?` marks an optional parameter or field. Dates in the JavaScript API are `Date` objects.
 Character budgets use JavaScript string lengths.
 
+**An unknown option or field is an error.** The calls on this page, `retrace`, dreams and open
+matters throw a `TypeError` that names it, for example `remember: unknown name 'followUp'`.
+TypeScript misses such names inside a spread like `...(open && { followUp: true })`. A name
+whose value is `undefined` is fine.
+
 | Other entry point | Functions and options |
 | --- | --- |
 | `lyntai` | [Policies, callbacks, sizes and models](policies.md) |
