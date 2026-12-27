@@ -284,7 +284,7 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **Whose source and whose note it is stays plain.** It has a `source` or a `note` of its own only where all of them give the same. Else `parts` tells what each had
   said beside its words, with its `id`, also once that one is deleted: that a book says how much flour is no word of the book about the hour.
 - **What has to go on counting, does**: a key of your `metadata`, such as a pin, where one of them has it and no other has it otherwise, with `parts` to tell whose
-  it was; every tie you stated; and every wording to be found by. Where `where` hides the only one that had such a key, the whole is told without it.
+  it was; every tie you stated; and every wording to be found by. Where `where` hides the only one that had said something, it is told neither of the whole nor by another that stood for that one.
 - **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
 - **Once an entry it was made of is over**, such as one it could not take the place of, it is told no longer, and the others are back.
 - **The others can be deleted**, all that were `replaced` in one `forget`, at once or whenever you like. Their words are gone from the file then. The wordings
@@ -392,7 +392,7 @@ What you `forget` is overwritten, but SQLite leaves a copy behind where it had m
 index. So `close()` has SQLite write the whole file anew once something was forgotten in it. A file in which nothing was is not touched.
 
 With an entry goes what a model had made of it: a name that it gave to others for what they are about, "she" being Mei, is taken from them unless somebody still says it.
-One that the model had made up, and that never stood in the words you forget, stays. And a model that answers late, of an entry that was said otherwise or written again since it was asked, is not heard: `annotated` is false then.
+So it is when the last who says it is said by `amend` to have said something else, and what a dream had only heard goes by the same. One that the model had made up, and that never stood in the words you forget, stays. And a model that answers late, of an entry that was said otherwise or written again since it was asked, is not heard: `annotated` is false then.
 
 - **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
   second that `close()` waits, whoever next opens and closes the file does it.

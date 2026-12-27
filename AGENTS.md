@@ -17,8 +17,9 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - An entry goes on changing after something was made of it. So whoever answers later than it asked says which version it saw, and what it says of another counts for nothing: a model that names
   what a write is about, one that decides what comes first, a dream before it is accepted. Which version that is tells `versionOf`, and `isOtherwise` whether what was told is not so any more.
 - What becomes of all that dreams made of an entry once more is said of it, or something else, is worked out in `#saidAnew` alone, whatever they made: a summary, a correction, a link, a merged entry, a name. Whoever changes
-  what an entry says calls that. What stands in the place of others says what follows from its `parts`, each of them whole, by `wholeOf`, and is never patched.
-- Whether anybody says a word still is asked of `#unsaid` alone. It is asked when an entry goes and when one is said otherwise, of all that had a name from elsewhere: so it is all one who goes first.
+  what an entry says calls that. What stands in the place of others says what follows from its `parts`, each of them whole, by `wholeOf`, and is never patched:
+  whatever has an entry among its parts is worked out anew with that one, be it in its place still or not.
+- Whether anybody says a word still is asked of `#unsaid` alone. It is asked when an entry goes and when something is no longer said beside the words of one, of all that had a name from elsewhere, be it a dream or what a model said an entry is about: so it is all one who goes first.
 - What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`#byWords`, `#first`, `widened`),
   by number and by what `glance` tells: whole is read only what is found so. SQL that asks for entries by their numbers goes by `byIds`, or it goes through all there are. Whoever is shown an entry, be it the one who
   decides, is told of others by `withoutHidden` alone.
@@ -48,7 +49,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - Whatever is in the file and is no entry stands under the engine that `ownOf` names, so that a program that does not know it never sees it.
 - People write in Chinese as much as in English, and the index of pairs that finds it is another part of SQLite: what is tried in the one is tried in the other.
 - Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later. So are noted the names it
-  has that nobody says whom it cites: those it had read elsewhere, `dream.heard`, with which it goes once nobody says them, and in what stands in the place of others its own, `dream.own`, for it is a witness to neither.
+  has that nobody says whom it cites: those it had read elsewhere, or in what one of these said before, `dream.heard`, with which it goes once nobody says them, and in what stands in the place of others its own, `dream.own`, for it is a witness to neither.
 - Without a dream anywhere, none of this may change what a write or a reading does.
 - The prompt that was measured stands in `src/dream.ts` word for word. Another wording comes beside it, with readings of its own: over parts not
   read for it before, settled beforehand, once.
