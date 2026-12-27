@@ -363,6 +363,31 @@ test('a sentence may begin with a little word that has a capital', async (t) => 
   for (const query of ['Bo where?', 'BO', 'Who is Bo']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id), [bo.id], query)
 })
 
+test('but within one it is a name, and so it is where it is all that is asked', async (t) => {
+  const memory = memoryOf(t, {}), said = ['Dr He handles payroll.', 'Mr An handles sales.', 'The plants want water.'], ids: number[] = []
+  for (const content of said) ids.push((await memory.remember({ ...home, content })).id)
+  const finds = async (query: string) => { let seen: string[] = []; const { items } = await memory.recall({ taskKey: 'me', query, lens: 'lookup', ranking: ({ found }) => { seen = found.map((e) => e.headline); return [] } }); assert.deepEqual(items.map((i) => i.headline), seen); return items.map((i) => ids.indexOf(i.id)) }
+  for (const [query, first] of [['Who is He?', 0], ['Is it He?', 0], ['Who is Dr. He?', 0], ['Ask "He"', 0], ['He', 0], ['HE', 0], ['Who is An?', 1], ['An?', 1], ['An 是谁', 1]] as const) assert.equal((await finds(query))[0], first, query)
+  for (const query of ['He wants what?', 'Yes. He wants what?', 'Tell me: An wants what?', 'So... "He wants what?"', 'You said "He wants what?"', '\nHe wants what?', '好。\n']) assert.deepEqual((await finds(query)).filter((i) => i < 2), [], query)
+})
+
+test('a title with a point ends no sentence before the name', async (t) => {
+  const memory = memoryOf(t, {}), { id } = await memory.remember({ ...home, content: 'He Wei handles payroll.' })
+  await memory.remember({ ...home, content: 'The plants want water.' })
+  for (const query of ['Where is Dr. He?', 'Where is J. He?']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id), [id], query)
+})
+
+test('what is over takes no place among what an entry is tied to, however many there are', async (t) => {
+  for (const many of [4, 12, 40]) {
+    const memory = memoryOf(t, {}), root = (await memory.remember({ ...home, content: 'orchard 果园' })).id, answer = (await memory.remember({ ...home, content: 'The visible answer.' })).id
+    await memory.link(root, answer, { kind: 'see' })
+    for (let i = 0; i < many; i++) { const { id } = await memory.remember({ ...home, content: `Later ${i}.` }); await memory.link(root, id, { kind: 'see' }); await memory.end(id, { taskKey: 'me', reason: 'over' }) }
+    for (const query of ['orchard', '果园']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, limit: 1, where: (e) => e.id !== root })).items.map((i) => i.id), [answer], `${query} ${many}`)
+    for (const where of [undefined, (e: { id: number }) => e.id !== root]) assert.ok((await memory.expand(root, { kinds: ['see'], lens: 'wander', where })).items.some((i) => i.id === answer), String(many))
+    assert.equal((await memory.expand(root, { kinds: ['see'], lens: 'wander', validity: 'history' })).items.length, Math.min(many + 1, 10) + 1, 'and history tells as many as ever')
+  }
+})
+
 test('a short word is found in a whole question, and shown to whoever decides', async (t) => {
   const memory = memoryOf(t, {}), said = ['I use Go every week.', '用Go写的服务很快。', 'That is fine.', 'What about Saturday?', 'I am going to the harbour.', '王五的猫叫黑豆。', '猫の名前はタマです。', 'Mei drew it with AI.', '今天很热。', 'Room 42 is free.'], ids = new Map<string, number>()
   for (const content of said) ids.set(content, (await memory.remember({ ...home, content })).id)

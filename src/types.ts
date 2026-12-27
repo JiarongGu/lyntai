@@ -447,7 +447,7 @@ export interface DreamOptions {
   check?: false | 'soft' | 'strict'
   /** The model that checks: the one that dreams when left out. */
   checkedBy?: Ask
-  /** What it may read, asked of every entry that holds now but those dreams wrote. All that stands among the items when left out. */
+  /** What it may read, asked of every entry that holds now but those dreams wrote. All that stands among the items when left out. No model is told of what it hides by another entry either. */
   where?: Where
   /** The most entries it reads at once, 40 when left out, of so many characters together, 32000 when left out. A longer entry is never read. */
   entries?: number
@@ -494,8 +494,8 @@ export interface Dream {
   /** The entries it read for the first time. None are left when it is empty. */
   read: number[]
   /**
-   * In which version it was told of each entry. What rests on one that is said otherwise by the time it is accepted, by another person, say, is not written, and that one is
-   * read again; nor is what says a name that nobody says any more.
+   * In which version it was told of each entry, by whom, on what day, in what story and with what note. What rests on one that is said otherwise by the time it is accepted is not written, and
+   * that one is read again; nor is what says a name that nobody says any more.
    */
   versions?: Record<string, string>
   /** How many are left once this one is accepted. */

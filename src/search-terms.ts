@@ -32,16 +32,19 @@ export function wordsIn(query: string): string[] {
 
 /** Little words that a sentence begins with, where they have a capital like a name. */
 const littleWords = new Set('ah am an as at be by do eh ha he hi if in is it me my no of oh ok on or so to up us we'.split(' '))
+/** A word of two letters with a capital that a sentence begins with, or what is said in quotes. No sentence begins after a title with a point, as in Dr. He. */
+const opening = /(?<=(?:^|[\n.!?…:;。！？：；])[\p{P}\s]*|["“‘„«「『(])(?<!(?<!\p{L})(?:\p{Lu}|Mrs?|Ms|Dr|St|Prof)\.\s+)\p{Lu}\p{Ll}(?![\p{L}\p{M}\p{Nd}_"”’»」』)])/gu
 
 /**
  * The words of a query that no index has, being shorter than what it is made of. Of two letters: those written as a name is, with a capital or a digit, such
- * as Go, UK or 5G, but no Oh or We, and any beside spaceless text, for the little words of a sentence, is and to, stand in others of their kind. And a character
- * of a spaceless script that stands alone.
+ * as Go, UK or 5G, but no Oh or We at the head of a sentence, where who is He asks for a name; and any beside spaceless text, for the little words of a sentence,
+ * is and to, stand in others of their kind. And a character of a spaceless script that stands alone.
  */
 export function shortIn(query: string): string[] {
-  const asked = narrow(query), mixed = paired.test(asked)
-  const words = tokens(asked).flatMap((token) => [...runs(token)]).filter((run) => !run.spaceless).map((run) => bare(run.text))
-    .filter((word) => /^[\p{L}\p{N}]{2}$/u.test(word) && (mixed || (/[\p{Lu}\p{N}]/u.test(word) && !(/^\p{Lu}\p{Ll}$/u.test(word) && littleWords.has(word.toLowerCase())))))
+  const asked = narrow(query), mixed = paired.test(asked), said = mixed ? asked : asked.replace(opening, (word) => (littleWords.has(word.toLowerCase()) ? ' ' : word))
+  // who says nothing but such a word means it
+  const words = tokens(/[\p{L}\p{N}]/u.test(said) ? said : asked).flatMap((token) => [...runs(token)]).filter((run) => !run.spaceless).map((run) => bare(run.text))
+    .filter((word) => /^[\p{L}\p{N}]{2}$/u.test(word) && (mixed || /[\p{Lu}\p{N}]/u.test(word)))
   const alone = [...asked.matchAll(stretch)].map(([part]) => part).filter((part) => [...part].length === 1 && paired.test(part))
   return distinct([...words, ...alone]).slice(0, 8)
 }
@@ -95,14 +98,15 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 const particles = new Set('的了是在我你他她它们不没有和跟与就也都还又才这那哪一二三个些吗呢吧啊呀哦着过给把被从到对向说去来要想会能可以很太更最好大小多少上下里外前后中为因所而且但或如果让叫用再只新老人事年月日天时分点')
 /** The characters of a spaceless text that are a word each, such as the name 云 in 云是邻居, but no part of one, as in 白云. */
 const aloneIn = (plain: string): string[] => [...segmenter.segment(plain)].map((s) => s.segment).filter((word) => [...word].length === 1 && paired.test(word) && !particles.has(word))
+const betweenWords = new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')
 
 /**
- * What a text says, piece by piece, for telling whether another says it as well: its words of two letters and more, the pairs of its spaceless stretches, and the
- * characters that are words of their own there.
+ * What a text says, piece by piece: its words of two letters and more, the pairs of its spaceless stretches, and the characters that are words of their own there. Another says
+ * the same where it has the very piece: Frank's says Frank, and frankly does not, nor deadline Lin.
  */
 export function piecesOf(text: string): string[] {
   const plain = plainOf(text)
-  return [...new Set([...plain.split(new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')).filter((word) => [...word].length > 1), ...pairsIn(plain), ...aloneIn(plain)])]
+  return [...new Set([...plain.split(betweenWords).filter((word) => [...word].length > 1), ...(paired.test(plain) ? [...pairsIn(plain), ...aloneIn(plain)] : [])])]
 }
 
 /**
@@ -114,12 +118,13 @@ export function namesOf(text: string): string[] {
   return piecesOf(text).filter((piece) => piece.length > 4 || paired.test(piece) || /\p{N}/u.test(piece) || stands(piece.slice(0, 1).toUpperCase() + piece.slice(1)) || stands(piece.toUpperCase()))
 }
 
-/** Whether a text, made plain, says one of these pieces: as a word of its own, for Lin is not in deadline. One of more than four letters may have another ending there, of two at most. */
-export function says(plain: string, piece: string): boolean {
-  if (paired.test(piece)) return plain.includes(piece) && ([...piece].length > 1 || aloneIn(plain).includes(piece))
-  const stems = [1, 2].map((n) => piece.slice(0, -n)).filter((stem) => stem.length > 4)
-  if (!plain.includes(stems.at(-1) ?? piece)) return false
-  return new RegExp(`(?<!${goesOn})(?:${piece}${piece.length > 4 ? '\\p{L}{0,2}' : ''}${stems.map((stem) => `|${stem}`).join('')})(?!${goesOn})`, 'v').test(plain)
+/** Whether a text writes one of its pieces small, as a name is not. */
+export const isSmall = (text: string, piece: string): boolean => narrow(text).search(wholeWord(piece, true)) >= 0
+
+/** Whether two words may be one with another ending, of two letters at most: that tells where somebody has a word from, and never whether it is still said. */
+export function isLike(one: string, other: string): boolean {
+  const [short, long] = one.length < other.length ? [one, other] : [other, one]
+  return short === long || (short.length > 4 && long.length - short.length < 3 && long.startsWith(short) && !paired.test(long))
 }
 
 /** Whether a text begins in a script written without spaces. */

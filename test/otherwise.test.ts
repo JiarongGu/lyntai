@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, StatementSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
 import { Worker } from 'node:worker_threads'
-import { openMemory, type Amendment, type Ask, type Dream, type DreamFinding, type Memory, type MemoryOptions, type MemoryWrite } from '../src/index.ts'
+import { openMemory, type Amendment, type Ask, type Dream, type DreamFinding, type Memory, type MemoryEntry, type MemoryOptions, type MemoryWrite } from '../src/index.ts'
 
 function memoryOf(t: TestContext, options: MemoryOptions = {}, path = ':memory:') {
   const memory = openMemory(path, options)
@@ -61,6 +61,19 @@ test('where more is said of an entry than a dream was told, what it made stands'
   const memory = memoryOf(t), [a, b] = [await say(memory, 'Beans: sow late.'), await say(memory, 'Beans: water them.')], { entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Beans: sow late, water.', from: [a, b] }]), replace)
   for (const more of [{ by: 'Mei' }, { story: 'garden' }, { note: 'she laughed' }]) await memory.amend(a, { taskKey: 'me', ...more })
   assert.deepEqual([await now(memory), (await told(memory, whole!)).parts], [[whole], [{ id: a, by: 'Mei', story: 'garden', note: 'she laughed' }]])
+})
+
+test('a dream is told the day of an entry, and so what it made stands where only the hour is said later, or otherwise', async (t) => {
+  const written = new Date('2026-01-15T12:00')
+  for (const at of [undefined, new Date('2026-01-15T11:00')]) for (const finding of ['entry', 'link', 'correction'] as const) {
+    for (const [then, stands] of [[new Date('2026-01-15T09:00'), true], [new Date('2026-01-14T09:00'), false]] as const) {
+      const memory = memoryOf(t, { now: () => written }), [a, b] = [await say(memory, 'Rain on Tuesday. 下雨', { at }), await say(memory, 'Snow on Thursday. 下雪', { at })]
+      await memory.acceptDream(dreamt('d', [{ what: finding, text: 'Rain, then snow. 雨雪', from: [a, b] }], [a, b]), replace)
+      const before = await now(memory)
+      await memory.amend(a, { taskKey: 'me', at: then })
+      assert.deepEqual([await now(memory), (await memory.dream({ taskKey: 'me', ask: nothing })).read.length], stands ? [before, 0] : [[a, b], 2], `${finding} ${at} ${then}`)
+    }
+  }
 })
 
 test('an entry that stands in the place of others says what they say now, whenever they are deleted', async (t) => {
@@ -154,6 +167,50 @@ test('what somebody said of an entry that stands in the place of others stays, w
   for (const query of ['noise in the garden', 'way in']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id), [whole], query)
 })
 
+test('nor is it lost, or back again, where one of these comes to say the very same, or something else', async (t) => {
+  type Told = Partial<Record<'note' | 'source' | 'by' | 'mark', string>> & { found: boolean[] }
+  const both = { note: 'n', source: 's', by: 'Mei', metadata: { mark: 'blue' }, foundBy: ['sunflower', '向日葵'] }, none = { metadata: {}, foundBy: [] }
+  for (const [said, later, expected] of [
+    // what stood there already, and is confirmed; what a part says as well for a time; what a part says otherwise
+    [{ metadata: { mark: 'green' }, foundBy: ['pinetrees', '松树'] }, [none], { mark: 'green', found: [true, false] }],
+    [both, [both, { ...none, note: 'another', source: 'another', by: 'Otto' }], { note: 'n', source: 's', by: 'Mei', mark: 'blue', found: [false, true] }],
+    // what is taken away stays so while a part has it, whatever else that comes to say
+    [none, [{ source: 'chat' }], { found: [false, false] }], [none, [{ metadata: { mark: 'red' }, foundBy: ['pinetrees', '松树', 'sunflower', '向日葵'] }], { found: [false, true] }],
+    // and is said again by whoever says it anew
+    [none, [none, { metadata: { mark: 'green' }, foundBy: ['pinetrees', '松树'] }], { mark: 'green', found: [true, false] }],
+  ] as [Partial<Amendment>, Partial<Amendment>[], Told][]) {
+    for (const layers of [1, 2]) {
+      const memory = memoryOf(t), a = await say(memory, 'She travels. 旅行', { metadata: { mark: 'green' }, foundBy: ['pinetrees', '松树'] }), b = await say(memory, 'She plays tennis. 网球')
+      const one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: 'She travels and plays. 旅行', from: [a, b] }]), replace), replaced = [one.replaced], c = await say(memory, 'She sings. 唱歌', { by: said.by }), what = `${JSON.stringify([said, later])} ${layers}`
+      await memory.amend(one.entries[0]!, { taskKey: 'me', ...said })
+      let top = one.entries[0]!
+      if (layers === 2) {
+        // what the one between says of itself is a part of what stands there after it
+        const two = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: 'She travels, plays and sings. 旅行', from: [top, c] }]), replace)
+        replaced.push(two.replaced), top = two.entries[0]!
+        assert.deepEqual(two.replaced, [one.entries[0], c])
+        await memory.forget('me', two.replaced)
+      }
+      for (const change of later) await memory.amend(a, { taskKey: 'me', ...change })
+      for (const ids of replaced) await memory.forget('me', ids)
+      const item = await told(memory, top), its = item.parts?.find((p) => p.id === one.entries[0]) ?? item, finds = async (query: string) => (await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.some((i) => i.id === top)
+      const is: Told = { note: its.note, source: its.source, by: its.by, mark: item.metadata?.mark, found: [await finds('pinetrees') && await finds('松树'), await finds('sunflower') && await finds('向日葵')] }
+      assert.deepEqual(is, { note: undefined, source: undefined, by: undefined, mark: undefined, ...expected }, what)
+    }
+  }
+})
+
+test('a merged entry has the days of all it was made of, also of one that it does not stand for, whatever is said of the others', async (t) => {
+  const memory = memoryOf(t), [a, b] = [await say(memory, 'The gate is green.', { at: new Date('2026-01-05T12:00') }), await say(memory, 'The gate squeaks.', { at: new Date('2026-01-07T12:00'), by: 'Otto' })]
+  const { replaced, entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'The green gate squeaks.', from: [a, b] }]), replace), days = async () => (await told(memory, whole!)).days
+  assert.deepEqual([replaced, await days()], [[a], ['2026-01-05', '2026-01-07']])
+  await memory.amend(a, { taskKey: 'me', source: 'a letter', at: new Date('2026-01-05T15:00') })
+  assert.deepEqual([await days(), (await told(memory, whole!)).source], [['2026-01-05', '2026-01-07'], 'a letter'])
+  await memory.amend(whole!, { taskKey: 'me', at: new Date('2026-01-09T12:00') })
+  await memory.amend(a, { taskKey: 'me', source: 'a card' })
+  assert.deepEqual([await days(), (await told(memory, whole!)).source], [['2026-01-07', '2026-01-09'], 'a card'], 'and those that are said of it itself')
+})
+
 test('a conversation goes on after what was merged and deleted, by the key each message has now', async (t) => {
   const memory = memoryOf(t, { threadKey: 'chat' }), one = await say(memory, 'One.', { metadata: { chat: 'a' } }), two = await say(memory, 'Two.', { metadata: { chat: 'b' } })
   const { replaced, entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'One, two.', from: [one, two] }]), replace)
@@ -180,6 +237,60 @@ test('what is not to be shown stays so when it is deleted for what was merged of
     // whether the words of one were to be shown cannot be told once they are gone
     assert.deepEqual(await shown((e) => !e.content.includes('code')), [isDeleted ? { parts: undefined, metadata: undefined } : { parts: all, metadata: { pin: 'own', room: '4' } }])
   }
+})
+
+test('what is hidden by when it was written, or by whether it holds, stays so when it is deleted, and no dream is told of it either', async (t) => {
+  let time = new Date('2026-01-01T03:00:00Z')
+  const path = fileIn(t), memory = openMemory(path, { now: () => time }), secret = await say(memory, 'She travels. 旅行', { note: 'the password', source: 'private', story: 'the trip', metadata: { token: 'hide' }, at: new Date('2025-11-11T12:00') })
+  time = new Date('2026-03-01T03:00:00Z')
+  const other = await say(memory, 'She plays tennis. 网球', { note: 'shared', story: 'the trip', at: new Date('2025-10-10T12:00') })
+  const { replaced, entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'She travels and plays. 旅行', from: [secret, other] }]), replace)
+  await say(memory, 'Another matter. 别的事')
+  const hides: [(e: MemoryEntry) => boolean, number[]][] = [[(e) => e.written >= new Date('2026-02-01'), [other]], [(e) => !e.validity?.supersededBy, []], [(e) => e.validity?.end === undefined, []], [(e) => e.source !== 'private', [other]]]
+  for (const isDeleted of [false, true]) {
+    if (isDeleted) assert.equal(await memory.forget('me', replaced), 2)
+    for (const [i, [where, left]] of hides.entries()) {
+      let ranked = '', line: Record<string, unknown> = {}
+      const { items: [item] } = await memory.recall({ taskKey: 'me', query: '旅行 travels', lens: 'lookup', where, ranking: ({ found }) => { ranked = JSON.stringify(found); return [] } }), what = `${where} ${isDeleted}`
+      assert.deepEqual([item!.id, item!.parts?.map((p) => p.id) ?? [], item!.metadata, item!.story], [whole, left, undefined, left.length > 0 ? 'the trip' : undefined], what)
+      const dream = await memory.dream({ taskKey: 'me', direction: `d${i}`, where, ask: async ({ system, user }) => { if (system.includes('"checks"')) { ranked += user; return '{"checks":[]}' } ranked += user; const all = user.split('\n').map((l) => JSON.parse(l)); line = all.find((l) => l.text.includes('She travels and')); return JSON.stringify({ entries: [{ text: 'Of both.', from: all.map((l) => l.source) }] }) } })
+      assert.deepEqual([line.note, line.story], [undefined, left.length > 0 ? 'the trip' : undefined], what)
+      assert.doesNotMatch(ranked + JSON.stringify(item), /password|hide|private|2025-11-11T/, what)
+      // and what it was not told is nothing that would have to be as it was
+      assert.deepEqual((await memory.acceptDream({ ...dream, direction: 'none', found: [] })).entries, [])
+      assert.deepEqual((await memory.dream({ taskKey: 'me', direction: 'none', where, ask: nothing })).read.includes(whole!), false, what)
+      await memory.undoDream((await memory.acceptDream(dreamt(`undo${i}${isDeleted}`, []))).id, { taskKey: 'me' })
+    }
+  }
+  // where another program has deleted the very places nothing is known of when that was
+  memory.close()
+  const file = new DatabaseSync(path)
+  file.exec(`DELETE FROM lyntai_memory_node WHERE id IN (${secret}, ${other})`)
+  file.close()
+  const after = openMemory(path)
+  for (const [where, left] of hides) assert.deepEqual((await after.expand(whole!, { lens: 'lookup', where: (e) => e.id === whole || where(e) })).items[0]?.parts?.map((p) => p.id), String(where).includes('source') ? left : undefined, String(where))
+  after.close()
+})
+
+test('what a dream was not told of an entry may be said otherwise before it is accepted', async (t) => {
+  for (const how of ['hidden', 'shown', 'said of it itself'] as const) {
+    const memory = memoryOf(t), secret = await say(memory, 'She travels.', { note: 'the password', by: 'Mei' }), other = await say(memory, 'She plays tennis.', { by: 'Mei', story: 'home' })
+    await say(memory, 'It rains.')
+    const { entries: [whole], replaced } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'She travels and plays.', from: [secret, other] }]), replace)
+    if (how === 'said of it itself') await memory.amend(whole!, { taskKey: 'me', note: 'the password' })
+    const dream = await dreams(memory, 'Rain, and tennis.', ['She travels and plays.', 'It rains.'], { direction: 'other', ...(how === 'shown' ? {} : { where: (e: MemoryEntry) => e.id !== secret }) })
+    assert.deepEqual([replaced, (await told(memory, whole!)).note], [[secret], 'the password'])
+    await memory.amend(whole!, { taskKey: 'me', note: 'fine' })
+    assert.equal((await memory.acceptDream(dream)).entries.length, how === 'hidden' ? 1 : 0, how)
+  }
+})
+
+test('what somebody has said of a merged entry itself is no secret of one that is hidden, though that says the same', async (t) => {
+  const memory = memoryOf(t), secret = await say(memory, 'She travels.', { note: 'soon', metadata: { mark: 'green', pin: 'own' } }), other = await say(memory, 'She plays tennis.'), { entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'She travels and plays.', from: [secret, other] }]), replace), where = (e: { id: number }) => e.id !== secret
+  const seen = async () => { const { note, metadata } = (await memory.expand(whole!, { lens: 'lookup', where })).items[0]!; return { note, metadata } }
+  assert.deepEqual(await seen(), { note: undefined, metadata: undefined })
+  await memory.amend(whole!, { taskKey: 'me', note: 'soon', metadata: { mark: 'green' } })
+  assert.deepEqual(await seen(), { note: 'soon', metadata: { mark: 'green' } })
 })
 
 test('of one that is not to be shown not even its number is told, though another says the same', async (t) => {
@@ -233,6 +344,84 @@ test('a name is gone with the last who says it, in whatever order they are forgo
       if (name === 'Quartzotter') assert.equal(readFileSync(path).toString('latin1').toLowerCase().includes('quartzotter'), false)
     }
   }
+})
+
+test('a name is that very word, and no other says it that only begins so', async (t) => {
+  const x = 'She has a tent.', y = 'The tent is green.'
+  for (const [name, near, own] of [['Frank', 'Frankly, I disagree.', "It is Frank's."], ['Grant', 'Permission was granted.', 'Ask GRANT.'], ['Robert', 'Roberta starts next month.', 'Is it Robert?'], ['Simone', 'Simon made a cake.', '问 Simone。'], ['frank_miller', 'Frankly, the mill is old.', 'Write to frank_miller.']] as const) {
+    for (const isCited of [false, true]) for (const isSaid of [false, true]) {
+      const memory = memoryOf(t, { ask: async ({ user }) => JSON.stringify({ subjects: user.endsWith(x) ? [name.toLowerCase()] : [] }) }), one = await say(memory, `My neighbour is ${name}.`)
+      const cited = isCited ? near : y, ids = [await say(memory, x), await say(memory, cited)], { entries } = await memory.acceptDream(await dreams(memory, `${name} has a green tent.`, [x, cited]))
+      ids.push(await say(memory, isCited ? y : near), ...(isSaid ? [await say(memory, own)] : []))
+      assert.equal(await memory.forget('me', [one]), isSaid ? 1 : 2, `${name} ${isCited} ${isSaid}`)
+      assert.deepEqual([await now(memory, { validity: 'history' }), (await memory.count('me')).subjects], [[...ids, ...(isSaid ? entries : [])].toSorted((a, b) => a - b), isSaid ? 1 : 0], `${name} ${isCited} ${isSaid}`)
+    }
+  }
+  // but a dream has a name also where it writes it with another ending, and an ordinary word from what it cites, though that ends otherwise there
+  for (const [secret, cited, text, count] of [['Miller moved in.', x, 'The Millers have a green tent.', 2], ['He borrows books.', 'She will borrow a tent.', 'She borrows a green tent.', 1],
+    // it is another name that is longer by more, or is that of a short one with something after it; and a character that is a little word of the language is taken for none
+    ['Robert moved in.', x, 'Robertson has a green tent.', 1], ['Ann moved in.', x, 'Anna has a green tent.', 1], ['邻居叫“天”。', x, '“天”有绿帐篷。', 1]] as const) {
+    const memory = memoryOf(t), one = await say(memory, secret)
+    await say(memory, cited), await say(memory, y), await memory.acceptDream(await dreams(memory, text, [cited, y]))
+    assert.equal(await memory.forget('me', [one]), count, text)
+  }
+})
+
+test('a name is said by a headline as well, and by other words, for as long as there are any', async (t) => {
+  for (const name of ['Quartzotter', '夸兹']) for (const [has, not] of [[{ headline: name }, { headline: 'Notes' }], [{ foundBy: [`${name}?`] }, { foundBy: [] }]] as [Partial<MemoryWrite>, Partial<Amendment>][]) {
+    const memory = memoryOf(t, { ask: async ({ user }) => JSON.stringify({ subjects: user.endsWith('bread.') ? [name.toLowerCase()] : [] }) }), one = await say(memory, `${name} came.`), other = await say(memory, 'She brought bread.'), notes = await say(memory, 'Notes. 笔记', has), subjects = async () => (await memory.count('me')).subjects
+    await memory.forget('me', [one])
+    assert.equal(await subjects(), 1, name)
+    await memory.amend(notes, { taskKey: 'me', ...not })
+    assert.deepEqual([await subjects(), await now(memory)], [0, [other, notes]], `${name} ${JSON.stringify(has)}`)
+  }
+})
+
+test('a name goes with the next that is forgotten where the last who said it was pruned, or deleted for what does not say it', async (t) => {
+  for (const [name, a, b, plain, x, y, whole] of [['Quartzotter', 'Quartzotter moved in.', 'The flat is upstairs.', 'somebody upstairs', 'She has a tent.', 'The tent is green.', 'Quartzotter has a green tent.'], ['夸兹', '夸兹搬来了。', '房子在楼上。', '楼上有人', '她有帐篷。', '帐篷是绿的。', '夸兹有绿帐篷。']] as const) {
+    for (const says of [false, true]) {
+      const memory = memoryOf(t), ids = [await say(memory, a), await say(memory, b)], rest = [await say(memory, x), await say(memory, y)], heard = await memory.acceptDream(await dreams(memory, whole, [x, y], { direction: 'other' }))
+      const { replaced, entries } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: says ? `${plain}: ${name}` : plain, from: ids }]), replace)
+      const matter = await say(memory, 'It rained. 下雨了。'), history = () => now(memory, { validity: 'history' })
+      assert.deepEqual([await memory.forget('me', replaced), await history()], [2, [...rest, ...heard.entries, ...entries, matter]], 'nothing is told less for it')
+      assert.deepEqual([await memory.forget('me', [matter]), await history()], [says ? 1 : 2, [...rest, ...(says ? heard.entries : []), ...entries]], name)
+    }
+    const path = fileIn(t), first = openMemory(path), one = await say(first, a, { scope: 'people' }), rest = [await say(first, x), await say(first, y)], { entries } = await first.acceptDream(await dreams(first, whole, [x, y])), other = await say(first, b)
+    assert.equal(await first.prune('me', { scope: 'people', before: new Date(Date.now() + 1000) }), 1)
+    assert.deepEqual(await now(first), [...rest, ...entries, other], 'to prune is not to forget')
+    first.close()
+    const next = openMemory(path)
+    assert.deepEqual([await next.forget('me', [other]), await now(next, { validity: 'history' }), one], [2, rest, one], name)
+    next.close()
+  }
+})
+
+test('whoever forgets something that no dream has a name from does not go through all there is', async (t) => {
+  const { iterate } = StatementSync.prototype
+  t.after(() => { StatementSync.prototype.iterate = iterate })
+  let looked = 0
+  StatementSync.prototype.iterate = function (this: StatementSync, ...args: Parameters<typeof iterate>) { looked++; return iterate.apply(this, args) } as typeof iterate
+  const memory = memoryOf(t), one = await say(memory, 'Quartzotter moved in.'), [x, y, rain, sun] = [await say(memory, 'She has a tent.'), await say(memory, 'The tent is green.'), await say(memory, 'It rained.'), await say(memory, 'The sun is out.')]
+  const { entries } = await memory.acceptDream(await dreams(memory, 'Quartzotter has a green tent.', ['She has a tent.', 'The tent is green.'])), link = await memory.acceptDream(dreamt('link', [{ what: 'link', text: 'Weather.', from: [rain, sun] }]))
+  looked = 0
+  await memory.undoDream(link.id, { taskKey: 'me' })
+  assert.deepEqual([await memory.forget('me', [rain]), looked], [1, 0])
+  assert.deepEqual([await memory.forget('me', [one]), looked > 0, await now(memory)], [2, true, [x, y, sun]])
+  assert.equal(entries.length, 1)
+
+  // nor once something stays with such a name for what it alone tells: it would not go whether anybody says that or not
+  const other = memoryOf(t), two = await say(other, 'Quartzotter moved in.'), ids = [await say(other, 'She has a tent.'), await say(other, 'The tent is green.')], fine = await say(other, 'It is fine.'), { replaced } = await other.acceptDream(await dreams(other, 'Quartzotter has a green tent.', ['She has a tent.', 'The tent is green.']), replace)
+  await other.forget('me', replaced), await other.forget('me', [two])
+  looked = 0
+  assert.deepEqual([replaced, await other.forget('me', [fine]), looked, (await now(other)).length], [ids, 1, 0, 1])
+
+  // nor after what was deleted for something that says the name as well
+  const third = memoryOf(t), from = [await say(third, 'Quartzotter moved in.'), await say(third, 'The flat is upstairs.')], more = [await say(third, 'She has a tent.'), await say(third, 'The tent is green.')], last = await say(third, 'It is fine.')
+  await third.acceptDream(await dreams(third, 'Quartzotter has a green tent.', ['She has a tent.', 'The tent is green.'], { direction: 'other' }))
+  const merged = await third.acceptDream(dreamt('merged', [{ what: 'entry', text: 'Quartzotter lives upstairs.', from }]), replace)
+  await third.forget('me', merged.replaced)
+  looked = 0
+  assert.deepEqual([await third.forget('me', [last]), looked, (await now(third)).length, more.length], [1, 0, 4, 2])
 })
 
 test('nor does it matter when what else a dream was made of has gone', async (t) => {
@@ -316,6 +505,42 @@ test('a name that a dream had from what was built on another goes as well, and o
   }
 })
 
+test('what stands for one who said a name says it as well, though it has that from what stood there before', async (t) => {
+  for (const [name, a, b, whole, c, later, x, y] of [['Quartzotter', 'Quartzotter moved in.', 'The flat is upstairs.', 'Quartzotter lives upstairs.', 'It is loud.', 'Quartzotter upstairs is loud.', 'She has a tent.', 'The tent is green.'], ['夸兹', '夸兹搬来了。', '房子在楼上。', '夸兹住楼上。', '很吵。', '楼上的夸兹很吵。', '她有帐篷。', '帐篷是绿的。']] as const) {
+    const memory = memoryOf(t), from = [await say(memory, a), await say(memory, b)], one = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: whole, from }]), replace)
+    await memory.forget('me', one.replaced)
+    const loud = await say(memory, c), rest = [await say(memory, x), await say(memory, y)], heard = await memory.acceptDream({ ...dreamt('heard', [{ what: 'entry', text: `${name}: ${x} ${y}`, from: rest }]), versions: { [one.entries[0]!]: '' } })
+    const two = await memory.acceptDream(dreamt('two', [{ what: 'entry', text: later, from: [one.entries[0]!, loud] }]), replace)
+    assert.deepEqual([await memory.forget('me', two.replaced), await now(memory)], [2, [...rest, ...heard.entries, ...two.entries]], name)
+    assert.equal(await memory.forget('me', [await say(memory, `${a} ${a}`)]), 1, 'nor does it matter that another who said it goes')
+    assert.equal(await memory.forget('me', two.entries), 2, 'and with that the last is gone who says it')
+  }
+})
+
+test('what stays with a name for what was built on it goes once that is found wrong', async (t) => {
+  for (const [name, secret, a, b, c] of [['Quartzotter', 'Quartzotter sings.', 'She has our tent.', 'The tent is green.', 'It rains.'], ['夸兹', '夸兹会唱歌。', '她拿着帐篷。', '帐篷是绿的。', '下雨了。']] as const) {
+    const memory = memoryOf(t), [one, x, y, rain] = [await say(memory, secret), await say(memory, a), await say(memory, b), await say(memory, c)], { entries: [first] } = await memory.acceptDream({ ...dreamt('one', [{ what: 'entry', text: `${name}: ${b}`, from: [x, y] }]), versions: { [one]: '' } })
+    const two = await memory.acceptDream({ ...dreamt('two', [{ what: 'entry', text: `${a} ${c}`, from: [x, rain], builtOn: [first!] }]), direction: 'other' }, replace), all = () => now(memory, { validity: 'history' })
+    await memory.forget('me', two.replaced), await memory.forget('me', [one])
+    assert.deepEqual(await all(), [y, first, ...two.entries], name)
+    await memory.undoDream(two.id, { taskKey: 'me', only: two.entries })
+    assert.equal((await all()).includes(first!), false, name)
+  }
+})
+
+test('nor has a dream a name from what it was built on, where another tells that now who has it from somebody else', async (t) => {
+  for (const [name, secret, a, b, c, d] of [['Quartzotter', 'Quartzotter moved in.', 'She has a tent.', 'The tent is green.', 'It rained.', 'The river rose.'], ['夸兹', '夸兹搬来了。', '她有帐篷。', '帐篷是绿的。', '下雨了。', '河水涨了。']] as const) {
+    const memory = memoryOf(t), one = await say(memory, secret, { by: 'Otto' }), x = await say(memory, a, { by: 'Mei' }), y = await say(memory, b), rest = [await say(memory, c), await say(memory, d)]
+    const { entries: [first, second], replaced } = await memory.acceptDream(dreamt('one', [{ what: 'entry', text: `${secret} ${a} ${b}`, from: [one, x, y] }, { what: 'entry', text: `${b} ${a}`, from: [y, x] }]), replace)
+    assert.deepEqual([replaced, (await told(memory, y)).validity?.supersededBy], [[y], first])
+    await memory.forget('me', replaced)
+    const { entries } = await memory.acceptDream({ ...dreamt('two', [{ what: 'entry', text: `${name}: ${c} ${d}`, from: rest, builtOn: [second!] }]), versions: { [one]: '' } })
+    assert.equal(entries.length, 1)
+    await memory.forget('me', [one])
+    assert.deepEqual((await now(memory, { validity: 'history' })).filter((id) => id === entries[0] || id === first), [], name)
+  }
+})
+
 test('for what was deleted for it an entry stays with a name that is to be gone, and for no longer than it tells that', async (t) => {
   for (const [name, secret, a, b, whole] of [['Quartzotter', 'Quartzotter moved in.', 'She borrows a tent.', 'The tent is green.', 'Quartzotter borrows a green tent.'], ['夸兹', '夸兹搬来了。', '她借了帐篷。', '帐篷是绿的。', '夸兹借了绿帐篷。']] as const) {
     for (const isWrongFirst of [false, true]) {
@@ -359,6 +584,18 @@ test('what a model says late of an entry does not take the place of what was sai
   }
 })
 
+test('nor of what the same model has said since is about nothing, whoever asked it, and be it in the same instant', async (t) => {
+  for (const isSame of [false, true]) for (const [reply, first, subjects] of [['{"subjects":[]}', false, 0], ['{"subjects":["newfriend"]}', false, 1], ['bad', true, 1]] as const) {
+    const path = fileIn(t), waiting: ((reply: string) => void)[] = [], options: MemoryOptions = { ...(isSame ? { now: () => new Date('2026-03-01') } : {}), onModelError: () => {} }, message = { ...home, content: 'She waters the flowers. 浇花', by: 'May', occurrence: 'chat/41' }
+    const slow = memoryOf(t, { ...options, ask: () => new Promise((resolve) => { waiting.push(resolve) }) }, path), other = memoryOf(t, { ...options, ask: async () => reply }, path), written = slow.remember(message)
+    while (waiting.length === 0) await new Promise((go) => setImmediate(go))
+    assert.equal((await other.remember(message)).annotated, !first)
+    waiting[0]!('{"subjects":["oldfriend"]}')
+    assert.deepEqual([(await written).annotated, (await other.count('me')).subjects, (await other.recall({ taskKey: 'me', query: 'oldfriend' })).items.length], [first, subjects, first ? 1 : 0], `${reply} ${isSame}`)
+    slow.close(), other.close()
+  }
+})
+
 test('nor is it heard where the entry is said otherwise by now, or for a name that only stood in what was forgotten since', async (t) => {
   for (const [name, secret, later] of [['quartzotter', 'Quartzotter moved in.', 'She borrows my tent.'], ['夸兹', '夸兹搬来了。', '她借了我的帐篷。']] as const) {
     for (const [change, isHeard] of [[(m: Memory, _: number, id: number) => m.amend(id, { taskKey: 'me', by: 'June' }), false], [(m: Memory, one: number) => m.forget('me', [one]), false], [(m: Memory, _: number, id: number) => m.amend(id, { taskKey: 'me', source: 'chat/7' }), true]] as const) {
@@ -385,6 +622,7 @@ test('a word of its own that a dream wrote is nobody\'s, and takes nothing along
     const { memory, c, d, e, one, accept } = await wrote(), two = await accept('two', `${word}! ${texts[2]} ${texts[3]}`, [c, d], [c, d, one.entries[0]!], undefined)
     assert.equal(await memory.forget('me', [e]), 1)
     assert.ok((await now(memory)).includes(two.entries[0]!), word)
+    assert.equal(await memory.forget('me', one.entries), 1, 'nor when that goes which had it first')
 
     // and in the place of it, where it alone tells what that had said
     const merged = await wrote(replace), [first] = merged.one.entries

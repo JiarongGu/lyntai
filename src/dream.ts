@@ -2,11 +2,11 @@
 // what makes the memory better. What it hands back is checked by a call of its own against the words it came from. The recipe is that of
 // the .NET library's dreaming sample, by its defaults, and so is most of the wording.
 
-import { changedOf, wantedBy, whenOf } from './items.ts'
-import { dayOf, followUpIn, saidIn } from './notes.ts'
+import { changedOf, entryOf, wantedBy, whenOf, withoutHidden } from './items.ts'
+import { dayOf, followUpIn } from './notes.ts'
 import { widened } from './ranking.ts'
 import { orderKinds, type Node, type Store } from './store.ts'
-import type { Ask, DreamFinding, DreamOptions } from './types.ts'
+import type { Ask, DreamFinding, DreamOptions, MemoryEntry } from './types.ts'
 
 /** How many entries read before each new one brings along, and of how many entries read at once one is an earlier dream. */
 const nearestToEach = 3
@@ -19,7 +19,8 @@ const nearness: Record<string, number> = { precedes: 0.05, follows: 0.05, 'prece
 const unsaid = [...orderKinds, 'recalled-with', 'resembles', 'shares-subject']
 
 export interface Reading {
-  rows: { node: Node; linked: number[]; from?: number[] }[]
+  /** Each entry, and as much of it as may be told. */
+  rows: { node: Node; told: MemoryEntry; linked: number[]; from?: number[] }[]
   read: number[]
   unread: number
 }
@@ -33,7 +34,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   for (const id of again.flat()) known.delete(id)
   const newest = (options.end ?? (before.length % 2 === 0 ? 'newest' : 'oldest')) === 'newest'
   const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters && !e.metadata?.['dream.kept'])
-  const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where, now)).map((n) => n.id))
+  const isWanted = wantedBy(where, now), wanted = where && new Set(store.some(held.map((e) => e.id)).filter(isWanted).map((n) => n.id))
   const order = held.filter((e) => !wanted || wanted.has(e.id))
     .map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id)
   const readable = new Set(order), unread = order.filter((id) => !known.has(id))
@@ -64,7 +65,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   }
 
   // an earlier dream comes back with all it came from, so that it can be bettered, or found wrong
-  const dreams: Reading['rows'] = []
+  const dreams: Omit<Reading['rows'][number], 'told'>[] = []
   function reopen(id: number): void {
     const beside = [id, ...near(id).filter((other) => known.has(other)).slice(0, nearestToEach)]
     const candidates = [...store.neighbours(beside, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, of: 'dream' }),
@@ -93,8 +94,9 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   const ordinary = chosen.map((id) => ({
     node: rows.get(id)!, linked: [...new Set(stated.flatMap((t) => (t.from === id ? [t.to] : t.to === id ? [t.from] : [])))],
   }))
-  const newly = chosen.filter((id) => !known.has(id))
-  return { rows: [...ordinary, ...dreams], read: newly, unread: unread.length - newly.length }
+  const newly = chosen.filter((id) => !known.has(id)), read = [...ordinary, ...dreams], nodes = new Map(read.map(({ node }) => [node.id, node]))
+  const told = withoutHidden(store, read.map(({ node }) => entryOf(node, now)), nodes, isWanted)
+  return { rows: read.map((row, i) => ({ ...row, told: told[i]! })), read: newly, unread: unread.length - newly.length }
 }
 
 // The words of the .NET library's seventh dream, the one that was measured (its commit 9e0f2c3cb), as they stand there. They are not to be
@@ -175,18 +177,15 @@ export function dreamPrompt({ rows }: Reading, wants: string | undefined, wordin
   if (new Set(rows.map((r) => r.node.content)).size < 2) return undefined
   const number = new Map(rows.map((r, i) => [r.node.id, i + 1])), scopes = new Set(rows.map((r) => r.node.scope)).size > 1
   const numbers = (ids: number[]) => ids.flatMap((id) => number.get(id) ?? []).sort((a, b) => a - b)
-  const user = rows.map(({ node, linked, from }, i) => JSON.stringify(from
+  const user = rows.map(({ node, told, linked, from }, i) => JSON.stringify(from
     ? { source: i + 1, dream: true, from: numbers(from), text: node.content }
-    : { source: i + 1, ...told(node), scope: scopes ? node.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
+    : { source: i + 1, ...lineOf(told), scope: scopes ? node.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
   const system = wording === 'full' ? full : brief
   return { system: wants?.trim() ? `${system}\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : system, user }
 }
 
 /** What is told of an entry. Beside what never changes it is what `versionOf` goes by. */
-const told = (node: Node) => {
-  const { by, story, note } = saidIn(node.metadata)
-  return { date: dayOf(whenOf(node)), by, kind: node.kind, story, note, text: node.content }
-}
+const lineOf = ({ at, written, by, kind, story, note, content }: MemoryEntry) => ({ date: dayOf(at ?? written), by, kind, story, note, text: content })
 
 /** The findings in an answer, each resting on entries that were read. What does not hold together is left out. */
 export function findingsIn(reply: string, { rows }: Reading): DreamFinding[] {
@@ -320,10 +319,10 @@ function supportIn(support: unknown, statements: number, records: number): boole
  */
 export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamFinding[], { rows }: Reading, characters: number): Promise<DreamFinding[]> {
   if (findings.length === 0) return findings
-  const nodes = new Map(rows.map((r) => [r.node.id, r.node]))
+  const entries = new Map(rows.map((r) => [r.node.id, r.told]))
   const lines = findings.map((finding, i) => {
     const { what, text, reason, from } = finding
-    return JSON.stringify({ id: i + 1, what, ...(how === 'strict' ? { statements: statedBy(finding) } : { text, reason }), records: from.map((id) => told(nodes.get(id)!)) })
+    return JSON.stringify({ id: i + 1, what, ...(how === 'strict' ? { statements: statedBy(finding) } : { text, reason }), records: from.map((id) => lineOf(entries.get(id)!)) })
   })
   const batches: string[][] = [[]]
   for (const line of lines) {

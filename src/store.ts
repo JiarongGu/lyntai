@@ -196,6 +196,7 @@ export class Store {
   /** What was found last by looking at every text. */
   #lately?: { key: string; found: [id: number, score: number][] }
   readonly #beside: Map<string, boolean>
+  #isUntidy = false
 
   /** `beside` says of some kinds whether they stand beside the items. */
   constructor(path: string, engine: string, beside: Map<string, boolean>) {
@@ -507,6 +508,12 @@ export class Store {
   glance(ids: Iterable<number>): Node[] {
     return this.#all(`SELECT ${itself}, 0 AS age, 0 AS degree, 0 AS strength, 0 AS strength_age FROM lyntai_memory_node n
       WHERE ${byIds} AND +n.engine = @engine`, { ids: JSON.stringify([...ids]) }).map(nodeOf)
+  }
+
+  /** The places of those of them whose words are gone, by what is still known of these. */
+  places(ids: Iterable<number>): Node[] {
+    return this.#all(`SELECT ${itself}, 0 AS age, 0 AS degree, 0 AS strength, 0 AS strength_age FROM lyntai_memory_node n
+      WHERE ${byIds} AND +n.engine = @own AND n.standing = 'gone'`, { ids: JSON.stringify([...ids]) }).map(nodeOf)
   }
 
   /** The entries in these words, the one last begun first. */
@@ -939,10 +946,10 @@ export class Store {
       WHERE p.value ->> '$.id' = @id ORDER BY w.id`, { id }).map((row) => row.id)
   }
 
-  /** What dreams of a task wrote with a name they had read in an entry they do not cite, and these names. That was noted when it was written as well. */
-  hearers(taskKey: string): { id: number; names: string[] }[] {
-    return this.#all(`SELECT n.id, m.value FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
-      WHERE m.key = 'dream.heard' AND n.engine = @engine AND n.task_key = @taskKey AND ${dreamt} ORDER BY n.id`, { taskKey }).map((row) => ({ id: row.id, names: heardIn({ 'dream.heard': row.value }) }))
+  /** What dreams of a task wrote with a name they had read in an entry they do not cite, and these names, which was noted when it was written as well; and whether it is `unsure` that anybody says them still. */
+  hearers(taskKey: string): { id: number; names: string[]; unsure: boolean }[] {
+    return this.#all(`SELECT n.id, m.value, EXISTS (SELECT 1 FROM lyntai_memory_node_meta u WHERE u.node_id = n.id AND u.key = 'dream.unsure') AS unsure FROM lyntai_memory_node_meta m CROSS JOIN lyntai_memory_node n ON n.id = m.node_id
+      WHERE m.key = 'dream.heard' AND +n.engine = @engine AND n.task_key = @taskKey AND ${dreamt} ORDER BY n.id`, { taskKey }).map((row) => ({ id: row.id, names: heardIn({ 'dream.heard': row.value }), unsure: row.unsure === 1 }))
   }
 
   /** What dreams had replaced, each with the entry they put there; of those dreams alone that had replaced several, all of which are among these. */
@@ -959,8 +966,8 @@ export class Store {
 
   /** What dreams wrote in any of these words, and nothing has replaced. */
   dreamtAs(taskKey: string, texts: string[]): Node[] {
-    return this.#all(`${select()} JOIN lyntai_memory_dreamt m ON m.id = n.id
-      WHERE n.engine = @engine AND n.task_key = @taskKey AND n.content IN (SELECT value FROM json_each(@texts)) AND n.superseded_by IS NULL`,
+    return this.#all(`${select('lyntai_memory_dreamt m CROSS JOIN lyntai_memory_node n ON n.id = m.id')}
+      WHERE +n.engine = @engine AND n.task_key = @taskKey AND n.content IN (SELECT value FROM json_each(@texts)) AND n.superseded_by IS NULL`,
     { taskKey, texts: JSON.stringify(texts) }).map(nodeOf)
   }
 
@@ -1106,6 +1113,7 @@ export class Store {
     const { entries } = this.#get(`SELECT COUNT(*) AS entries FROM lyntai_memory_node n WHERE ${which} AND +n.engine = @engine`, values)!
     const removed = this.#run(`DELETE FROM lyntai_memory_node AS n WHERE ${which}`, values)
     if (emptied.length > 0) this.#empty(emptied)
+    if (removed + emptied.length > 0) this.#isUntidy = true
     if (removed + emptied.length > 0 && this.#db.location() !== null) {
       // noted in the file and with the deletion itself, for whoever closes it next, should this process not come to it
       this.#db.exec(scrubs)
@@ -1117,10 +1125,14 @@ export class Store {
       this.#dropCues(taskKey)
       this.#run('UPDATE lyntai_memory_claim SET said = NULL WHERE about IN (SELECT value FROM json_each(@ids))', values)
     }
-    for (const index of removed + emptied.length > 0 ? ['node_fts', 'node_pairs', 'beside_fts', 'beside_pairs'].map((name) => `lyntai_memory_${name}`) : []) {
-      this.#run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`, {})
-    }
     return entries + emptied.length
+  }
+
+  /** Has the indexes let go of the words that were forgotten, if any were. That takes as long as they are large, and so is done once, after all of it. */
+  tidy(): void {
+    if (!this.#isUntidy) return
+    this.#isUntidy = false
+    for (const index of ['node_fts', 'node_pairs', 'beside_fts', 'beside_pairs'].map((name) => `lyntai_memory_${name}`)) this.#run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`, {})
   }
 
   /** Leaves of these entries their place: when they held, what they are tied to, and of one a dream wrote whose words it had. Not a digest of a word stays. */
@@ -1211,9 +1223,14 @@ export class Store {
       { taskKey, these: JSON.stringify(these ?? []) }).map((row) => row.subject)
   }
 
-  /** Whether somebody has written an entry again after this time, and has said since what it is about. */
-  isLabelledSince(id: number, now: Date): boolean {
-    return this.#get(`SELECT 1 FROM lyntai_memory_node n WHERE n.id = @id AND n.written_at IS NOT @now AND EXISTS (SELECT 1 FROM lyntai_memory_subject s WHERE s.node_id = n.id)`, { id, now: timeText(now) }) !== undefined
+  /** Notes that a write of an entry is put to a model, and says which of them this is, by whomever they were written. */
+  ask(id: number): number {
+    return this.#get('UPDATE lyntai_memory_node SET asked = COALESCE(asked, 0) + 1 WHERE id = @id RETURNING asked', { id })!.asked
+  }
+
+  /** Notes that the model has answered one of these, be it that it is about nothing. False where it has answered a later one already. */
+  answer(id: number, which: number): boolean {
+    return this.#run('UPDATE lyntai_memory_node SET answered = @which WHERE id = @id AND COALESCE(answered, 0) < @which', { id, which }) > 0
   }
 
   /** Takes these subjects from all entries of a task. */
@@ -1227,9 +1244,9 @@ export class Store {
   }
 
   /** The words of a task that somebody said, or that tell what was, one entry after the other; and which names in it nobody had said of whom that was made. */
-  *saidIn(taskKey: string): Generator<{ id: number; words: string; unsaid: string[] }> {
-    for (const row of this.#prepare(`SELECT CASE WHEN n.standing IN ('cue', 'beside-cue') THEN CAST(substr(n.occurrence, 5) AS INTEGER) ELSE n.id END AS id, ${withWords} FROM lyntai_memory_node n
-      WHERE ${known} AND n.task_key = @taskKey AND COALESCE(n.standing, '') NOT IN ('dreaming', 'gone') AND (NOT ${dreamt} OR ${tellsGone} OR ${noteOf('n', 'dream.kept')} IS NOT NULL)`).iterate(this.#bound({ taskKey })) as Iterable<Row>) yield { id: row.id, words: wordsOfRow(row), unsaid: row.dream === null ? [] : unsaidIn(metadataIn(row.metadata, true)) }
+  *saidIn(taskKey: string): Generator<{ words: string; unsaid: string[] }> {
+    for (const row of this.#prepare(`SELECT ${withWords} FROM lyntai_memory_node n WHERE ${known} AND n.task_key = @taskKey AND COALESCE(n.standing, '') NOT IN ('dreaming', 'gone')
+      AND (NOT ${dreamt} OR ${tellsGone} OR ${noteOf('n', 'dream.kept')} IS NOT NULL)`).iterate(this.#bound({ taskKey })) as Iterable<Row>) yield { words: wordsOfRow(row), unsaid: row.dream === null ? [] : unsaidIn(metadataIn(row.metadata, true)) }
   }
 
   /** Whether a dream was accepted in a task. */

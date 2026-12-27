@@ -1,6 +1,6 @@
 // An entry as it is told to the application.
 
-import { dayOf, followUpIn, partsIn, metadataFor, partsTold, saidIn, statedIn, statements, theirsIn, type Kept, type Said } from './notes.ts'
+import { dayOf, followUpIn, metadataFor, ownIn, partsIn, partsTold, saidIn, statedIn, statements, theirsIn, type Kept, type Own, type Said } from './notes.ts'
 import type { Node, Source, Store } from './store.ts'
 import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Validity, Where } from './types.ts'
 
@@ -78,15 +78,18 @@ export function wantedBy(where: Where | undefined, now: Date): (node: Node) => b
 /** Whether an entry is wanted whose words are gone, by what is still known of it. A condition that asks for the words has no answer, and then it is not. */
 function wantsWhatIsGone(where: Where, entry: MemoryEntry): boolean {
   let isKnown = true
-  for (const name of ['headline', 'content', 'occurrence']) Object.defineProperty(entry, name, { enumerable: true, get: () => { isKnown = false; return '' } })
+  const unknown = { headline: '', content: '', occurrence: '', ...(entry.written === never ? { written: never, validity: undefined } : {}) }
+  for (const [name, value] of Object.entries(unknown)) Object.defineProperty(entry, name, { enumerable: true, get: () => { isKnown = false; return value } })
   return answered(where(entry)) && isKnown
 }
 
-/** A part of what an entry tells, as the entry it was. */
-const asItWas = (part: Kept, { taskKey, scope, kind, written }: Node): Node => ({
-  id: part.id, taskKey, scope, kind, written, standing: 'gone', headline: '', content: '', metadata: metadataFor(part), days: part.days, grade: 'associative',
-  stability: 0, salience: 0, age: 0, degree: 0, strength: 0, strengthAge: 0, revision: 0,
-})
+const never = new Date(NaN)
+/** What is left to be known of an entry whose very place is no longer there: not even when it was written, or whether it held. */
+const nowhere = { headline: '', content: '', grade: 'associative', stability: 0, salience: 0, age: 0, degree: 0, strength: 0, strengthAge: 0, revision: 0, written: never } as const
+
+/** A part of what an entry tells, as the entry it was, by its `place`: when it was written and how long it held are its own, and never those of the one that tells it. */
+const asItWas = (part: Kept, { taskKey, scope, kind }: Node, place: Node | undefined): Node =>
+  ({ ...nowhere, ...place, id: part.id, taskKey, scope, kind, standing: 'gone', metadata: metadataFor(part), days: part.days })
 
 /** Says of each item what stood in its place before it, the latest first, and whole where the item is. */
 export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: Node) => boolean): MemoryItem[] {
@@ -106,8 +109,8 @@ function namedTo(store: Store, others: (number | undefined)[], nodes: Map<number
 }
 
 /**
- * What an entry says of others, for whoever is told of it, be that who asked or who is to decide what comes first: one that is not `wanted` is named nowhere, neither
- * as what replaced it nor with what it had said beside its words, whether it is still there or not.
+ * What an entry says of others, for whoever is told of it, be that who asked, who is to decide what comes first, or a model that dreams: one that is not `wanted` is named nowhere,
+ * neither as what replaced it nor with what it had said beside its words, whether it is still there or not.
  */
 export function withoutHidden<T extends Pick<MemoryEntry, 'id' | 'validity' | 'parts' | 'metadata'>>(store: Store, entries: T[], nodes: Map<number, Node>, wanted: (node: Node) => boolean): T[] {
   const tellers = store.tellers(entries.flatMap((e) => e.validity?.supersededBy ?? []))
@@ -116,25 +119,29 @@ export function withoutHidden<T extends Pick<MemoryEntry, 'id' | 'validity' | 'p
     const { validity } = entry, node = nodes.get(entry.id)
     // where the words of what replaced it are gone, what tells these did
     const by = validity?.supersededBy, successor = by !== undefined && tellers.has(by) ? tellers.get(by) : by
-    const all = wanted === every || !node ? [] : partsIn(node.metadata), there = new Map(all.length > 0 ? store.some(all.map((p) => p.id)).map((n) => [n.id, n]) : [])
-    const [seen, hidden] = [true, false].map((is) => all.filter((p) => wanted(there.get(p.id) ?? asItWas(p, node!)) === is)) as [Kept[], Kept[]], ids = new Set(seen.map((p) => p.id))
-    if (hidden.length > 0) entry = withoutTheirs(entry, all, ids)
+    const all = wanted === every || !node ? [] : partsIn(node.metadata), ids = all.map((p) => p.id), known = new Map(all.length > 0 ? [...store.some(ids), ...store.places(ids)].map((n) => [n.id, n]) : [])
+    const isShown = (p: Kept) => { const its = known.get(p.id); return wanted(its && its.standing !== 'gone' ? its : asItWas(p, node!, its)) }, shown = new Set(all.filter(isShown).map((p) => p.id))
+    if (shown.size < all.length) entry = withoutTheirs(entry, all, shown, ownIn(node!.metadata))
     return { ...entry, validity: validity && { ...validity, supersededBy: told(successor) } }
   })
 }
 
+type Saying = Said & Pick<Own, 'metadata'>
+
 /**
- * An entry that stands for these parts, told by those of them alone that are `shown`. What only one that is hidden had said is said by nothing else: not of the whole, nor by a part that
- * stands for that one in its turn, which has it from there.
+ * An entry that stands for these parts, told by those of them alone that are `shown`, and by what somebody has said of it itself. What only one that is hidden had said is said by nothing
+ * else: not of the whole, nor by a part that stands for that one in its turn, which has it from there.
  */
-function withoutTheirs<T extends Partial<Said> & Pick<MemoryEntry, 'parts' | 'metadata'>>(entry: T, all: Kept[], shown: Set<number>): T {
-  const isShown = (says: (part: Kept) => boolean) => { const sayers = all.filter((p) => says(p) && !all.some((q) => q.under === p.id && says(q))); return sayers.length === 0 || sayers.some((p) => shown.has(p.id)) }
-  const left = <P extends Partial<Said> & Pick<MemoryEntry, 'metadata'>>(one: P): P => {
-    const gone = statements.filter((name) => one[name] !== undefined && !isShown((p) => p[name]?.valueOf() === one[name]!.valueOf())), theirs = Object.entries(one.metadata ?? {}).filter(([key, value]) => isShown((p) => p.metadata?.[key] === value))
+function withoutTheirs<T extends Partial<Said> & Pick<MemoryEntry, 'parts' | 'metadata'>>(entry: T, all: Kept[], shown: Set<number>, own: Own): T {
+  /** Whether one that is shown says this, and has it from itself. */
+  const isShown = (says: (one: Saying) => boolean) => { const sayers = all.filter((p) => says(p) && (says(p.own ?? {}) || !all.some((q) => q.under === p.id && says(q)))); return sayers.length === 0 || sayers.some((p) => shown.has(p.id)) }
+  const left = <P extends Partial<Said> & Pick<MemoryEntry, 'metadata'>>(one: P, itself: Own = {}): P => {
+    const isLeft = (says: (one: Saying) => boolean) => says(itself) || isShown(says)
+    const gone = statements.filter((name) => one[name] !== undefined && !isLeft((p) => p[name]?.valueOf() === one[name]!.valueOf())), theirs = Object.entries(one.metadata ?? {}).filter(([key, value]) => isLeft((p) => p.metadata?.[key] === value))
     return Object.fromEntries(Object.entries({ ...one, metadata: theirs.length > 0 ? Object.fromEntries(theirs) : undefined }).filter(([key, value]) => !(gone as string[]).includes(key) && (value !== undefined || key !== 'metadata'))) as P
   }
-  const parts = entry.parts?.filter((p) => shown.has(p.id)).map(left).filter((p) => Object.keys(p).length > 1)
-  return { ...left(entry), metadata: left(entry).metadata, parts: parts?.length ? parts : undefined }
+  const parts = entry.parts?.filter((p) => shown.has(p.id)).map((p) => left(p)).filter((p) => Object.keys(p).length > 1), whole = left(entry, own)
+  return { ...whole, metadata: whole.metadata, parts: parts?.length ? parts : undefined }
 }
 
 /**

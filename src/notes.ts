@@ -81,48 +81,78 @@ export function commonOf(nodes: Stated[]) {
  * All that an entry said beside its words, as that keeps it which stands in its place. What the whole says follows from these, and is worked out anew when one of them is
  * said otherwise. One that was told by an entry which stands there in its turn is `under` that.
  */
-export interface Kept extends Part { days: string[]; foundBy: string[]; under?: number }
+export interface Kept extends Part { days: string[]; foundBy: string[]; under?: number; own?: Own }
 
-export const keptOf = ({ id, metadata }: { id: number; metadata?: Metadata }, days: string[], foundBy: string[]): Kept => ({ id, ...saidIn(metadata), metadata: theirsIn(metadata), days, foundBy })
+/**
+ * What an entry that stands in the place of others says of itself, whatever these say, since somebody has said it of that one: and of its metadata, its other words and its days also
+ * which it is not to have, `null`, for as long as a part has them. It is noted when it is said, for by what an entry says nobody could tell afterwards whose word that was.
+ */
+export interface Own extends Said { metadata?: Record<string, string | null>; foundBy?: Record<string, true | null>; days?: Record<string, true | null> }
+
+export const ownIn = (metadata: Metadata = {}): Own => (metadata['dream.said'] ? dated(JSON.parse(metadata['dream.said']) as Own) : {})
+/** What was noted has its time as text. */
+const dated = <T extends Said>(said: T): T => (said.at ? { ...said, at: new Date(said.at) } : said)
+
+export const keptOf = ({ id, metadata }: { id: number; metadata?: Metadata }, days: string[], foundBy: string[]): Kept =>
+  ({ id, ...saidIn(metadata), metadata: theirsIn(metadata), days, foundBy, ...(metadata?.['dream.said'] ? { own: ownIn(metadata) } : {}) })
 
 /** What those had said beside their words in whose place an entry stands. Earlier versions kept only what was not said of the whole as well. */
 export const partsIn = (metadata: Metadata = {}): Kept[] =>
-  (metadata['dream.parts'] ? JSON.parse(metadata['dream.parts']) as Kept[] : []).map((p) => ({ ...(p.days ? {} : { ...saidIn(metadata), days: [], foundBy: [] }), ...p, ...(p.at ? { at: new Date(p.at) } : {}) }))
+  (metadata['dream.parts'] ? JSON.parse(metadata['dream.parts']) as Kept[] : []).map((p) => ({ ...(p.days ? {} : { ...saidIn(metadata), days: [], foundBy: [] }), ...dated(p), ...(p.own ? { own: dated(p.own) } : {}) }))
 
 export const statements = ['by', 'at', 'source', 'story', 'note'] as const
 /** Keys of the application's that tell where something stands and when it was said, if only the application goes by them. */
 const readAsSaid = ['source', 'at', 'story', 'thread']
 
+/** What an entry says beside its words. */
+type Beside = Omit<Kept, 'id' | 'under' | 'own'>
+
 /**
- * What an entry says that stands in the place of these, or the one that some of them are `under`. What was given with some words is about these alone, and nothing of it about the
- * whole, unless all give the same: a source, a note, who said it. A key of the application's stands on the whole where one has it and no other says otherwise, for it may be
+ * What follows from these parts for the entry that stands in their place, or for the one that some of them are `under`. What was given with some words is about these alone, and nothing of
+ * it about the whole, unless all give the same: a source, a note, who said it. A key of the application's stands on the whole where one has it and no other says otherwise, for it may be
  * a mark that has to go on counting.
  */
-export function wholeOf(parts: Kept[], under?: number): Omit<Kept, 'id' | 'under'> {
-  const below = (id?: number): Kept[] => parts.filter((p) => p.under === id).flatMap((p) => [...below(p.id), p]), own = parts.filter((p) => p.under === under), all = below(under)
-  const alike = (name: 'by' | 'source' | 'story' | 'note') => (own.every((p) => p[name] === own[0]![name]) && all.every((p) => p[name] === undefined || p[name] === own[0]![name]) ? own[0]?.[name] : undefined)
-  const metadata = Object.fromEntries([...new Set(own.flatMap((p) => Object.keys(p.metadata ?? {})))].flatMap((key) => {
-    const given = [...new Set(own.flatMap(({ metadata = {} }) => (metadata[key] === undefined && !readAsSaid.includes(key) ? [] : [metadata[key]])))]
+function followingFrom(parts: Kept[], under: number | undefined): Beside {
+  const below = (id?: number): Kept[] => parts.filter((p) => p.under === id).flatMap((p) => [...below(p.id), p]), next = parts.filter((p) => p.under === under), all = below(under)
+  const alike = (name: 'by' | 'source' | 'story' | 'note') => (next.every((p) => p[name] === next[0]![name]) && all.every((p) => p[name] === undefined || p[name] === next[0]![name]) ? next[0]?.[name] : undefined)
+  const metadata = Object.fromEntries([...new Set(next.flatMap((p) => Object.keys(p.metadata ?? {})))].flatMap((key) => {
+    const given = [...new Set(next.flatMap(({ metadata = {} }) => (metadata[key] === undefined && !readAsSaid.includes(key) ? [] : [metadata[key]])))]
     return given.length === 1 && given[0] !== undefined ? [[key, given[0]]] : []
   }))
   return {
-    by: alike('by'), at: own.length > 0 && own.every((p) => p.at) ? new Date(Math.max(...own.map((p) => p.at!.getTime()))) : undefined, source: alike('source'), story: alike('story'), note: alike('note'),
-    metadata, days: [...new Set(own.flatMap((p) => p.days))].sort(), foundBy: [...new Set(own.flatMap((p) => p.foundBy))],
+    by: alike('by'), at: next.length > 0 && next.every((p) => p.at) ? new Date(Math.max(...next.map((p) => p.at!.getTime()))) : undefined, source: alike('source'), story: alike('story'), note: alike('note'),
+    metadata, days: [...new Set(next.flatMap((p) => p.days))].sort(), foundBy: [...new Set(next.flatMap((p) => p.foundBy))],
   }
 }
 
-/** What an entry says whose parts are said otherwise, or are others: what followed from what they `were` follows from what they `are`, and what somebody has said of the whole itself stands. */
-export function restated(whole: Kept, were: ReturnType<typeof wholeOf>, are: ReturnType<typeof wholeOf>): Kept {
-  const since = (name: 'days' | 'foundBy') => [...new Set([...whole[name].filter((one) => !were[name].includes(one) || are[name].includes(one)), ...are[name]])]
-  const theirs = [...new Set([whole, are].flatMap((all) => Object.keys(all.metadata ?? {})))].map((key) => [key, (whole.metadata?.[key] === were.metadata![key] ? are : whole).metadata?.[key]]).filter(([, value]) => value !== undefined)
-  return {
-    ...whole, ...Object.fromEntries(statements.map((name) => [name, (whole[name]?.valueOf() === were[name]?.valueOf() ? are : whole)[name]])), metadata: Object.fromEntries(theirs), days: since('days').sort(), foundBy: since('foundBy'),
+const each = <T>(all: string[], value: T): Record<string, T> => Object.fromEntries(all.map((one) => [one, value]))
+
+/** All that an entry says beside its words that stands in the place of these, or that one of them says which some are `under`: what follows from the parts, and before that what was said of it itself. */
+export function wholeOf(parts: Kept[], own: Own = {}, under?: number): Beside & { own?: Own } {
+  const { metadata = {}, foundBy, days, ...said } = followingFrom(parts, under), { metadata: keys, foundBy: words, days: on, ...stated } = own
+  const as = <T>(is: Record<string, T>, noted: Record<string, T | null> = {}) => Object.fromEntries(Object.entries({ ...is, ...noted }).filter(([, value]) => value !== null)) as Record<string, T>
+  /** What no part has any more need not be kept away, nor is it to be found in the file. */
+  const still = <T>(is: Record<string, unknown>, noted: Record<string, T | null> = {}) => { const left = Object.entries(noted).filter(([one, value]) => value !== null || Object.hasOwn(is, one)); return left.length > 0 ? Object.fromEntries(left) : undefined }
+  const [found, came] = [each(foundBy, true as const), each(days, true as const)], noted = Object.fromEntries(Object.entries({ ...stated, metadata: still(metadata, keys), foundBy: still(found, words), days: still(came, on) }).filter(([, value]) => value !== undefined))
+  return { ...said, ...stated, metadata: as(metadata, keys), foundBy: Object.keys(as(found, words)), days: Object.keys(as(came, on)).sort(), ...(Object.keys(noted).length > 0 ? { own: noted } : {}) }
+}
+
+/** What an entry says of itself once this is stated of it as well. What is given whole, the metadata and the other words, takes away what it says now and is not given again. */
+export function ownAs({ own = {}, metadata = {}, foundBy, days }: Kept, stated: Said & Partial<Beside>): Own {
+  const { metadata: keys, foundBy: words, days: on = days } = stated, some = <T extends object>(all: T): T | undefined => (Object.keys(all).length > 0 ? all : undefined)
+  const now = {
+    ...own, ...Object.fromEntries(statements.filter((name) => stated[name] !== undefined).map((name) => [name, stated[name]])),
+    metadata: some({ ...own.metadata, ...(keys ? { ...each(Object.keys(metadata), null), ...keys } : {}) }), foundBy: some({ ...own.foundBy, ...(words ? { ...each(foundBy, null), ...each(words, true) } : {}) }),
+    days: some({ ...own.days, ...each(days.filter((day) => !on.includes(day)), null), ...each(on.filter((day) => !days.includes(day)), true) }),
   }
+  return Object.fromEntries(Object.entries(now).filter(([, value]) => value !== undefined))
 }
 
 /** The metadata of an entry that says this beside its words, with what is noted there of the dream that wrote it. */
-export const metadataFor = (said: ReturnType<typeof wholeOf>, noted: Metadata = {}): Metadata =>
-  ({ ...Object.fromEntries(Object.entries(noted).filter(([key]) => /^(?:dream|from)\./.test(key))), ...metadataOf(said) })
+export const metadataFor = (said: Beside & { own?: Own }, noted: Metadata = {}): Metadata =>
+  ({ ...Object.fromEntries(Object.entries(noted).filter(([key]) => /^(?:dream|from)\./.test(key) && key !== 'dream.said')), ...metadataOf(said), ...ownNoted(said.own) })
+
+export const ownNoted = (own: Own = {}): Metadata => (Object.keys(own).length > 0 ? { 'dream.said': JSON.stringify(own) } : {})
 
 /** Of what each part had said that which is not said of the whole, or not by all: for whoever reads that. */
 export function partsTold(metadata: Metadata | undefined): Part[] | undefined {
@@ -148,12 +178,12 @@ export const heardIn = (metadata: Metadata | undefined): string[] => namesIn(met
 export const unsaidIn = (metadata: Metadata | undefined): string[] => [...heardIn(metadata), ...namesIn(metadata?.['dream.own'])]
 
 /**
- * Which version of an entry this is: what a dream is told of it beside its words, which never change. Part by part, so that it can be seen whether what was told is
- * said otherwise by now; where only more is said, what was made of it stands.
+ * Which version of an entry this is: what a dream is told of it beside its words, which never change, and so of its time the day alone. Part by part, so that it can be seen whether what
+ * was told is said otherwise by now; where only more is said, what was made of it stands. `told` is as much of it as was, where something of it was not to be shown.
  */
-export const versionOf = ({ metadata, written }: { metadata?: Metadata; written: Date }): string => {
-  const { by, at = written, story, note } = saidIn(metadata)
-  return [by, at.toISOString(), story, note].map((part) => (part === undefined ? '' : sha256(part).slice(0, 12))).join('/')
+export const versionOf = ({ metadata, written }: { metadata?: Metadata; written: Date }, told?: Said): string => {
+  const said = saidIn(metadata), is = { ...said, at: dayOf(said.at ?? written) }
+  return (['by', 'at', 'story', 'note'] as const).map((name) => (is[name] === undefined || (told && said[name] !== undefined && told[name] === undefined) ? '' : sha256(is[name]).slice(0, 12))).join('/')
 }
 export function isOtherwise(was: string, is: string): boolean {
   const parts = is.split('/')

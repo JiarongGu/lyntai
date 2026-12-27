@@ -44,8 +44,8 @@ export const indexOf = (standing: Standing | null | undefined): string =>
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is.
 // Our own are the vectors, kept with their entry so that nothing of an entry outlives it, the index of pairs, the index of what stands beside
 // the items, the claims: what the entries of a dream say of others, in which `about` and `successor` may name what is deleted by now, and which entries a
-// dream wrote: that is the memory's own word, for an application can give its metadata any names it likes. So are three columns: entry_kind, the word its writer has for it; standing, where a recall tells it; and days, those on which it came up. One more table is
-// made when it is first needed, by `scrubs`.
+// dream wrote: that is the memory's own word, for an application can give its metadata any names it likes. So are five columns: entry_kind, the word its writer has for it; standing, where a recall tells it; days, those on which it came up;
+// asked, how many writes of it were put to a model, and answered, which of these it was that the model has answered. One more table is made when it is first needed, by `scrubs`.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -74,7 +74,9 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_node (
   confirmed_at TEXT NULL,
   entry_kind TEXT NULL,
   standing TEXT NULL,
-  days TEXT NULL
+  days TEXT NULL,
+  asked INTEGER NULL,
+  answered INTEGER NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_lyntai_memory_node_dedup ON lyntai_memory_node(engine, task_key, scope, content_hash);
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_order ON lyntai_memory_node(engine, task_key, scope) WHERE standing IS NULL;
@@ -167,7 +169,7 @@ export const scrubs = `CREATE TABLE IF NOT EXISTS lyntai_memory_scrub (
 CREATE TABLE IF NOT EXISTS lyntai_memory_scrub_mark (forgotten INTEGER NOT NULL);`
 
 /** The columns that are not in every file that opens. */
-const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
+const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days', 'asked', 'answered']
 
 /** What an earlier version has written by a dream, by the record of that dream, and has not noted apart. By the numbers it wrote: a `+` keeps SQLite from going through the task for each dream. */
 const unnoted = `SELECT n.id, r.id AS dream FROM main.lyntai_memory_node r JOIN json_each(r.metadata ->> '$."dream.wrote"') w JOIN main.lyntai_memory_node n ON n.id = w.value
@@ -201,7 +203,7 @@ export function openDatabase(path: string): OpenFile {
       writing(database, () => {
         const now = columns()
         for (const column of added) {
-          if (now.length > 0 && !now.includes(column)) database.exec(`ALTER TABLE lyntai_memory_node ADD COLUMN ${column} TEXT NULL`)
+          if (now.length > 0 && !now.includes(column)) database.exec(`ALTER TABLE lyntai_memory_node ADD COLUMN ${column} ${column === 'asked' || column === 'answered' ? 'INTEGER' : 'TEXT'} NULL`)
         }
         database.exec(schema)
       }, () => {

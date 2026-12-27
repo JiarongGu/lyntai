@@ -6,12 +6,12 @@ import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dr
 import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withoutHidden, withTies, type Telling } from './items.ts'
 import { matcherOf, openingOf } from './matching.ts'
 import {
-  commonOf, dayOf, followUpIn, happeningOf, heardIn, isDreamt, isOtherwise, keptAs, keptOf, listIn, markOf, metadataFor, metadataOf, occurrenceOf, overAs, overIn, partsIn, restated, saidIn, sourceKeys,
-  standsFor, unsaidIn, versionOf, wholeOf, wordsBeside, type Kept,
+  commonOf, dayOf, followUpIn, happeningOf, heardIn, isDreamt, isOtherwise, keptAs, keptOf, listIn, markOf, metadataFor, metadataOf, occurrenceOf, overAs, overIn, ownAs, ownNoted, partsIn, saidIn, sourceKeys,
+  standsFor, unsaidIn, versionOf, wholeOf, type Kept,
 } from './notes.ts'
 import { measured, placesOf, placesReserved, rank, rankingOf, votesOf, widened, type Candidate, type Place, type Votes } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
-import { namesOf, pairsIn, piecesOf, plainOf, says, shortIn } from './search-terms.ts'
+import { isLike, isSmall, namesOf, pairsIn, piecesOf, plainOf, shortIn } from './search-terms.ts'
 import { orderKinds, ownKinds, Store, timeText, type About, type Hit, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
@@ -187,7 +187,7 @@ export class Memory {
     const replaced = [...new Set(write.supersedes)], from = [...new Set(write.from)]
     // what stands beside the items buries nothing that was known
     const burst = standing ? this.#burst : continued(this.#burst, now)
-    const { id, cues, version } = this.#store.transaction(() => {
+    const { id, cues, version, which } = this.#store.transaction(() => {
       const start = startOf(write, now, this.#store.some(replaced))
       const sources = from.map((source) => this.#meant(source, taskKey))
       const open = write.followUp ? this.#sameMatter(write, from, now) : undefined
@@ -196,7 +196,7 @@ export class Memory {
       const held = this.#heldAs(same, start, validTo, now)
       if (write.followUp && !open && same.length > 0) throw new Error(`the follow-up '${write.occurrence}' is over; under another occurrence it is open again`)
       if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
-      const had = held && this.#besideOf(held)
+      const had = held && this.#saidIn(held.id)
       const id = this.#store.keep({
         ...write,
         ...identity,
@@ -221,7 +221,7 @@ export class Memory {
         if (value) this.#order(id, this.#store.before(id, taskKey, { key, value }), 'follows-in-thread', 'precedes-in-thread')
       }
       const cues = this.#keepCues({ ...identity, id, standing }, write.foundBy, now)
-      return { id, cues: held ? [...cues, ...this.#saidAnew(held, had!, now)] : cues, version: asked && versionOf(this.#store.node(id)!) }
+      return { id, cues: held ? [...cues, ...this.#saidAnew(held, had!, now)] : cues, version: asked && versionOf(this.#store.node(id)!), which: asked && this.#store.ask(id) }
     })
     this.#burst = burst
 
@@ -234,8 +234,8 @@ export class Memory {
       wordings?.forEach((v, i) => this.#store.keepVector(cues[i]!.id, this.#options.embedder!.model, v))
       const node = this.#store.node(id)
       // an answer that comes late is about what was said when it was asked for, and gives way to that of whoever asked later
-      const isMeant = node && !isOtherwise(version ?? '', versionOf(node)) && !this.#store.isLabelledSince(id, now)
-      const sure = asked && subjects && isMeant ? this.#stillSaid(taskKey, subjects, asked) : undefined
+      const isMeant = node && subjects && !isOtherwise(version!, versionOf(node)) && this.#store.answer(id, which!)
+      const sure = isMeant ? this.#stillSaid(taskKey, subjects, asked!) : undefined
       return this.#add(id, vector, sure) && { all: sure?.length === subjects?.length }
     })
     return { id, embedded: Boolean(added) && vector !== undefined, annotated: Boolean(added) && subjects !== undefined && (added as { all: boolean }).all }
@@ -252,15 +252,16 @@ export class Memory {
     notBlank(stated, ['by', 'source', 'story'])
     const now = this.#now()
     const cues = this.#store.transaction(() => {
-      const node = this.#own(id, taskKey), { scope, content, kind, standing } = node, metadata = metadataOf(stated, node.metadata)
+      const node = this.#own(id, taskKey), { scope, content, kind, standing } = node
+      // the day it was written stood for the day it was said, for as long as nobody told that
+      const days = stated.at && [...new Set([...daysOf(node).filter((day) => day !== dayOf(whenOf(node))), dayOf(stated.at)])].sort(), foundBy = stated.foundBy && wordingsOf(stated.foundBy)
+      const own = node.metadata?.['dream.parts'] === undefined ? {} : ownNoted(ownAs(this.#keptOf(node), { ...stated, foundBy, days })), metadata = metadataOf(stated, node.metadata, own)
       const occurrence = happeningOf(node.occurrence, node.metadata, metadata), identity = { taskKey, scope, content, kind, occurrence }, isAnother = occurrence !== node.occurrence
       const [same] = isAnother ? this.#store.inWords(identity) : []
       if (same) throw new RangeError(`entry ${same.id} says this already, in the same words`)
-      // the day it was written stood for the day it was said, for as long as nobody told that
-      const days = stated.at && [...new Set([...daysOf(node).filter((day) => day !== dayOf(whenOf(node))), dayOf(stated.at)])].sort()
-      const had = this.#besideOf(node)
+      const had = this.#saidIn(id)
       this.#store.amend(id, { ...stated, metadata, days, now }, isAnother ? identity : undefined)
-      const cues = [...this.#keepCues({ ...identity, id, standing }, stated.foundBy, now), ...this.#saidAnew(node, had, now)]
+      const cues = [...this.#keepCues({ ...identity, id, standing }, foundBy, now), ...this.#saidAnew(node, had, now)]
       // a dream ends nothing that is authoritative
       const { claims } = stated.grade === 'authoritative' ? wordOf(this.#store, id) : { claims: [] }
       if (claims.length > 0) settle(this.#store, now, { struck: claims })
@@ -272,37 +273,46 @@ export class Memory {
 
   /**
    * All that follows for what models and dreams made of an entry, once more was said of it than there `was`, or something else. What stands in its place says it as well. A name
-   * that it `had` said beside its words, and that nobody says any more, is no longer what others are about, nor told by a dream that had only heard it. And if a dream had been told
+   * that it `had` said and does not say now, and that nobody says any more, is no longer what others are about, nor told by a dream that had only heard it. And if a dream had been told
    * otherwise of it, whatever holds its words rests, be it a summary, a correction or a link, and is read again; a name that such a one has from what is said no more, it had only heard.
    * Gives the other words that are new.
    */
   #saidAnew(was: Node, had: string, now: Date): Cue[] {
-    const { id, taskKey } = was, cues = this.#restate(id, now), is = this.#store.node(id)!, isLost = had !== this.#besideOf(is)
-    if (isLost) this.#dropSubjects(taskKey, had)
+    const { id, taskKey } = was, cues = this.#restate(id, now), is = this.#store.node(id)!, said = new Set(piecesOf(this.#saidIn(id))), lost = new Set(piecesOf(had).filter((piece) => !said.has(piece)))
+    this.#dropSubjects(taskKey, lost)
     if (!this.#store.hasDreams(taskKey)) return cues
-    const holding = isOtherwise(versionOf(was), versionOf(is)) ? this.#store.tellingOf([id]) : undefined, unheard = isLost ? this.#unheard(taskKey, undefined, had) : []
+    const holding = isOtherwise(versionOf(was), versionOf(is)) ? this.#store.tellingOf([id]) : undefined
     if (holding) {
-      const said = plainOf(this.#store.wordsOf([id]).join('\n')), names = namesOf(wordsBeside(was.metadata)).filter((name) => !says(said, name))
+      const names = namesOf(had).filter((name) => lost.has(name))
       for (const entry of names.length > 0 ? holding : []) {
-        const { metadata } = this.#store.held(entry)!, words = plainOf(this.#store.wordsOf([entry]).join('\n')), heard = [...new Set([...heardIn(metadata), ...names.filter((name) => says(words, name))])]
+        const { metadata } = this.#store.held(entry)!, words = new Set(piecesOf(this.#saidIn(entry))), heard = [...new Set([...heardIn(metadata), ...names.filter((name) => words.has(name))])]
         if (heard.length > 0) this.#store.keepMetadata(entry, { ...metadata, 'dream.heard': JSON.stringify(heard) })
       }
       this.#store.unreadBy(taskKey, id)
     }
+    // it stays as history, and goes with what is forgotten next
+    const unheard = [...this.#unsaid(taskKey, this.#hearersOf(taskKey, lost))]
+    for (const entry of unheard) this.#unsure(entry, true)
     if (holding || unheard.length > 0) settle(this.#store, now, { over: [id], outdated: new Map([...holding ?? [], ...unheard].map((entry) => [entry, id])) })
     return cues
   }
 
-  /** All that is said beside the words of an entry, for telling what is no longer. */
-  #besideOf({ id, metadata }: Node): string {
-    return plainOf([wordsBeside(metadata), ...this.#store.cuesOf([id])].join('\n'))
+  /** All that an entry says, its own words and what stands beside them, be it for whoever has a name from there or for whoever asks whether it is said still. */
+  #saidIn(...ids: number[]): string {
+    return this.#store.wordsOf(ids).join('\n')
+  }
+
+  /** What an entry says word by word, but for the names it has from elsewhere. */
+  #saidBy(id: number): string[] {
+    const unsaid = unsaidIn(this.#store.held(id)?.metadata)
+    return piecesOf(this.#saidIn(id)).filter((piece) => !unsaid.includes(piece))
   }
 
   /** Has whatever stood in the place of an entry, or of what did, say what that says now, whether it stands there still or not. Gives the other words that are new. */
   #restate(id: number, now: Date): Cue[] {
     // one that stands for another was written after it, and says first what the other goes by
     return this.#store.some(this.#store.tellingPart(id)).flatMap((node) => {
-      const had = partsIn(node.metadata), parts = this.#partsNow(had), said = restated(keptOf(node, daysOf(node), this.#store.cuesOf([node.id])), wholeOf(had), wholeOf(parts))
+      const parts = this.#partsNow(partsIn(node.metadata)), said = wholeOf(parts, this.#keptOf(node).own)
       this.#store.keepMetadata(node.id, { ...metadataFor(said, node.metadata), 'dream.parts': JSON.stringify(parts) }, said.days)
       return this.#keepCues(node, said.foundBy, now)
     })
@@ -310,20 +320,24 @@ export class Memory {
 
   /** What these entries say beside their words, and before each what those said in whose place it stands. */
   #partsOf(ids: number[]): Kept[] {
-    return ids.map((id) => this.#store.node(id)!).flatMap((node) => [...partsIn(node.metadata).map((p) => ({ ...p, under: p.under ?? node.id })), keptOf(node, daysOf(node), this.#store.cuesOf([node.id]))])
+    return ids.map((id) => this.#store.node(id)!).flatMap((node) => [...partsIn(node.metadata).map((p) => ({ ...p, under: p.under ?? node.id })), this.#keptOf(node)])
   }
 
-  /** The same parts as they are said now. Of one whose words are gone that stays which was noted, but for what follows from those under it; and where there is no such entry any more, these stand for themselves. */
+  #keptOf(node: Node): Kept {
+    return keptOf(node, daysOf(node), this.#store.cuesOf([node.id]))
+  }
+
+  /** The same parts as they are said now. Of one whose words are gone that stays which was noted, or what follows from those under it; and where there is no such entry any more, these stand for themselves. */
   #partsNow(had: Kept[], under?: number): Kept[] {
     return had.filter((p) => p.under === under).flatMap((p) => {
       const node = this.#store.node(p.id), below = this.#partsNow(had, p.id)
       if (!node && !this.#store.held(p.id)) return below.map((q) => (q.under === p.id ? { ...q, under } : q))
-      return [...below, { ...(node ? keptOf(node, daysOf(node), this.#store.cuesOf([p.id])) : restated(p, wholeOf(had, p.id), wholeOf(below, p.id))), under }]
+      return [...below, { ...(node ? this.#keptOf(node) : below.length > 0 ? { id: p.id, ...wholeOf(below, p.own, p.id) } : p), under }]
     })
   }
 
   #keepCues(entry: Parameters<Store['keepCues']>[0], foundBy: string[] | undefined, now: Date): Cue[] {
-    return foundBy ? this.#store.keepCues(entry, [...new Set(foundBy.map((w) => w.trim()).filter(Boolean))], now) : []
+    return foundBy ? this.#store.keepCues(entry, wordingsOf(foundBy), now) : []
   }
 
   /** Finds what the query matches and what is tied to it, best first, as headlines unless asked for more. */
@@ -622,7 +636,7 @@ export class Memory {
     const found = check ? await checked(checkedBy!, check, proposed, reading, characters)
       : proposed.map((f) => (f.what === 'correction' ? { ...f, hunch: true as const } : f))
     return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread,
-      versions: Object.fromEntries(reading.rows.map(({ node }) => [node.id, versionOf(node)])) }
+      versions: Object.fromEntries(reading.rows.map(({ node, told }) => [node.id, versionOf(node, told)])) }
   }
 
   /**
@@ -662,20 +676,20 @@ export class Memory {
       const written = sound.filter((f) => f.what !== 'correction' || f.hunch || since.has(f)).map((finding, i) => {
         const { what, text, from, hunch, form, general, reason, builtOn = [], replaces } = finding, places = from.filter((entry) => placed.get(entry) === finding)
         const sources = from.map((entry) => holds(entry)!), common = commonOf(sources), kind = places.length > 0 ? common.kind : what === 'entry' ? 'dream' : 'dream-note'
-        const { heard, own } = hearing.get(finding)!, parts = this.#partsOf(places)
+        const { heard, own } = hearing.get(finding)!, parts = this.#partsOf(places), whole = wholeOf(parts), days = daysWith({}, sources, undefined, now)
         const mark = {
           'dream.id': String(id), 'dream.direction': direction, 'dream.what': what, ...(hunch ? { 'dream.hunch': 'true' } : {}),
           ...(form ? { 'dream.form': form } : {}), ...(general ? { 'dream.general': 'true' } : {}), ...(reason ? { 'dream.reason': reason } : {}),
           ...overAs(known(finding)), ...heldBy([...from, ...builtOn].map((entry) => nodes.get(entry)!)), ...(heard.length > 0 ? { 'dream.heard': JSON.stringify(heard) } : {}),
           // what stands in the place of others may be all that tells their words one day: then it has to be known which of these are its own
-          ...(places.length > 0 ? { ...metadataFor(wholeOf(parts)), 'dream.parts': JSON.stringify(parts), ...(own.length > 0 ? { 'dream.own': JSON.stringify(own) } : {}) } : {}),
+          ...(places.length > 0 ? { ...metadataFor(whole), ...ownNoted(ownAs({ id, ...whole }, { days })), 'dream.parts': JSON.stringify(parts), ...(own.length > 0 ? { 'dream.own': JSON.stringify(own) } : {}) } : {}),
         }
         const identity = { taskKey, scope: common.scope, content: text, kind, occurrence: `dream/${key}/${i}` }, standing = this.#store.standingOf(kind)
         const entry = this.#store.keep({
           ...identity, standing,
           ...(places.length > 0 ? { validFromIfUnset: now } : {}),
           metadata: mark,
-          days: daysWith({}, sources, undefined, now),
+          days,
           // no fresher than the freshest of what it was made from, or the last dream would be all that is read without a question
           age: Math.min(...sources.map((n) => n.age)),
           derivedHeadline: headlineOf(text), now, tick: apart,
@@ -735,6 +749,7 @@ export class Memory {
       // those somebody has deleted since as well: that nothing is missing where they had been bettered or merged
       const ids = [...new Set([...(only ? [] : listIn(record.metadata['dream.wrote'])), ...written.map((e) => e.id)])]
       const missing = deletedOf(this.#store, only ? ids.flatMap((entry) => this.#store.claims('entry', entry)) : this.#store.claims('dream', id))
+      const lost = new Set(piecesOf(this.#saidIn(...ids)))
       const { stay, kept } = settle(this.#store, now, only ? { wrong: { ids, reason: reason.trim() } } : { undone: ids })
       if (!only) {
         this.#store.remove([...ids.filter((entry) => !stay.includes(entry)), ...(stay.length > 0 ? [] : [id])], taskKey)
@@ -744,7 +759,8 @@ export class Memory {
       missing.push(...deletedOf(this.#store, kept.flatMap((entry) => this.#store.claims('entry', entry))).filter((entry) => !ids.includes(entry)))
       const [away, left] = [missing, told].map((all) => [...new Set(all)].sort((a, b) => a - b)) as [number[], number[]]
       // one that had stayed with a name nobody says, for what it alone told, goes once it tells that no more
-      this.#forget(taskKey, [], now)
+      this.#letGo(taskKey, lost, new Set(), now)
+      this.#store.tidy()
       return { whole: away.length === 0 && left.length === 0, missing: away, kept: left }
     })
   }
@@ -753,27 +769,46 @@ export class Memory {
    * The names in each finding that none of the entries says which it cites: one, say, that a dream put for "she". It had `heard` those that it had read in another of these
    * entries, or all of them where these are not `asRead`; the others are its `own`. What an earlier dream wrote says what people had said of whom that was made, and what
    * it had heard itself is only heard from it. `doubtful` are those that none of all these entries says: whether anybody does has to be seen.
+   *
+   * A word that it writes small, like borrows, it may have from borrowed in what it cites. A name with another ending, like the Millers, it had from whoever says Miller, and that is noted.
    */
   #hearing(found: DreamFinding[], nodes: Map<number, Node>, asRead: boolean): Map<DreamFinding, Record<'heard' | 'own' | 'doubtful', string[]>> {
-    /** Whose words an entry has: its own, or of one a dream wrote those of whom that was made, by what tells them now where they are gone. */
-    const whose = new Map([...nodes].map(([id, { metadata }]) => {
-      const held = listIn(metadata?.['dream.holds']), tellers = this.#store.tellers(held)
-      return [id, metadata?.['dream.id'] === undefined ? [id] : held.flatMap((one) => (tellers.has(one) ? tellers.get(one) ?? [] : [one]))]
-    }))
-    const said = new Map([...new Set([...whose.values()].flat())].map((id) => [id, { words: plainOf(this.#store.wordsOf([id]).join('\n')), unsaid: unsaidIn(this.#store.held(id)?.metadata) }]))
-    const tells = (id: number, name: string) => whose.get(id)!.some((one) => says(said.get(one)!.words, name) && !said.get(one)!.unsaid.includes(name))
+    const known = new Map<number, string[]>(), saidBy = (id: number): string[] => { if (!known.has(id)) known.set(id, this.#saidBy(id)); return known.get(id)! }
+    /** What people had said of whom a dream made an entry. Where the words of one are gone, that is what tells them now, less what this has from others who are there to say it themselves. */
+    const saidByAll = (held: number[]): string[] => {
+      const tellers = this.#store.tellers(held)
+      return held.flatMap((one) => {
+        const teller = tellers.get(one)
+        if (teller === undefined) return tellers.has(one) ? [] : saidBy(one)
+        const others = new Set(listIn(this.#store.held(teller)!.metadata['dream.holds']).filter((other) => !held.includes(other)).flatMap(saidBy))
+        return saidBy(teller).filter((piece) => !others.has(piece))
+      })
+    }
+    const told = new Map([...nodes].map(([id, { metadata }]) => [id, { says: new Set(metadata?.['dream.id'] === undefined ? saidBy(id) : saidByAll(listIn(metadata['dream.holds']))), heard: heardIn(metadata) }])), all = [...told.values()]
+    const inAll = new Set(all.flatMap((e) => [...e.says, ...e.heard])), like = (words: Iterable<string>, name: string) => [...words].filter((word) => isLike(word, name))
     return new Map(found.map((finding) => {
-      const cited = new Set([...finding.from, ...finding.builtOn ?? []]), all = [...nodes.keys()], strange = namesOf(`${finding.text}\n${finding.reason ?? ''}`).filter((name) => !all.some((id) => cited.has(id) && tells(id, name)))
-      const isHeard = (name: string) => !asRead || all.some((id) => tells(id, name) || heardIn(nodes.get(id)!.metadata).includes(name))
-      const heard = strange.filter(isHeard)
-      return [finding, { heard, own: strange.filter((name) => !heard.includes(name)), doubtful: heard.filter((name) => !all.some((id) => tells(id, name))) }]
+      const text = `${finding.text}\n${finding.reason ?? ''}`, cited = [...finding.from, ...finding.builtOn ?? []].flatMap((id) => told.get(id) ?? []), heard = new Set<string>(), own: string[] = []
+      for (const name of namesOf(text)) {
+        const small = isSmall(text, name), from = cited.flatMap((e) => like(e.says, name))
+        if (from.includes(name) || (small && from.length > 0)) continue
+        const others = like(inAll, name), sayers = others.includes(name) ? [name] : asRead && from.length > 0 ? [] : others
+        if (!asRead && !sayers.includes(name) && !(small && sayers.length > 0)) heard.add(name)
+        else if (sayers.length === 0) own.push(name)
+        for (const word of sayers) heard.add(word)
+      }
+      return [finding, { heard: [...heard], own, doubtful: [...heard].filter((name) => !all.some((e) => e.says.has(name))) }]
     }))
   }
 
-  /** What dreams wrote with a name they had read elsewhere, which nobody says any more of all who go on to be there: any name, or one that was said in what is `lost`. */
-  #unheard(taskKey: string, without?: Set<number>, lost?: string): number[] {
-    const hearers = this.#store.hearers(taskKey).filter((h) => !without?.has(h.id))
-    return [...this.#unsaid(taskKey, hearers.map((h) => [h.id, lost === undefined ? h.names : h.names.filter((name) => says(lost, name))]), without)]
+  /** What dreams wrote with a name they had only heard, and that is among the `lost`, each with these names: no other can have lost the last who says it. And `all` of whom this is unsure since before. */
+  #hearersOf(taskKey: string, lost: Set<string>, all = false): [id: number, names: string[]][] {
+    return lost.size === 0 && !all ? [] : this.#store.hearers(taskKey).map(({ id, names, unsure }): [number, string[]] => [id, all && unsure ? names : names.filter((name) => lost.has(name))]).filter(([, names]) => names.length > 0)
+  }
+
+  /** Notes of what a dream wrote that whoever forgets something next has to see whether anybody says its names still, or that this was seen. */
+  #unsure(id: number, is: boolean): void {
+    const { 'dream.unsure': was, ...metadata } = this.#store.held(id)!.metadata
+    if ((was !== undefined) !== is) this.#store.keepMetadata(id, is ? { ...metadata, 'dream.unsure': 'true' } : metadata)
   }
 
   /** Which of these words a dream wrote, so that they are told still or were found wrong. */
@@ -861,48 +896,66 @@ export class Memory {
    * wrote that holds words of any of them. Says how many entries went. What a dream had put away for an entry that goes so comes back. What an
    * entry replaced is an entry of its own, and stays. Where a dream has put another in the place of one that is named by its id, that one alone
    * goes, and nothing is told less for it: its words are still told by the other, which has to be named if they are to go, and then takes them all
-   * along. A name that nobody else says is taken from what a model had said others are about. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` or `scrub` wipes them, and should the process
+   * along. A name that nobody else says is taken from what a model had said others are about, and what a dream wrote with one that it had only heard goes. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` or `scrub` wipes them, and should the process
    * not come to that, the next `close` does.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
-    return this.#store.transaction(() => (what === undefined ? this.#store.forget(taskKey) : this.#forget(taskKey, what, this.#now())))
+    return this.#store.transaction(() => {
+      const count = what === undefined ? this.#store.forget(taskKey) : this.#forget(taskKey, what, this.#now())
+      this.#store.tidy()
+      return count
+    })
   }
 
   #forget(taskKey: string, what: string | number[], now: Date): number {
-    const named = this.#store.named(taskKey, what), byName = Array.isArray(what), { heard, emptied, anew, going, holding } = this.#goingWith(taskKey, named, byName ? what : undefined)
-    if (going.length + emptied.length === 0) return 0
+    const named = this.#store.named(taskKey, what), byName = Array.isArray(what), plan = byName ? goingWith(this.#store, taskKey, what, named) : wholly(named, this.#store.tellingOf(named)), lost = new Set<string>(), put = new Set<string>()
+    if (plan.going.length + plan.emptied.length === 0) return 0
     // who names an entry of a dream does not want it made again, and what it said of others stays
-    const dreamt = named.filter((id) => this.#store.held(id)!.metadata['dream.id'] !== undefined), gone = [...new Set([...(byName ? [] : dreamt), ...holding, ...heard.filter((id) => going.includes(id))])]
-    const lost = plainOf(this.#store.wordsOf([...going, ...emptied]).join('\n'))
-    for (const [about, by] of anew) this.#store.claim({ dream: Number(this.#store.held(by)!.metadata['dream.id']), entry: by, what: 'placed', about, by, at: now })
-    for (const id of gone) this.#store.unread(Number(this.#store.held(id)!.metadata['dream.id']), this.#store.sourcesOf(id))
-    settle(this.#store, now, { gone, deleted: going.filter((id) => !gone.includes(id)), emptied })
-    const count = this.#store.forget(taskKey, going, emptied)
-    this.#dropSubjects(taskKey, lost)
+    const count = this.#delete(taskKey, plan, byName ? [] : named.filter((id) => this.#store.held(id)!.metadata['dream.id'] !== undefined), lost, put, now) + this.#letGo(taskKey, lost, put, now)
+    this.#dropSubjects(taskKey, new Set([...lost, ...put]))
     return count
   }
 
   /**
-   * What goes when somebody has these entries deleted, `asked` for by their ids or not; and with it what a dream wrote with a name it had `heard`, once nobody says that any
-   * more, whoever said it last. One that alone tells what somebody else had said, and was deleted, stays: that is not to be lost for a word.
+   * Deletes what is to go, those of a dream that are `unmade` as if they had never been, and adds the words of all that to what is `lost`; and of what goes for being told by another in its
+   * place what that does not say, to what is `put` away. Says how many entries went.
    */
-  #goingWith(taskKey: string, named: number[], asked: number[] | undefined) {
-    const held = (id: number) => this.#store.held(id)
-    const planned = (heard: number[]) => { const all = [...new Set([...named, ...heard])]; return { heard, ...(asked ? goingWith(this.#store, taskKey, asked, all) : wholly(all, this.#store.tellingOf(all))) } }
-    /** How much of what people had said would be told by nothing, were these gone: of what was deleted, that in whose place one of them stands. */
-    const lostWith = (ids: number[]): number => {
-      const { going } = goingWith(this.#store, taskKey, [], ids), tellers = this.#store.tellers(going)
-      return going.filter((id) => held(id)?.metadata['dream.id'] === undefined && (!held(id)?.gone || going.includes(tellers.get(id) ?? -1))).length
+  #delete(taskKey: string, { going, emptied, anew, holding }: ReturnType<typeof goingWith>, unmade: number[], lost: Set<string>, put: Set<string>, now: Date): number {
+    const gone = [...new Set([...unmade.filter((id) => going.includes(id)), ...holding])], words = piecesOf(this.#saidIn(...emptied))
+    for (const piece of piecesOf(this.#saidIn(...going))) lost.add(piece)
+    for (const [about, by] of anew) this.#store.claim({ dream: Number(this.#store.held(by)!.metadata['dream.id']), entry: by, what: 'placed', about, by, at: now })
+    for (const id of gone) this.#store.unread(Number(this.#store.held(id)!.metadata['dream.id']), this.#store.sourcesOf(id))
+    settle(this.#store, now, { gone, deleted: going.filter((id) => !gone.includes(id)), emptied })
+    const count = this.#store.forget(taskKey, going, emptied), told = new Set([...new Set(this.#store.tellers(emptied).values())].flatMap((id) => (id === undefined ? [] : this.#saidBy(id))))
+    for (const piece of words) if (!told.has(piece)) put.add(piece)
+    return count
+  }
+
+  /**
+   * Deletes what dreams wrote with a name they had only heard, once nobody says that any more, whoever said it last. It is asked of names among the `lost` alone, and of those of which
+   * it was noted that this is to be seen. One that alone tells what somebody else had said, and was deleted, stays, for that is not to be lost for a word, and is asked again when
+   * it does so no more. And of what was `put` away it is only noted: who deletes what is told elsewhere is told nothing less for it. Says how many entries went.
+   */
+  #letGo(taskKey: string, lost: Set<string>, put: Set<string>, now: Date): number {
+    const along = (ids: number[]) => goingWith(this.#store, taskKey, [], ids).going
+    /** Whether something people had said would be told by nothing, were these gone, and what holds words of them. */
+    const isAlone = (ids: number[]): boolean => {
+      const going = along(along(ids)), tellers = this.#store.tellers(going), held = (id: number) => this.#store.held(id)
+      return going.some((id) => held(id)?.metadata['dream.id'] === undefined && (!held(id)?.gone || going.includes(tellers.get(id) ?? -1)))
     }
-    for (let plan = planned([]); ;) {
-      const { length } = plan.heard
+    for (let count = 0, fresh = lost; ;) {
+      const asked = this.#hearersOf(taskKey, fresh, true), alone = new Set(asked.map(([id]) => id).filter((id) => isAlone([id])))
+      const unsaid = [...this.#unsaid(taskKey, asked.filter(([id]) => !alone.has(id)))], going = isAlone(unsaid) ? [] : unsaid
       // one after the other, for two may tell the same, and then the second is the only one
-      for (const id of this.#unheard(taskKey, new Set(plan.going))) {
-        if (plan.going.includes(id) || plan.heard.includes(id)) continue
-        const next = planned([...plan.heard, id])
-        if (lostWith(next.going) === lostWith(plan.going)) plan = next
+      if (going.length < unsaid.length) for (const id of unsaid) if (!isAlone([...going, id])) going.push(id)
+      for (const [id] of asked) if (!going.includes(id)) this.#unsure(id, alone.has(id) || unsaid.includes(id))
+      if (going.length === 0) {
+        for (const [id] of this.#hearersOf(taskKey, put)) this.#unsure(id, true)
+        return count
       }
-      if (plan.heard.length === length) return plan
+      fresh = new Set()
+      count += this.#delete(taskKey, goingWith(this.#store, taskKey, [], going), going, fresh, put, now)
+      for (const piece of fresh) lost.add(piece)
     }
   }
 
@@ -920,7 +973,9 @@ export class Memory {
       // what a dream had put in the place of others takes none with it that were not to go
       const dreamt = faded.filter((id) => this.#store.held(id)!.metadata['dream.id'] !== undefined)
       if (dreamt.length > 0) settle(this.#store, now, { deleted: dreamt })
+      const lost = new Set(piecesOf(this.#saidIn(...faded)))
       this.#store.remove(faded, taskKey)
+      for (const [id] of this.#hearersOf(taskKey, lost)) this.#unsure(id, true)
       return faded.length
     })
   }
@@ -971,7 +1026,7 @@ export class Memory {
       const reached: Neighbour[] = [], passed = new Map<number, number>()
       // what is not to be shown is passed through, and what lies behind it is reached all the same
       for (let at = frontier, further = 0; at.length > 0 && further <= mostPassed; further++) {
-        const next = this.#step(at, node.taskKey, way, defaultLimit, { kinds, shows: options.where && ((n) => wanted(n) && !seen.has(n.id)) }).filter((n) => !seen.has(n.id) && seen.add(n.id))
+        const next = this.#step(at, node.taskKey, way, defaultLimit, { kinds, counts: (n) => held(n) && (!options.where || (wanted(n) && !seen.has(n.id))) }).filter((n) => !seen.has(n.id) && seen.add(n.id))
         for (const n of next.filter(wanted)) reached.push(n), passed.set(n.id, further)
         at = next.filter((n) => !wanted(n)).map((n) => n.id)
       }
@@ -1092,7 +1147,7 @@ export class Memory {
     if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope, sight, wanted) })
     if (vector) channels.push({ by: 'meaning', seeds: this.#alike(vector, taskKey, scope, ranking.nearest ?? Math.min(nearestToQuery, wanted), kind, sight) })
     const share = query.query && pairsIn(query.query).length > 0 ? leastShare : 0
-    return this.#follow(channels, (seeds) => seeds.filter(reads), share, taskKey, way, wanted, now, shows)
+    return this.#follow(channels, reads, share, taskKey, way, wanted, now, shows !== undefined)
   }
 
   /**
@@ -1182,11 +1237,11 @@ export class Memory {
   }
 
   /** The seeds, with their places in each channel among those the reading admits, and what the way brings from them. */
-  #follow(channels: Channel[], read: (seeds: Seed[]) => Seed[], share: number, taskKey: string, way: Way, wanted: number, now: Date, shows: ((node: Node) => boolean) | undefined): Found[] {
+  #follow(channels: Channel[], reads: (node: Node) => boolean, share: number, taskKey: string, way: Way, wanted: number, now: Date, isNarrow: boolean): Found[] {
     const found = new Map<number, Found>()
     for (const { by, seeds } of channels) {
       for (const s of seeds) if (!found.has(s.id)) found.set(s.id, this.#foundOf(s, 0, s.relevance, now))
-      const own = read(seeds), least = share * own.reduce((most, s) => Math.max(most, s.wordWeight ?? 0), 0)
+      const own = seeds.filter(reads), least = share * own.reduce((most, s) => Math.max(most, s.wordWeight ?? 0), 0)
       const matched = own.filter((s) => s.matched && (s.wordWeight ?? least) >= least)
       const places = placesOf(matched.map((s) => -s.relevance))
       // a channel that finds all of them alike has no opinion of their order
@@ -1194,7 +1249,7 @@ export class Memory {
     }
     let frontier = [...found.keys()]
     for (let hop = 1; hop <= way.recallHops && frontier.length > 0; hop++) {
-      const reached = this.#step(frontier, taskKey, way, wanted, { shows: shows && ((n) => shows(n) && !found.has(n.id)) })
+      const reached = this.#step(frontier, taskKey, way, wanted, { counts: (n) => reads(n) && !(isNarrow && found.has(n.id)) })
       frontier = []
       for (const next of reached) {
         // what a dream made is found by what it says, and stands for its own words alone
@@ -1211,13 +1266,13 @@ export class Memory {
     return { id: node.id, node, hop, relevance, places: [], retrievability: this.#remembered(node, now), weight: 1 }
   }
 
-  /** What the entries are tied to, the ties that still weigh most first: so many in all, or of each kind. What is not to be shown is no part of that number. */
-  #step(from: number[], taskKey: string, way: Way, limit: number, { kinds, shows }: { kinds?: string[]; shows?: (node: Neighbour) => boolean } = {}): Neighbour[] {
+  /** What the entries are tied to, the ties that still weigh most first: so many in all, or of each kind. What is over, or not to be shown, comes along and does not count. */
+  #step(from: number[], taskKey: string, way: Way, limit: number, { kinds, counts }: { kinds?: string[]; counts: (node: Neighbour) => boolean }): Neighbour[] {
     const groupsOf = (all: Neighbour[]) => (way.together ? [all] : [...Map.groupBy(all, (n) => n.tie).values()])
     for (let few = limit; ; few *= 4) {
       const found = this.#store.neighbours(from, taskKey, { kinds, without: kinds ? [] : way.without, perKind: few, total: way.together ? few : few * 8 })
-      if (shows && groupsOf(found).some((group) => group.length >= few && group.filter(shows).length < limit)) continue
-      const left = new Map<string, number>(), isOne = (n: Neighbour) => { const key = way.together ? '' : n.tie, place = left.get(key) ?? 0; return !shows?.(n) || (left.set(key, place + 1), place < limit) }
+      if (groupsOf(found).some((group) => group.length >= few && group.filter(counts).length < limit)) continue
+      const left = new Map<string, number>(), isOne = (n: Neighbour) => { const key = way.together ? '' : n.tie, place = left.get(key) ?? 0; return !counts(n) || (left.set(key, place + 1), place < limit) }
       return (few === limit ? found : found.filter(isOne)).sort((a, b) => faded(b.weight, b.tieAge) - faded(a.weight, a.tieAge) || b.id - a.id)
     }
   }
@@ -1285,31 +1340,31 @@ export class Memory {
   #stillSaid(taskKey: string, subjects: string[], { recent, known }: Asked): string[] {
     const there = new Set(this.#store.some(recent.map((n) => n.id)).map((n) => n.id)), inUse = new Set(this.#store.subjectsOf(taskKey, known))
     const lost = [...recent.filter((n) => !there.has(n.id)).map((n) => n.content), ...known.filter((s) => !inUse.has(s))]
-    const unsaid = lost.length === 0 ? [] : this.#unsaidOf(taskKey, subjects, plainOf(lost.join('\n')))
+    const unsaid = this.#unsaidOf(taskKey, subjects, new Set(piecesOf(lost.join('\n'))))
     return subjects.filter((s) => !unsaid.includes(s))
   }
 
-  /** Nothing is about a name any more that was said in what is `lost`, and by nobody else. */
-  #dropSubjects(taskKey: string, lost: string): void {
-    this.#store.dropSubjects(taskKey, this.#unsaidOf(taskKey, this.#store.subjectsOf(taskKey), lost))
+  /** Nothing is about a name any more that is among the `lost`, and that nobody else says. */
+  #dropSubjects(taskKey: string, lost: Set<string>): void {
+    if (lost.size > 0) this.#store.dropSubjects(taskKey, this.#unsaidOf(taskKey, this.#store.subjectsOf(taskKey), lost))
   }
 
-  /** Those of these subjects that say a word of what is `lost`, which nobody says any more. */
-  #unsaidOf(taskKey: string, subjects: string[], lost: string): string[] {
-    return [...this.#unsaid(taskKey, subjects.map((s) => [s, piecesOf(s).filter((piece) => says(lost, piece))]))]
+  /** Those of these subjects with a word among the `lost` that nobody says any more. */
+  #unsaidOf(taskKey: string, subjects: string[], lost: Set<string>): string[] {
+    return lost.size === 0 ? [] : [...this.#unsaid(taskKey, subjects.map((s) => [s, piecesOf(s).filter((piece) => lost.has(piece))]))]
   }
 
   /**
-   * Whoever has a word that nobody says of all who go on to be there: a name, a pair of characters. What a model or a dream took up from others is no witness to it. This
-   * alone tells whether a word is still somebody's, for all that has to go with whoever said it last.
+   * Whoever has a word that nobody says of all who are there: a name, a pair of characters. That very word it has to be, with no other ending. What a model or a dream took up from
+   * others is no witness to it. This alone tells whether a word is still somebody's, for all that has to go with whoever said it last.
    */
-  #unsaid<T>(taskKey: string, had: [T, string[]][], without?: Set<number>): Set<T> {
+  #unsaid<T>(taskKey: string, had: [T, string[]][]): Set<T> {
     const owners = new Map<string, T[]>()
     for (const [owner, words] of had) for (const word of words) owners.set(word, [...(owners.get(word) ?? []), owner])
-    if (owners.size > 0) for (const { id, words, unsaid } of this.#store.saidIn(taskKey)) {
-      if (without?.has(id)) continue
+    if (owners.size > 0) for (const { words, unsaid } of this.#store.saidIn(taskKey)) {
       const plain = plainOf(words)
-      for (const word of owners.keys()) if (!unsaid.includes(word) && says(plain, word)) owners.delete(word)
+      // few have any of them at all, and only these are looked at word by word
+      if ([...owners.keys()].some((word) => plain.includes(word))) for (const word of piecesOf(plain)) if (!unsaid.includes(word)) owners.delete(word)
       if (owners.size === 0) break
     }
     return new Set([...owners.values()].flat())
@@ -1377,6 +1432,9 @@ function pageOf(own: Hit[], cues: Hit[], few: number): Hit[] {
   }
   return [...found.values()].sort((a, b) => Number(b.matched) - Number(a.matched) || Number(b.exact) - Number(a.exact) || b.wordWeight - a.wordWeight)
 }
+
+/** The other words an entry is to be found by, each once. */
+const wordingsOf = (foundBy: string[]): string[] => [...new Set(foundBy.map((w) => w.trim()).filter(Boolean))]
 
 /** What is stated has to say something. */
 function notBlank<K extends string>(stated: Partial<Record<K, string>>, names: K[]): void {
