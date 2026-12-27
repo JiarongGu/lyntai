@@ -10,9 +10,8 @@ type Metadata = Record<string, string>
 
 /** Keys of ours; those of the samples begin with `moment.`. */
 const ours = /^(?:said|moment|from|dream)\./
-/** A key of the application's that might be taken for one we write, or for one that was set apart from these before. */
-const alike = /^(?:yours\.)*(?:said|from|dream)\./
-const statements = ['by', 'at', 'source', 'story', 'note', 'anew'].map((name) => `said.${name}`)
+/** A key of the application's that might be taken for one we write or a sample wrote, or for one that was set apart from these before. */
+const alike = /^(?:yours\.)*(?:said|moment|from|dream)\./
 
 /** The name under which a key of the application's is kept: whatever it is called, it is never one of ours. */
 export const keptAs = (key: string): string => (alike.test(key) ? `yours.${key}` : key)
@@ -20,13 +19,14 @@ const calledBefore = (key: string): string => (key.startsWith('yours.') && alike
 
 /**
  * The metadata of an entry as the file has it. Earlier versions kept every key as it was given: so what looks like a note of ours is one only where it can be,
- * and what a dream notes only where a dream `wrote` the entry, which the file knows apart from this. All else is the application's.
+ * and what a dream notes only where a dream `wrote` the entry, which the file knows apart from this. All else is the application's, and beside such a one a key
+ * that looks as if it had been set apart is as it was given too.
  */
 export function metadataIn(text: string | null, wrote: boolean): Metadata | undefined {
   if (!text) return undefined
   const all = JSON.parse(text) as Metadata
-  const isStray = (key: string) => (key.startsWith('dream.') ? !wrote : key.startsWith('from.') ? key !== 'from.over' || overNoted(all[key]) === undefined : key.startsWith('said.') && !statements.includes(key))
-  return Object.keys(all).some(isStray) ? Object.fromEntries(Object.entries(all).map(([key, value]) => [isStray(key) ? keptAs(key) : key, value])) : all
+  const isStray = (key: string) => (key.startsWith('dream.') ? !wrote : key.startsWith('from.') ? key !== 'from.over' || overNoted(all[key]) === undefined : key.startsWith('said.') && !(statements as readonly string[]).includes(key.slice(5)))
+  return Object.keys(all).some(isStray) ? Object.fromEntries(Object.entries(all).map(([key, value]) => [isStray(key) || key.startsWith('yours.') ? keptAs(key) : key, value])) : all
 }
 
 export interface Said {
@@ -71,69 +71,93 @@ export function theirsIn(metadata: Metadata | undefined): Metadata | undefined {
 
 interface Stated { scope: string; kind?: string; metadata?: Metadata }
 
-/** What these entries all say alike of where they belong, for one that is to stand for them; and when they were said, which is when the last of them was. */
+/** What these entries all say alike of where they belong, for one that is to stand for them. */
 export function commonOf(nodes: Stated[]) {
   const said = nodes.map((n) => saidIn(n.metadata)), same = <T>(values: T[]): T | undefined => (values.every((v) => v === values[0]) ? values[0] : undefined)
-  const at = said.every((s) => s.at) ? new Date(Math.max(...said.map((s) => s.at!.getTime()))) : undefined
-  return { scope: nodes[0]!.scope, kind: same(nodes.map((n) => n.kind)), at, by: same(said.map((s) => s.by)), story: same(said.map((s) => s.story)) }
+  return { scope: nodes[0]!.scope, kind: same(nodes.map((n) => n.kind)), by: same(said.map((s) => s.by)), story: same(said.map((s) => s.story)) }
 }
 
 /**
- * What else an entry has to state that stands in the place of these. A source and a note are about the words they were given with, and none of
- * them about the whole, unless all give the same: else each is told in `parts` as what that one said. A key of the application's stands on the
- * whole where one has it and no other says otherwise, for it may be a mark that has to go on counting; the parts tell whose it was.
+ * All that an entry said beside its words, as that keeps it which stands in its place. What the whole says follows from these, and is worked out anew when one of them is
+ * said otherwise. One that was told by an entry which stands there in its turn is `under` that.
  */
-export function statedBy(nodes: (Stated & { id: number })[]): { said: Pick<MemoryWrite, 'source' | 'note' | 'metadata'>; more: Metadata } {
-  const said = nodes.map((n) => saidIn(n.metadata)), theirs = nodes.map((n) => theirsIn(n.metadata) ?? {})
-  const every = (values: (string | undefined)[]) => (new Set(values).size === 1 ? values[0] : undefined)
-  const source = every(said.map((s) => s.source)), note = every(said.map((s) => s.note)), keys = [...new Set(theirs.flatMap(Object.keys))]
-  const metadata = Object.fromEntries(keys.flatMap((key) => { const given = [...new Set(theirs.flatMap((t) => t[key] ?? []))]; return given.length === 1 ? [[key, given[0]!]] : [] }))
-  const parts = nodes.flatMap((n, i): Part[] => {
-    const { at, source: from, note: with_ } = said[i]!, own = Object.fromEntries(Object.entries(theirs[i]!).filter(([key]) => theirs.some((t) => t[key] !== theirs[i]![key])))
-    const part = { ...(from !== source ? { source: from } : {}), ...(with_ !== note ? { note: with_ } : {}), ...(Object.keys(own).length > 0 ? { metadata: own } : {}) }
-    return [...partsIn(n.metadata) ?? [], ...(Object.keys(part).length > 0 ? [{ id: n.id, ...(at ? { at } : {}), ...part }] : [])]
-  })
-  return { said: { source, note, metadata }, more: parts.length > 0 ? { 'dream.parts': JSON.stringify(parts) } : {} }
-}
+export interface Kept extends Part { days: string[]; foundBy: string[]; under?: number }
+
+export const keptOf = ({ id, metadata }: { id: number; metadata?: Metadata }, days: string[], foundBy: string[]): Kept => ({ id, ...saidIn(metadata), metadata: theirsIn(metadata), days, foundBy })
+
+/** What those had said beside their words in whose place an entry stands. Earlier versions kept only what was not said of the whole as well. */
+export const partsIn = (metadata: Metadata = {}): Kept[] =>
+  (metadata['dream.parts'] ? JSON.parse(metadata['dream.parts']) as Kept[] : []).map((p) => ({ ...(p.days ? {} : { ...saidIn(metadata), days: [], foundBy: [] }), ...p, ...(p.at ? { at: new Date(p.at) } : {}) }))
+
+const statements = ['by', 'at', 'source', 'story', 'note'] as const
+/** Keys of the application's that tell where something stands and when it was said, if only the application goes by them. */
+const readAsSaid = ['source', 'at', 'story', 'thread']
 
 /**
- * The metadata of what stands in the place of an entry, and of these `others`, once that has been said more of: its part is told anew, and a key that no other has goes
- * for the whole. If it was somebody else who had said it, the whole is nobody's, and the parts tell who said which.
+ * What an entry says that stands in the place of these, or the one that some of them are `under`. What was given with some words is about these alone, and nothing of it about the
+ * whole, unless all give the same: a source, a note, who said it. A key of the application's stands on the whole where one has it and no other says otherwise, for it may be
+ * a mark that has to go on counting.
  */
-export function partAnew(whole: Metadata, node: Stated & { id: number }, others: number[]): Metadata {
-  const said = saidIn(node.metadata), common = saidIn(whole), theirs = Object.entries(theirsIn(node.metadata) ?? {}), all = theirsIn(whole) ?? {}
-  const parts = new Map((partsIn(whole) ?? []).map((p) => [p.id, p])), had = parts.get(node.id), beside = [...parts.values()].filter((p) => p !== had)
-  const isSplit = common.by === undefined ? beside.some((p) => p.by !== undefined) || (said.by !== undefined && had?.by !== undefined) : said.by !== common.by
-  const added = theirs.filter(([key]) => all[key] === undefined && beside.every((p) => p.metadata?.[key] === undefined))
-  const own = theirs.filter((one) => added.includes(one) || all[one[0]] !== one[1] || had?.metadata?.[one[0]] !== undefined)
-  const part = {
-    ...(isSplit && said.by !== undefined ? { by: said.by } : {}), ...(said.source !== undefined && said.source !== common.source ? { source: said.source } : {}),
-    ...(said.note !== undefined && said.note !== common.note ? { note: said.note } : {}), ...(own.length > 0 ? { metadata: Object.fromEntries(own) } : {}),
-  }
-  parts.set(node.id, { id: node.id, ...(said.at ? { at: said.at } : {}), ...part })
-  if (Object.keys(part).length === 0) parts.delete(node.id)
-  if (isSplit && common.by !== undefined) for (const id of others) if (id !== node.id && parts.get(id)?.by === undefined) parts.set(id, { ...parts.get(id), id, by: common.by })
-  const { 'dream.parts': _, 'said.by': by, ...rest } = whole
+export function wholeOf(parts: Kept[], under?: number): Omit<Kept, 'id' | 'under'> {
+  const below = (id?: number): Kept[] => parts.filter((p) => p.under === id).flatMap((p) => [...below(p.id), p]), own = parts.filter((p) => p.under === under), all = below(under)
+  const alike = (name: 'by' | 'source' | 'story' | 'note') => (own.every((p) => p[name] === own[0]![name]) && all.every((p) => p[name] === undefined || p[name] === own[0]![name]) ? own[0]?.[name] : undefined)
+  const metadata = Object.fromEntries([...new Set(own.flatMap((p) => Object.keys(p.metadata ?? {})))].flatMap((key) => {
+    const given = [...new Set(own.flatMap(({ metadata = {} }) => (metadata[key] === undefined && !readAsSaid.includes(key) ? [] : [metadata[key]])))]
+    return given.length === 1 && given[0] !== undefined ? [[key, given[0]]] : []
+  }))
   return {
-    ...rest, ...(by !== undefined && !isSplit ? { 'said.by': by } : {}), ...Object.fromEntries(added.map(([key, value]) => [keptAs(key), value])),
-    ...(parts.size > 0 ? { 'dream.parts': JSON.stringify([...parts.values()]) } : {}),
+    by: alike('by'), at: own.length > 0 && own.every((p) => p.at) ? new Date(Math.max(...own.map((p) => p.at!.getTime()))) : undefined, source: alike('source'), story: alike('story'), note: alike('note'),
+    metadata, days: [...new Set(own.flatMap((p) => p.days))].sort(), foundBy: [...new Set(own.flatMap((p) => p.foundBy))],
   }
 }
 
-/**
- * That it was said by another, at another time or in another story than it had been put down: after which entry somebody corrected that, and when. What a dream
- * wrote before then goes by what it had read.
- */
-export const anewIn = (metadata: Metadata | undefined): { after: number; at: string } | undefined => (metadata?.['said.anew'] ? JSON.parse(metadata['said.anew']) : undefined)
+/** What an entry says whose parts are said otherwise, or are others: what followed from what they `were` follows from what they `are`, and what somebody has said of the whole itself stands. */
+export function restated(whole: Kept, were: ReturnType<typeof wholeOf>, are: ReturnType<typeof wholeOf>): Kept {
+  const since = (name: 'days' | 'foundBy') => [...new Set([...whole[name].filter((one) => !were[name].includes(one) || are[name].includes(one)), ...are[name]])]
+  const theirs = [...new Set([whole, are].flatMap((all) => Object.keys(all.metadata ?? {})))].map((key) => [key, (whole.metadata?.[key] === were.metadata![key] ? are : whole).metadata?.[key]]).filter(([, value]) => value !== undefined)
+  return {
+    ...whole, ...Object.fromEntries(statements.map((name) => [name, (whole[name]?.valueOf() === were[name]?.valueOf() ? are : whole)[name]])), metadata: Object.fromEntries(theirs), days: since('days').sort(), foundBy: since('foundBy'),
+  }
+}
 
-/** What those had said beside their words in whose place an entry stands. */
-export const partsIn = (metadata: Metadata = {}): Part[] | undefined =>
-  metadata['dream.parts'] ? (JSON.parse(metadata['dream.parts']) as Part[]).map((p) => (p.at ? { ...p, at: new Date(p.at) } : p)) : undefined
+/** The metadata of an entry that says this beside its words, with what is noted there of the dream that wrote it. */
+export const metadataFor = (said: ReturnType<typeof wholeOf>, noted: Metadata = {}): Metadata =>
+  ({ ...Object.fromEntries(Object.entries(noted).filter(([key]) => /^(?:dream|from)\./.test(key))), ...metadataOf(said) })
+
+/** Of what each part had said that which is not said of the whole, or not by all: for whoever reads that. */
+export function partsTold(metadata: Metadata | undefined): Part[] | undefined {
+  const parts = partsIn(metadata), whole = saidIn(metadata), theirs = theirsIn(metadata) ?? {}
+  const told = parts.flatMap((p) => {
+    const own = Object.entries(p.metadata ?? {}).filter(([key, value]) => theirs[key] !== value || parts.some((other) => other.metadata?.[key] !== value))
+    const said = statements.filter((name) => p[name] !== undefined && p[name].valueOf() !== whole[name]?.valueOf()).map((name) => [name, p[name]])
+    return said.length + own.length > 0 ? [{ id: p.id, ...Object.fromEntries(said), ...(own.length > 0 ? { metadata: Object.fromEntries(own) } : {}) }] : []
+  })
+  return told.length > 0 ? told : undefined
+}
 
 /** All that was said beside the words of an entry, and why a dream wrote it: not the names under which this is kept, for nobody said those. */
 export function wordsBeside(metadata: Metadata | undefined): string {
-  const { by, source, story, note } = saidIn(metadata), theirs = (all: Metadata | undefined) => Object.entries(all ?? {}).flat()
-  return [by, source, story, note, metadata?.['dream.reason'], ...theirs(theirsIn(metadata)), ...(partsIn(metadata) ?? []).flatMap((p) => [p.by, p.source, p.note, ...theirs(p.metadata)])].filter(Boolean).join('\n')
+  const theirs = (all: Metadata | undefined) => Object.entries(all ?? {}).flat()
+  return [metadata?.['dream.reason'], ...[{ ...saidIn(metadata), metadata: theirsIn(metadata) }, ...partsIn(metadata)].flatMap((p) => [p.by, p.source, p.story, p.note, ...theirs(p.metadata)])].filter(Boolean).join('\n')
+}
+
+const namesIn = (text: string | undefined): string[] => (text ? (JSON.parse(text) as unknown[]).filter((name) => typeof name === 'string') : [])
+/** The names that a dream wrote, which it had read in an entry it does not cite. */
+export const heardIn = (metadata: Metadata | undefined): string[] => namesIn(metadata?.['dream.heard'])
+/** All names in what a dream wrote that nobody says of whom it was made, be they heard or the dream's own. It is no witness to them, though it may be all that is left of others. */
+export const unsaidIn = (metadata: Metadata | undefined): string[] => [...heardIn(metadata), ...namesIn(metadata?.['dream.own'])]
+
+/**
+ * Which version of an entry this is: what a dream is told of it beside its words, which never change. Part by part, so that it can be seen whether what was told is
+ * said otherwise by now; where only more is said, what was made of it stands.
+ */
+export const versionOf = ({ metadata, written }: { metadata?: Metadata; written: Date }): string => {
+  const { by, at = written, story, note } = saidIn(metadata)
+  return [by, at.toISOString(), story, note].map((part) => (part === undefined ? '' : sha256(part).slice(0, 12))).join('/')
+}
+export function isOtherwise(was: string, is: string): boolean {
+  const parts = is.split('/')
+  return was.split('/').some((part, i) => part !== '' && part !== parts[i])
 }
 
 /** Whether an entry that says no more than this can be found wherever that one is, and tells whose it was. */

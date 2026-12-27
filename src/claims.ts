@@ -8,7 +8,7 @@
 // it is still known whose words an entry holds, and when it is all that is left of some.
 
 import { isDeepStrictEqual } from 'node:util'
-import { anewIn, isDreamt, listIn, overIn } from './notes.ts'
+import { isDreamt, listIn, overIn } from './notes.ts'
 import { timeOf, timeText, type Held, type Store } from './store.ts'
 import type { Validity } from './types.ts'
 
@@ -42,6 +42,11 @@ export interface Change {
   struck?: Claim[]
   /** Entries of dreams that were found wrong, and why. They stay as history, and say no more of others. */
   wrong?: { ids: number[]; reason: string }
+  /**
+   * Entries of dreams, whatever they say, that go by what is said otherwise now, each with the one of which it is. They count no more, nor does what they say of others, and
+   * what they were made of is read again: also if that should be said once more as it was.
+   */
+  outdated?: Map<number, number>
   /** Entries of dreams that are to be as if they had never been. Whoever asks deletes them afterwards. */
   gone?: number[]
   /** The same, but for those that alone tell something that was deleted: these stay, without the ground they stood on. */
@@ -196,8 +201,8 @@ function touchedBy({ held, about, madeBy, correcting, resting, bases }: Book, fa
 /** Whether a claim says anything still, if these entries of dreams stand; `asked` gathers those it goes by. */
 type Says = (claim: Claim, stands: (entry: number) => boolean, asked?: Set<number>) => boolean
 
-/** Works out which of the entries that a change touches are sound, by what they were made of, once some have `fallen`. */
-function standingOf(book: Book, touched: number[], fallen: Set<number>, says: Says, time: string) {
+/** Works out which of the entries that a change touches are sound, by what they were made of, once some have `fallen` and some are `outdated`, each for a reason. */
+function standingOf(book: Book, touched: number[], fallen: Set<number>, outdated: Map<number, Reason>, says: Says, time: string) {
   const { held, about, sources, bases, wordOn, out, saying, beneath, originals } = book, may = new Set(touched)
   const byWord = ({ by, at, end }: Word): Reason => ({ at: (at ?? end)!, after: by, instead: by === undefined ? [] : [by] })
   /**
@@ -205,9 +210,7 @@ function standingOf(book: Book, touched: number[], fallen: Set<number>, says: Sa
    * say does where it is news to that one, and does not come from it; `asked` gathers the entries of dreams that say so.
    */
   function reasons(id: number, seenFrom: number, stands: (entry: number) => boolean, asked?: Set<number>): Reason[] {
-    const known = overIn(held(seenFrom)?.metadata)[id], word = wordOn(id), anew = anewIn(held(id)?.metadata)
-    // that it was said by another, or at another time, than was put down when that one was written of it
-    if (anew && seenFrom <= anew.after) return [{ at: anew.at, after: anew.after, instead: [id] }]
+    const known = overIn(held(seenFrom)?.metadata)[id], word = wordOn(id)
     if (known === null) return []
     return [...(word && (known === undefined || known !== word.by) ? [byWord(word)] : []), ...about(id).flatMap((c) => {
       const said = c.by === seenFrom ? undefined : saying(c)
@@ -225,7 +228,8 @@ function standingOf(book: Book, touched: number[], fallen: Set<number>, says: Sa
   const why = (id: number, stands: (entry: number) => boolean, asked?: Set<number>): Reason[] => {
     const { kind, metadata } = held(id)!, rests = metadata['dream.what'] !== 'entry' ? [] : isDreamt(kind) ? bases(id) : sources(id)
     // one that is said to hold only from some later time on does not yet, whenever that was said
-    return rests.flatMap((base) => [...reasons(base, id, stands, asked), ...((held(base)?.validFrom ?? '') > time ? [{ at: time, instead: [base] }] : [])])
+    return [...(outdated.has(id) ? [outdated.get(id)!] : []),
+      ...rests.flatMap((base) => [...reasons(base, id, stands, asked), ...((held(base)?.validFrom ?? '') > time ? [{ at: time, instead: [base] }] : [])])]
   }
 
   const among = (those: Set<number>) => (id: number): boolean => (may.has(id) ? those.has(id) : !out(id))
@@ -265,14 +269,14 @@ function standingOf(book: Book, touched: number[], fallen: Set<number>, says: Sa
  * Works out anew what follows from a change, and writes it. Gives those of the `undone` that stay, and which entries besides are `kept` from now on, or
  * for a new reason: told though what they stood on is not, for they alone tell something that was deleted.
  */
-export function settle(store: Store, now: Date, { over = [], placed = [], struck = [], wrong = { ids: [], reason: '' }, gone = [], undone = [], deleted = [], emptied = [] }: Change): { stay: number[]; kept: number[] } {
+export function settle(store: Store, now: Date, { over = [], placed = [], struck = [], wrong = { ids: [], reason: '' }, outdated = new Map(), gone = [], undone = [], deleted = [], emptied = [] }: Change): { stay: number[]; kept: number[] } {
   const book = bookOf(store), { held, about, madeBy, sources, bases, wordOn, out, saying, originals } = book
-  const time = timeText(now)!, last = store.last(), empty = new Set(emptied), fallen = new Set([...wrong.ids, ...gone, ...undone])
+  const time = timeText(now)!, last = store.last(), empty = new Set(emptied), fallen = new Set([...wrong.ids, ...gone, ...undone]), dated = new Map([...outdated].map(([id, by]): [number, Reason] => [id, { at: time, after: last, instead: [by] }]))
   const all = (id: number) => (['about', 'entry', 'successor'] as const).flatMap((which) => store.claims(which, id))
   // Of what was never there nothing is said, nor does it stand in the place of anything. Where a note is deleted, what it said goes with what that spoke for.
   const strikes = new Map([...struck, ...wrong.ids.flatMap(madeBy), ...gone.flatMap(all), ...[...fallen].flatMap((id) => store.claims('successor', id)).filter((c) => !held(c.entry)),
     ...deleted.flatMap(madeBy).filter((c) => c.what === 'linked' || c.what === 'placed')].map((c) => [c.id, c]))
-  const [touched, along] = touchedBy(book, fallen, [...over, ...emptied, ...[...strikes.values(), ...undone.flatMap(madeBy)].map((c) => c.about)], empty)
+  const [touched, along] = touchedBy(book, [...fallen, ...dated.keys()], [...over, ...emptied, ...[...strikes.values(), ...undone.flatMap(madeBy)].map((c) => c.about)], empty)
 
   const away = new Set([...gone, ...deleted])
   /** Whether an entry has its words, and goes on to. */
@@ -310,7 +314,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
     for (const entry of those) asked?.add(entry)
     return those.some(stands)
   }
-  let { sound, why } = standingOf(book, touched, fallen, says, time)
+  let { sound, why } = standingOf(book, touched, fallen, dated, says, time)
   /** The one that tells what is gone: one that is sound if any is, else the first. */
   const teller = (id: number) => { const those = tellers(id); return those.find(([entry]) => sound(entry)) ?? those[0] }
 
@@ -322,7 +326,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
     for (const id of new Set(stay.flatMap(left))) for (let at = teller(id)?.[1]; at; at = tells(at.entry) ? undefined : teller(at.entry)?.[1]) needed.add(at.entry)
     for (const id of stay.filter((id) => !needed.has(id))) away.add(id)
     stay = stay.filter((id) => needed.has(id))
-    if (stay.length < most) ({ sound, why } = standingOf(book, touched, fallen, says, time))
+    if (stay.length < most) ({ sound, why } = standingOf(book, touched, fallen, dated, says, time))
   }
   for (const id of undone) for (const c of stay.includes(id) ? madeBy(id).filter((c) => !isPlaced(c) || tells(c.about)) : all(id)) strikes.set(c.id, c)
 
@@ -347,9 +351,9 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
   // all of it is read before any of it is written
   const said = [...claims, ...deleted.flatMap(madeBy)].filter((c) => c.said === undefined && live(c) && c.what !== 'linked')
     .flatMap((c) => { const word = saying(c); return word ? [[c.id, word] as const] : [] })
-  // those that were built on what has fallen now, through whatever others, are never to be sound again
+  // those that go by what is said otherwise, and those built on what has fallen now, through whatever others, are never to be sound again
   const unbuilt = new Set<number>()
-  for (const id of touched) if (!fallen.has(id) && bases(id).some((base) => fallen.has(base) || unbuilt.has(base))) unbuilt.add(id)
+  for (const id of touched) if (!fallen.has(id) && (dated.has(id) || bases(id).some((base) => fallen.has(base) || unbuilt.has(base)))) unbuilt.add(id)
   const lost = new Set([...fallen, ...touched.filter((id) => !sound(id) && (out(id) === 'for good' || unbuilt.has(id) || bases(id).some((base) => out(base) === 'for good')))])
   const rest = new Map<number, Required<Reason>>(), notes = touched.filter(stays).map(noteOf).filter(([id, metadata]) => !isDeepStrictEqual(metadata, held(id)!.metadata))
   const ends = [...new Set([...along, ...placed, ...touched, ...claims.filter((c) => c.what !== 'linked').map((c) => c.about)])].filter(stays).map(endOf)
@@ -382,7 +386,7 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
    */
   function noteOf(id: number): [number, Record<string, string>] {
     const { metadata: { 'dream.kept': _, ...noted }, validTo } = held(id)!, { 'dream.out': was, 'dream.again': again, ...metadata } = noted
-    const told: Record<string, string> = kept(id) ? { 'dream.kept': 'true' } : {}
+    const told: Record<string, string> = { ...(kept(id) ? { 'dream.kept': 'true' } : {}), ...(outdated.has(id) ? { 'dream.anew': JSON.stringify([...new Set([...listIn(noted['dream.anew']), outdated.get(id)!])]) } : {}) }
     if (sound(id)) return [id, metadata]
     if (was === 'for good') return [id, { ...noted, ...told }]
     const reasons = [...bases(id).flatMap(restOf), ...why(id)]

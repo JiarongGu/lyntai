@@ -699,6 +699,29 @@ test('whatever an application calls its metadata, it is told back as it was, and
   since.close()
 })
 
+test('in a file of an earlier version no key of an application takes the place of another, or keeps the entry from being read', async (t) => {
+  const path = fileIn(t), first = memoryOf(t, {}, path), room = { 'dream.room': 'r' }, both = { 'dream.room': 'apart', 'yours.dream.room': 'other', 'said.anew': 'custom', 'dream.parts': 'none', 'dream.heard': '[' }
+  const [a, b, c, d] = await write(first, 'One. 一号', 'Two. 二号', 'Three. 三号', 'Four. 四号')
+  first.close()
+  const file = new DatabaseSync(path)
+  for (const [id, metadata] of [[a, room], [b, { 'dream.room': 's' }], [c, room], [d, both]] as const) file.prepare('UPDATE lyntai_memory_node SET metadata = ? WHERE id = ?').run(JSON.stringify(metadata), id)
+  file.close()
+  const memory = memoryOf(t, { threadKey: 'dream.room' }, path)
+  assert.deepEqual([(await memory.around(a)).map((i) => i.id), (await memory.expand(d, { lens: 'lookup' })).items[0]?.metadata], [[a, c], both])
+  const next = (await memory.remember({ ...home, content: 'Five. 五号', metadata: room })).id
+  assert.deepEqual([(await memory.around(a)).map((i) => i.id), (await memory.expand(next, { lens: 'wander', kinds: ['follows-in-thread'] })).items.map((i) => i.id)], [[a, c, next], [next, c]])
+  const { entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Four and five. 四号五号', from: [d, next] }]), replace), { 'dream.room': _, ...rest } = both
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: '四号', lens: 'lookup' })).items.map((i) => [i.id, i.metadata]), [[whole, rest]], 'but for what the two had otherwise')
+  memory.close()
+
+  // and what a sample would have written is the application's own where that writes it here
+  const plain = memoryOf(t), names = { 'moment.by': 'nobody', 'moment.felt': 'no note', 'moment.code': '4711' }, { id } = await plain.remember({ ...home, content: 'Six.', metadata: names })
+  const told = async () => { const { by, note, metadata } = (await plain.expand(id, { lens: 'lookup' })).items[0]!; return [by, note, metadata] }
+  assert.deepEqual(await told(), [undefined, undefined, names])
+  await plain.amend(id, { taskKey: 'me', metadata: {} })
+  assert.deepEqual(await told(), [undefined, undefined, undefined])
+})
+
 test('metadata can be taken away again, and what was said of an entry stays', async (t) => {
   const memory = memoryOf(t), told = async (id: number) => { const { metadata, by, revision } = (await memory.expand(id, { lens: 'lookup' })).items[0]!; return [metadata, by, revision] }
   const { id: bare } = await memory.remember({ ...home, content: 'One.', metadata: { private: 'yes' } }), { id } = await memory.remember({ ...home, content: 'Two.', by: 'Mei', metadata: { private: 'yes' } })
@@ -757,7 +780,7 @@ test('told again under its own name by another, it is the same entry, and what a
   await memory.remember(message)
   assert.ok((await texts(memory)).includes('May is in Paris on Monday.'), 'said again, nothing is another')
   assert.equal((await memory.remember({ ...message, by: 'June' })).id, id)
-  assert.deepEqual([await texts(memory), (await memory.expand(whole!)).items[0]?.changed, (await memory.dream({ taskKey: 'me', ask: nothing })).read], [['I am in Paris.', 'It is Monday.'], [id], [id]])
+  assert.deepEqual([await texts(memory), (await memory.expand(whole!)).items[0]?.changed, (await memory.dream({ taskKey: 'me', ask: nothing })).read], [['I am in Paris.', 'It is Monday.'], [id], [id, b]])
 })
 
 test('what is said later of an entry in whose place another stands is told by that one, also once the entry is deleted', async (t) => {
@@ -765,9 +788,12 @@ test('what is said later of an entry in whose place another stands is told by th
   const found = async (query: string) => (await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id)
   const [a, b] = [(await memory.remember({ ...home, content: 'Beans: sow late.', by: 'Mei', note: 'from the blue book' })).id, (await memory.remember({ ...home, content: '豆子要浇水。', by: 'Mei' })).id]
   const { replaced, entries: [whole] } = await memory.acceptDream(dreamt('d', [{ what: 'entry', text: 'Beans: sow late, water. 豆子', from: [a, b] }]), replace)
-  await memory.amend(a, { taskKey: 'me', note: 'from the red book', metadata: { pinned: 'yes' }, foundBy: ['when to sow', '什么时候播种'] })
-  const after = { by: 'Mei', note: undefined, metadata: { pinned: 'yes' }, parts: [{ id: a, note: 'from the red book', metadata: { pinned: 'yes' } }] }
-  assert.deepEqual([await told(whole!), await found('when to sow'), await found('播种')], [after, [whole], [whole]])
+  await memory.amend(a, { taskKey: 'me', metadata: { pinned: 'yes' }, foundBy: ['when to sow', '什么时候播种'] })
+  const said = (note: string) => ({ by: 'Mei', note: undefined, metadata: { pinned: 'yes' }, parts: [{ id: a, note, metadata: { pinned: 'yes' } }] }), after = said('from the red book')
+  assert.deepEqual([await told(whole!), await found('when to sow'), await found('播种')], [said('from the blue book'), [whole], [whole]])
+  // a dream is told of a note, and so what it made goes by it
+  await memory.amend(a, { taskKey: 'me', note: 'from the red book' })
+  assert.deepEqual([await found('when to sow'), await found('要浇水')], [[a], [b]])
   await memory.forget('me', replaced)
   assert.deepEqual([await told(whole!), await found('when to sow'), await found('播种')], [after, [whole], [whole]])
 

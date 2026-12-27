@@ -322,6 +322,47 @@ test('what is not to be shown bars no way, by whatever it was found', async (t) 
   }
 })
 
+test('however many there are that are not to be shown, what is tied to any of them is reached', async (t) => {
+  const seen = (e: { kind?: string }) => e.kind !== 'hidden', like: Embedder = { model: 'like', embed: async (texts) => texts.map((text) => (/orchard|果园|trees|果树/.test(text) ? [1, 0] : /^The/.test(text) ? [0.5, -0.9] : [0, 1])) }
+  for (const [word, sense, answer] of [['orchard', 'trees', 'Towels are dry.'], ['果园', '果树', '毛巾干了。']] as const) {
+    for (const embedder of [undefined, like]) {
+      const memory = memoryOf(t, { embedder, ask: async ({ user }) => JSON.stringify({ subjects: user.includes(`Fact:\n${word}`) ? ['picking'] : [] }) }), first = await memory.remember({ ...home, content: `${word} 1001`, kind: 'hidden' }), found = await memory.remember({ ...home, content: answer }), last = await memory.remember({ ...home, content: 'The end.' })
+      await memory.link(first.id, found.id, { kind: 'clue' })
+      for (let i = 2; i <= 170; i++) await memory.remember({ ...home, content: `${word} ${1000 + i}`, kind: 'hidden' })
+      const { id } = await memory.remember({ ...home, content: 'The start.' }), asked = async (query: string, limit: number) => (await memory.recall({ taskKey: 'me', query, limit, ranking: { nearest: 1 }, where: seen })).items.map((i) => i.id)
+      // by its words and by what it is about, or by its meaning: everything is near to some degree, so there others come before the answer
+      if (embedder) assert.ok((await asked(sense, 10)).includes(found.id), sense)
+      else for (const query of [word, 'picking']) for (const limit of [1, 10]) assert.deepEqual(await asked(query, limit), [found.id], `${query} ${limit}`)
+      // and as many as there may be between one that is opened and what is to be shown
+      await memory.link(id, last.id, { kind: 'next' })
+      for (let i = 0; i < 90; i++) await memory.link(id, last.id + 1 + i, { kind: i % 3 ? 'next' : 'beside' })
+      for (const lens of ['wander', undefined] as const) assert.ok((await memory.expand(id, { lens, where: (e) => e.id === last.id })).items.some((i) => i.id === last.id), lens)
+    }
+  }
+})
+
+test('a word counts for how many hold it that are told, and an entry once however many wordings find it', async (t) => {
+  for (const [line, over, asked] of [['I use Go for services.', 'Go out today', ['Go', 'what is Go?', 'Go 怎么样']], ['王五的猫不吃鱼。', '猫在门外', ['猫', 'What of 猫?', '猫 の']]] as const) {
+    const memory = memoryOf(t, {}), { id } = await memory.remember({ ...home, content: line }), other = await memory.remember({ ...home, content: 'What a day, and a Saturday.' })
+    for (let i = 0; i < 14; i++) await memory.end((await memory.remember({ ...home, content: `${over} ${i}.` })).id, { taskKey: 'me', reason: 'over' })
+    for (const query of asked) assert.ok((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.some((i) => i.id === id), query)
+    // where they are only not to be shown, it is what is left to go by
+    for (let i = 0; i < 14; i++) await memory.remember({ ...home, content: `${over} again ${i}.` })
+    for (const query of asked) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup', where: (e) => e.id === id || (e.id === other.id && !/what/i.test(query)) })).items.map((i) => i.id), [id], query)
+  }
+  const memory = memoryOf(t, {}), { id } = await memory.remember({ ...home, content: 'The answer.', foundBy: ['blueprint for the proposed new development, 蓝图'] })
+  for (let i = 0; i < 20; i++) await memory.end((await memory.remember({ ...home, content: `Old item ${i}.`, foundBy: ['blueprint x 蓝图', 'blueprint y 蓝图', 'blueprint z 蓝图'] })).id, { taskKey: 'me', reason: 'over' })
+  for (const query of ['blueprint', '蓝图']) for (const limit of [1, 10, 20]) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup', limit })).items.map((i) => i.id), [id], `${query} ${limit}`)
+})
+
+test('a sentence may begin with a little word that has a capital', async (t) => {
+  const memory = memoryOf(t, {}), plants = await memory.remember({ ...home, content: 'The plants want water.' })
+  for (let i = 0; i < 9; i++) await memory.remember({ ...home, content: `Oh, he said so, we did it: ${i}.` })
+  for (const query of ['Oh, what of the plants?', 'He asks: the plants?', 'We talked of it. Is it the plants?']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id), [plants.id], query)
+  const bo = await memory.remember({ ...home, content: 'I met Bo.' })
+  for (const query of ['Bo where?', 'BO', 'Who is Bo']) assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.id), [bo.id], query)
+})
+
 test('a short word is found in a whole question, and shown to whoever decides', async (t) => {
   const memory = memoryOf(t, {}), said = ['I use Go every week.', '用Go写的服务很快。', 'That is fine.', 'What about Saturday?', 'I am going to the harbour.', '王五的猫叫黑豆。', '猫の名前はタマです。', 'Mei drew it with AI.', '今天很热。', 'Room 42 is free.'], ids = new Map<string, number>()
   for (const content of said) ids.set(content, (await memory.remember({ ...home, content })).id)
@@ -333,6 +374,8 @@ test('a short word is found in a whole question, and shown to whoever decides', 
   // of a little word that most of them have nothing is made
   for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `It Is so on day ${i}.` })
   assert.deepEqual((await finds('Is Saturday near?')), [said[3]])
+  for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `Go out, day ${i}.` })
+  assert.deepEqual((await finds('Go on Saturday?')), [said[3]])
 
   for (const [query, content] of [['Go', 'Go is for tools.'], ['go', 'There we go.'], ['猫の話', '猫の名前はタマです。'], ['what is Go?', 'We use Go.'], ['猫', '我家的猫叫小黑。'], ['猫の', '猫の名前はタマです。'], ['Go 怎么用', '用Go写的。'], ['readme.md 在哪', '看README.md就行。'], ['ISSUE-42 怎么样', '修了ISSUE-42。']] as const) {
     const long = memoryOf(t, {}), { id } = await long.remember({ ...home, content: `${'rain. 下雨。'.repeat(80)}${content}` })

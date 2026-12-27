@@ -3,7 +3,7 @@
 // the .NET library's dreaming sample, by its defaults, and so is most of the wording.
 
 import { changedOf, wantedBy, whenOf } from './items.ts'
-import { dayOf, followUpIn, saidIn, sha256 } from './notes.ts'
+import { dayOf, followUpIn, saidIn } from './notes.ts'
 import { widened } from './ranking.ts'
 import { orderKinds, type Node, type Store } from './store.ts'
 import type { Ask, DreamFinding, DreamOptions } from './types.ts'
@@ -182,12 +182,7 @@ export function dreamPrompt({ rows }: Reading, wants: string | undefined, wordin
   return { system: wants?.trim() ? `${system}\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : system, user }
 }
 
-/** What a dream is told of an entry beside its words, which never change: of another version it may make something else. */
-export function versionOf(node: Node): string {
-  const { by, story, note } = saidIn(node.metadata)
-  return sha256(JSON.stringify([node.scope, node.kind, whenOf(node), by, story, note])).slice(0, 16)
-}
-
+/** What is told of an entry. Beside what never changes it is what `versionOf` goes by. */
 const told = (node: Node) => {
   const { by, story, note } = saidIn(node.metadata)
   return { date: dayOf(whenOf(node)), by, kind: node.kind, story, note, text: node.content }

@@ -30,15 +30,18 @@ export function wordsIn(query: string): string[] {
   return distinct(words.flatMap(bothWidths))
 }
 
+/** Little words that a sentence begins with, where they have a capital like a name. */
+const littleWords = new Set('ah am an as at be by do eh ha he hi if in is it me my no of oh ok on or so to up us we'.split(' '))
+
 /**
  * The words of a query that no index has, being shorter than what it is made of. Of two letters: those written as a name is, with a capital or a digit, such
- * as Go, UK or 5G, and any beside spaceless text, for the little words of a sentence, is and to, stand in others of their kind. And a character
+ * as Go, UK or 5G, but no Oh or We, and any beside spaceless text, for the little words of a sentence, is and to, stand in others of their kind. And a character
  * of a spaceless script that stands alone.
  */
 export function shortIn(query: string): string[] {
   const asked = narrow(query), mixed = paired.test(asked)
   const words = tokens(asked).flatMap((token) => [...runs(token)]).filter((run) => !run.spaceless).map((run) => bare(run.text))
-    .filter((word) => /^[\p{L}\p{N}]{2}$/u.test(word) && (mixed || /[\p{Lu}\p{N}]/u.test(word)))
+    .filter((word) => /^[\p{L}\p{N}]{2}$/u.test(word) && (mixed || (/[\p{Lu}\p{N}]/u.test(word) && !(/^\p{Lu}\p{Ll}$/u.test(word) && littleWords.has(word.toLowerCase())))))
   const alone = [...asked.matchAll(stretch)].map(([part]) => part).filter((part) => [...part].length === 1 && paired.test(part))
   return distinct([...words, ...alone]).slice(0, 8)
 }
@@ -84,16 +87,26 @@ export function termsIn(query: string): string[] {
 /** A text without the punctuation round it. */
 export const bare = (text: string): string => text.trim().replace(/^\p{P}+|\p{P}+$/gu, '')
 
+/** A text as it is compared for what it says, whatever the width and the case of its letters. */
+export const plainOf = (text: string): string => narrow(text).toLowerCase()
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+/** Characters that are words of their own and never the name of anything. */
+const particles = new Set('的了是在我你他她它们不没有和跟与就也都还又才这那哪一二三个些吗呢吧啊呀哦着过给把被从到对向说去来要想会能可以很太更最好大小多少上下里外前后中为因所而且但或如果让叫用再只新老人事年月日天时分点')
+/** The characters of a spaceless text that are a word each, such as the name 云 in 云是邻居, but no part of one, as in 白云. */
+const aloneIn = (plain: string): string[] => [...segmenter.segment(plain)].map((s) => s.segment).filter((word) => [...word].length === 1 && paired.test(word) && !particles.has(word))
+
 /**
- * What a text says, piece by piece, for telling whether another says it as well: its words of two letters and more, and the pairs of its spaceless stretches.
+ * What a text says, piece by piece, for telling whether another says it as well: its words of two letters and more, the pairs of its spaceless stretches, and the
+ * characters that are words of their own there.
  */
 export function piecesOf(text: string): string[] {
-  const plain = narrow(text).toLowerCase()
-  return [...new Set([...plain.split(new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')).filter((word) => [...word].length > 1), ...pairsIn(plain)])]
+  const plain = plainOf(text)
+  return [...new Set([...plain.split(new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')).filter((word) => [...word].length > 1), ...pairsIn(plain), ...aloneIn(plain)])]
 }
 
 /**
- * Of these pieces those that may be a name, of whatever it is: not the little words of a language, which are short and written small. Two characters of a spaceless script
+ * Of these pieces those that may be a name, of whatever it is: not the little words of a language, which are short and written small. What is of a spaceless script
  * can always be one.
  */
 export function namesOf(text: string): string[] {
@@ -101,8 +114,13 @@ export function namesOf(text: string): string[] {
   return piecesOf(text).filter((piece) => piece.length > 4 || paired.test(piece) || /\p{N}/u.test(piece) || stands(piece.slice(0, 1).toUpperCase() + piece.slice(1)) || stands(piece.toUpperCase()))
 }
 
-/** Whether a text, in small letters, says one of these: as a word of its own where it is a short one. */
-export const says = (text: string, piece: string): boolean => text.includes(piece) && (piece.length > 2 || paired.test(piece) || wholeWord(piece).test(text))
+/** Whether a text, made plain, says one of these pieces: as a word of its own, for Lin is not in deadline. One of more than four letters may have another ending there, of two at most. */
+export function says(plain: string, piece: string): boolean {
+  if (paired.test(piece)) return plain.includes(piece) && ([...piece].length > 1 || aloneIn(plain).includes(piece))
+  const stems = [1, 2].map((n) => piece.slice(0, -n)).filter((stem) => stem.length > 4)
+  if (!plain.includes(stems.at(-1) ?? piece)) return false
+  return new RegExp(`(?<!${goesOn})(?:${piece}${piece.length > 4 ? '\\p{L}{0,2}' : ''}${stems.map((stem) => `|${stem}`).join('')})(?!${goesOn})`, 'v').test(plain)
+}
 
 /** Whether a text begins in a script written without spaces. */
 export const startsSpaceless = (text: string): boolean => runs(text).next().value!.spaceless

@@ -255,11 +255,12 @@ export interface MemoryEntry {
   revision: number
 }
 
-/** What an entry said beside its words, in whose place another stands now. It may be deleted since. */
+/** What an entry said beside its words, in whose place another stands now, where that does not say the same. It may be deleted since. */
 export interface Part {
   id: number
-  /** Who said it, where that was corrected later, so that not all was said by one. */
+  /** Who said it, and in what story, where that was said or corrected later, so that it is not one for all. */
   by?: string
+  story?: string
   at?: Date
   source?: string
   note?: string
@@ -494,7 +495,7 @@ export interface Dream {
   read: number[]
   /**
    * In which version it was told of each entry. What rests on one that is said otherwise by the time it is accepted, by another person, say, is not written, and that one is
-   * read again.
+   * read again; nor is what says a name that nobody says any more.
    */
   versions?: Record<string, string>
   /** How many are left once this one is accepted. */
@@ -530,8 +531,8 @@ export interface DreamResult {
    */
   overruled: number[]
   /**
-   * With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, now or later, and nothing is told less for it, if you name
-   * all of them together. But an entry named alone that is told by itself again meanwhile, also if it is the only one here, is one whose words are to be
+   * With `originals: 'replace'`, the entries whose place is taken now. `forget` deletes them, now or later, and nothing is told less for it, nor of what you say of them
+   * until then, if you name all of them together. But an entry named alone that is told by itself again meanwhile, also if it is the only one here, is one whose words are to be
    * nowhere.
    */
   replaced: number[]

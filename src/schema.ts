@@ -169,15 +169,18 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_scrub_mark (forgotten INTEGER NOT NULL)
 /** The columns that are not in every file that opens. */
 const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing', 'days']
 
-/** What an earlier version has written by a dream, by the record of that dream, and has not noted apart. */
+/** What an earlier version has written by a dream, by the record of that dream, and has not noted apart. By the numbers it wrote: a `+` keeps SQLite from going through the task for each dream. */
 const unnoted = `SELECT n.id, r.id AS dream FROM main.lyntai_memory_node r JOIN json_each(r.metadata ->> '$."dream.wrote"') w JOIN main.lyntai_memory_node n ON n.id = w.value
-  WHERE r.standing = 'dreaming' AND n.task_key = r.task_key AND n.engine IN (r.engine, replace(r.engine, '/own', ''))
+  WHERE r.standing = 'dreaming' AND +n.task_key = r.task_key AND +n.engine IN (r.engine, replace(r.engine, '/own', ''))
     AND json_extract(n.metadata, '$."dream.id"') = CAST(r.id AS TEXT)`
 
 export interface OpenFile {
   database: DatabaseSync
-  /** Does what others left undone that have written to the file since, being of another version or another library. Waits for nobody. */
-  catchUp: () => void
+  /**
+   * Does what others left undone that have written to the file since, being of another version or another library: within the transaction there is, or else in one of its own.
+   * `anew` where what it had done last came to nothing.
+   */
+  catchUp: (anew?: boolean) => void
 }
 
 export function openDatabase(path: string): OpenFile {
@@ -223,7 +226,8 @@ export function openDatabase(path: string): OpenFile {
     const all = (sql: string, ...values: number[]) => database.prepare(sql).all(...values)
     /** Up to which entry all are known to be indexed, for those that write do it for their own. */
     let indexed = 0
-    const complete = () => {
+    const complete = (anew = false) => {
+      if (anew) indexed = 0
       if (readOnly) makeUp(database)
       // of the two indexes one goes with the other
       if (pairs.some((name) => isStoodInFor(database, name))) for (const name of pairs) standIn(database, name)
@@ -259,8 +263,9 @@ export function openDatabase(path: string): OpenFile {
   }
 }
 
-/** Runs `work` whole or not at all; and `instead`, where the file is opened for reading alone. */
+/** Runs `work` whole or not at all, with the transaction there is if there is one; and `instead`, where the file is opened for reading alone. */
 function writing(database: DatabaseSync, work: () => void, instead: () => void): void {
+  if (database.isTransaction) return work()
   database.exec('BEGIN IMMEDIATE')
   try {
     // for who only reads it is refused at the first change, whatever there is to be changed
