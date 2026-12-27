@@ -177,9 +177,9 @@ memory.close()
 
 - Validate model output before writing. Keep the [transaction](api.md#change)
   synchronous. An error rolls it back. The memory runs configured models after commit.
-- A derived write needs `from`. The core rejects replacing your own sources.
-  Check `supersedes` yourself so a generated revision can only replace another
-  derived entry. The core can accept an unrelated original ID.
+- A derived write needs `from`. It can replace another derived entry, but never an
+  original. The core rejects that in `supersedes` and in `end` with `by`. If an
+  original no longer holds, `end` it with a reason and without `by`.
 - Ordinary and generated entries with identical text are separate.
   Current recall hides a result when a source ends or changes
   speaker, day, story or note. Forgetting a source deletes its derived dependents

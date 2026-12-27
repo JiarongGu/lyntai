@@ -416,6 +416,22 @@ test('what was derived cannot take the place of what it was made of, or neither 
   await memory.remember({ ...home, content: 'It was coffee.', from: [tea.id], supersedes: [tea.id] })
 })
 
+test('what somebody said gives way to nothing that was derived, whether or not that was made of it', async (t) => {
+  for (const [tea, awake, seat, made, query] of [['Mei drank tea at ten.', 'Mei lay awake.', 'Otto wants the window seat.', 'Tea keeps Mei awake.', 'window seat'], ['小梅十点喝了茶。', '小梅睡不着。', '小鹿想坐窗边。', '喝茶让小梅睡不着。', '窗边']] as const) {
+    const memory = memoryOf(t), from: number[] = []
+    for (const content of [tea, awake]) from.push((await memory.remember({ ...home, content })).id)
+    const otto = await memory.remember({ ...home, content: seat }), found = async () => ids((await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items)
+    await assert.rejects(memory.remember({ ...home, content: made, from, derived: true, supersedes: [otto.id] }), /entry 3 is somebody's own word, and what is derived cannot replace it/)
+    assert.equal((await memory.count('me')).entries, 3, 'and nothing is written')
+    const { id } = await memory.remember({ ...home, content: made, from, derived: true })
+    await assert.rejects(memory.end(otto.id, { taskKey: 'me', by: id, reason: 'So it seems.' }), /somebody's own word/)
+    assert.deepEqual(await found(), [otto.id])
+    // that it is over is for somebody to say, and why
+    assert.equal(await memory.end(otto.id, { taskKey: 'me', reason: 'He flew.' }), true)
+    assert.deepEqual(await found(), [])
+  }
+})
+
 test('what somebody wrote from an entry outlives it, and says what has changed', async (t) => {
   const memory = memoryOf(t), dread = await memory.remember({ ...home, content: 'I fear I forget my lines.' }), felt = await memory.remember({ ...home, content: 'Her voice shook.', from: [dread.id] })
   await memory.end(dread.id, { taskKey: 'me', reason: 'the play is over' })

@@ -52,7 +52,7 @@ See [all policy defaults](policies.md#memoryoptions) for the rest.
 | `ifNew` | object | Insertion defaults for `grade`, `metadata`, `headline`, `note`, `recheck`. Top-level values win. |
 | `recheck` | string | Your review instruction. The library doesn't interpret it. |
 | `validFrom`, `validTo` | Dates | First valid and first invalid instant. Normally unbounded. |
-| `supersedes` | number array | IDs that end when this version begins. Set `validFrom` for an exact boundary. [When omitted](writing.md#show-why-the-answer-changed), a new replacement uses an eligible `at` or now. |
+| `supersedes` | number array | IDs that end when this version begins. A derived entry can only replace derived ones. Set `validFrom` for an exact boundary. [When omitted](writing.md#show-why-the-answer-changed), a new replacement uses an eligible `at` or now. |
 | `reason` | string | Why this version replaces those IDs. Requires nonempty `supersedes`. |
 | `from` | number array | Source entry IDs in the same task. |
 | `derived` | omitted or `true` | Generated content that depends on `from`. Requires at least one source. |

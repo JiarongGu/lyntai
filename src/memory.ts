@@ -462,9 +462,7 @@ export class Memory {
     if (write.reason !== undefined && replaced.length === 0) throw new TypeError('reason says why others are replaced, so it goes with `supersedes`; what you want to say of the entry itself is a `note`')
     if (derived && from.length === 0) throw new TypeError('what is derived says from which entries it is')
     const start = startOf(write, now, this.#store.get(replaced)), sources = from.map((id) => this.#own(id, taskKey))
-    if (derived && replaced.length > 0) {
-      this.#notMadeOf(sources, replaced)
-    }
+    if (derived && replaced.length > 0) this.#mayReplace(sources, replaced, taskKey)
     const identity = { taskKey, scope, content, kind, derived, occurrence: occurrenceOf(write) }, same = this.#store.inWords(identity), held = same.find((n) => overlaps(n.validity, start, validTo))
     if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
     // what stands apart, or is made of what is there, buries nothing that was known, and is tied to nothing by itself
@@ -509,10 +507,15 @@ export class Memory {
     if (foundBy) fresh.push({ id, isQuiet: true, wordings: this.#store.keepWordings(id, wordingsOf(foundBy), now) })
   }
 
-  /** What is derived is told for as long as all it was made of holds: one that took the place of any of these would be gone, and they with it. */
-  #notMadeOf(sources: Node[], replaced: number[]): void {
+  /**
+   * What is derived is told for as long as all it was made of holds: one that took the place of any of these would be gone, and they with it. Nor does it take the place of anything else that
+   * somebody said, which is over when they say so.
+   */
+  #mayReplace(sources: Node[], replaced: number[], taskKey: string): void {
     const back = new Originals(this.#store, () => false), made = new Set([...sources.map((n) => n.id), ...sources.filter((n) => n.derived).flatMap((n) => back.of(n)!.map((o) => o.node.id))]), own = replaced.find((id) => made.has(id))
     if (own !== undefined) throw new RangeError(`what is derived is made of entry ${own}, and cannot replace it; both can stand, or name in \`from\` what that one was made of itself`)
+    const said = this.#store.get(replaced).find((n) => !n.derived && n.taskKey === taskKey)
+    if (said) throw new RangeError(`entry ${said.id} is somebody's own word, and what is derived cannot replace it; both can stand, or \`end\` that one with the reason why it holds no longer`)
   }
 
   #supersede(by: number, replaced: number[], reason: string | undefined, taskKey: string, now: Date, at?: Date): void {
@@ -536,7 +539,7 @@ export class Memory {
     const { validity } = this.#own(id, taskKey), now = this.#now(), at = when ?? now
     if (by !== undefined) {
       if (validity?.endedReason !== undefined) return false
-      if (this.#own(by, taskKey).derived) this.#notMadeOf(this.#store.sources([by]).get(by)?.map((s) => s.node) ?? [], [id])
+      if (this.#own(by, taskKey).derived) this.#mayReplace(this.#store.sources([by]).get(by)?.map((s) => s.node) ?? [], [id], taskKey)
       this.#supersede(by, [id], reason.trim(), taskKey, now, when)
       return true
     }
