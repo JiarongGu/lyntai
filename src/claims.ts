@@ -283,11 +283,17 @@ export function settle(store: Store, now: Date, { over = [], placed = [], struck
   const isOver = (id: number) => { const word = wordOn(id); return (word && (word.by !== undefined || word.reason !== undefined || word.end! <= time)) || about(id).some((c) => saying(c)) }
   /** What people had said that is gone, and would still hold, of all that an entry stands for. */
   const left = (id: number): number[] => standsFor(id).flatMap(({ about: at }) => (tells(at) ? [] : held(at)?.metadata['dream.id'] !== undefined ? left(at) : isOver(at) ? [] : [at]))
-  /** What tells the words of an entry that is gone while the one that took its place is at rest: what it was made of, or what that was corrected to. */
+  /**
+   * What tells the words of an entry that is gone while the one that took its place is at rest: what it was made of, whoever wrote that, or what that was
+   * corrected to.
+   */
   const madeOf = once((id): Set<number> => {
     const all = new Set<number>()
-    for (const left = [id]; left.length > 0;) for (const at of listIn(held(left.pop()!)?.metadata['dream.holds'])) {
-      if (!all.has(at)) all.add(at), left.push(...about(at).filter((c) => c.what === 'corrected' && !tells(c.by)).map((c) => c.by))
+    for (const left = [id]; left.length > 0;) {
+      const { metadata = {} } = held(left.pop()!) ?? {}
+      for (const at of [...listIn(metadata['dream.holds']), ...listIn(metadata['dream.through'])]) {
+        if (!all.has(at)) all.add(at), left.push(...about(at).filter((c) => c.what === 'corrected' && !tells(c.by)).map((c) => c.by))
+      }
     }
     return all
   })

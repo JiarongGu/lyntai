@@ -233,6 +233,15 @@ test('words an entry was corrected to are told, whatever becomes of what tells t
   await memory.forget('me', [gate!])
   await memory.end(other, { taskKey: 'me', reason: 'She lost it.' })
   assert.deepEqual(await texts(memory), ['At five, says Otto.', 'From May on it closes at six.', 'Otto has the key.', 'The gate closes at five.'])
+
+  // also where that was an entry of a dream itself, and the only one to tell what was deleted for it
+  const again = memoryOf(t), otto = { by: 'Otto' }, [shut, green] = [await say(again, 'It closes at five.', otto), await say(again, 'It is green.', otto)], lamp = await say(again, 'The lamp is on.'), late = await say(again, 'Lin comes late.', { by: 'Lin' })
+  const { entries: [merged] } = await fold(again, dreamt('one', entry('It is green and closes at five.', [shut, green])))
+  const { entries: [lit] } = await again.acceptDream(dreamt('two', entry('Green, with a lamp, and closes at five.', [merged!, lamp])), replace)
+  await again.acceptDream(dreamt('three', correction([merged!, lit!]), entry('Green, with a lamp, closes at five, and Lin comes late.', [lit!, late])), replace)
+  await again.forget('me', [lit!])
+  await again.end(late, { taskKey: 'me', reason: 'She came early.' })
+  assert.deepEqual(await texts(again), ['It is green and closes at five.', 'The lamp is on.'])
 })
 
 test('what is told of an entry does not go by the way a word of somebody reached it', async (t) => {
