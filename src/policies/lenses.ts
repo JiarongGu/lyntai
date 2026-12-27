@@ -40,7 +40,8 @@ export const lookup = (): Lens => ({
 })
 
 /**
- * The place where all sorts of things lie about: come upon a few, and go on from there by whatever ties them to others. The order of writing is one of these ties, and what
- * a dream saw in two entries another. It need not lead anywhere, and where it strays that is no fault.
+ * For what nobody thought of looking for: it comes upon a few things, and goes on from there by whatever ties them to others. The order of writing is one of these ties, and what
+ * a dream saw in two entries another. Each comes as a line, with the way that led to it, to be opened by whoever finds it interesting. It need not lead anywhere, and where it strays that
+ * is no fault.
  */
 export const wander = (): Lens => ({ channels: ({ name }) => name !== 'subjects', traversal: everything(), recallHops: 0, learns: { recall: false, expand: true } })

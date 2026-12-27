@@ -47,7 +47,10 @@ test('what the README shows runs, and does what is said beside it', async (t) =>
   assert.deepEqual([first.items[0].headline, first.around.items.map((i: { headline: string }) => i.headline)], ['Mei lives in Paris.', ['Mei lives in Paris.', 'She asked us to water the plants.']])
   const { asked, talk } = await run('stage fright', 'asked, talk')
   assert.deepEqual([talk.length, (await given.memory.recall({ taskKey: 'home', query: 'stage fright' })).items[0]?.id], [2, asked.id])
-  await run('maxItems: 12')
+  // what it says comes of a walk is what comes of it, line for line
+  const { threads, items: opened4 } = await run("openMemory('diary.db'", 'threads, items')
+  assert.deepEqual(threads, examples.find((example) => example.includes('diary.db'))!.match(/^\/\/ \d.*$/gm)?.map((line) => line.slice(3)))
+  assert.deepEqual([opened4[0].content, opened4.slice(1).every((i: { content?: string; reach?: object }) => i.content === undefined && i.reach)], ['Lin dreams of a bakery.', true], 'opened whole, and what leads on from it as lines')
   await run("openMemory('models.db'")
   const { archive, notes } = await run("openMemory('archive.db'", 'archive, notes')
   const shelf = { taskKey: 'home', scope: 'shelf' }
