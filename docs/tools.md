@@ -52,7 +52,8 @@ Handle file errors in your application.
 | `memory_open` | `id`, optional `hops` (1, use 0 for just this entry) | JSON with full entry first, then related headlines. Can refresh the opened entry. |
 | `look_back` | `topic` or `id` | Dated **plain text** on a match. JSON with `found` if empty. |
 
-Explicit search limits are clamped to 1–50. In tool JSON, `content: null` is a cue
+Explicit search limits are clamped to 1–50. Without one, a lookup for a name returns only
+the best matches, so the model has to raise `limit` to see all of them. In tool JSON, `content: null` is a cue
 to open the entry. `meaning` reports similarity when available. With weak evidence
 the model can try another word or say it doesn't know. Invalid arguments usually
 produce JSON with `error` and guidance.

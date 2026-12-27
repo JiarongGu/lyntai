@@ -47,7 +47,10 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - A language model proposes, and somebody else decides: by `src/tools.ts` it writes what it heard, and ends or replaces nothing unless `approve` says so, to the entry as it was read. The one way around that is `times`, which is off, as in the .NET library, and says what it lets through. Whose memory it is and what is noted of a write are never among what a model can give.
 - What is told in a prompt is one line for each entry, by `oneLine`, whatever is in it.
 - `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may, and how well one answers is not measured by it. And nothing of what is hidden is told with another, not so much as its number:
-  so whoever wants to pick entries and read what they are made of picks from the list.
+  so whoever wants to pick entries and read what they are made of picks from the list. A filter that fails is told of, and never looks like a memory that holds nothing.
+- **What names an entry stands where the core knows of it:** in `from`, in a tie, or in `internal`, and never as a number among words or metadata, for there neither a filter nor a move to another memory sees to it. What a tool answers keeps to that as well, a refusal among it.
+- **A night loses nothing without a word.** What a model proposed is found, refused, or dropped with the reason; an answer of which nothing can be used is no answer, and what was read for it is read again. That it says once more what a dream said is no reason, but for the very same words:
+  who takes away what sounds alike takes away what is new. And a number is taken out of a text only where it can be nothing but a passage of that night.
 - Table and column names in `src/sqlite/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns; never rename one or give it another meaning. What is in the
   file and is no entry stands under the engine that `ownOf` names, or in a table of its own, so that a program that does not know it never sees it.
 - Files of every version there was open, and tell what they told: `test/files/` has one of each, written by that version. What has to be turned into today's form is in `src/sqlite/upgrade.ts`
