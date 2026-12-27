@@ -1,42 +1,48 @@
 // What earlier versions of this package have written, brought into today's form: once, when a file is first opened by this one, within the transaction that adds what it
-// lacks. Nothing that anybody said is lost by it. All of this can go once no such file is left.
+// lacks; and in a copy in memory where the file may not be written. Nothing that anybody said is lost by it. All of this can go once no such file is left.
 //
 // They kept the record of a dream as a row of its own, wrote into the metadata of what a dream made what the memory had to know of it, and could put one entry in the
 // place of others. Of an entry whose words had been deleted for that, a row without words had stayed. No dream puts away today what somebody said: where the words are there they hold
 // again, and what had stood in their place stands on them, as all does that a dream makes. Where words are gone it is all there is of them, and has become an entry like any other. And
-// where somebody has replaced or ended since what stood in their place, that was said of them as well, and they stay history.
+// where somebody has replaced or ended since what stood in their place, that was said of them as well, and they stay history. Whichever it is: a dream had written it, so it goes with any of
+// those it was made of.
 
 import type { DatabaseSync } from 'node:sqlite'
 
-/** What a dream wrote that stands on what it was made of. */
-export const dreamt = (row: string): string => `${row}.entry_kind IN ('dream', 'dream-note')`
-const placed = "main.lyntai_memory_claim c WHERE c.what = 'placed'", isLost = "(o.id IS NULL OR o.standing = 'gone')"
+/** The tables that nothing asks for any more. */
+export const outgrown = ['claim', 'dreamt', 'scrub', 'scrub_mark'].map((name) => `lyntai_memory_${name}`)
+
+const placed = "lyntai_memory_claim c WHERE c.what = 'placed'"
 /** That an entry holds, or was put away itself, in the end for one that does. */
 const holds = (id: string): string => `EXISTS (WITH RECURSIVE up(id, successor) AS (
-    SELECT s.id, s.superseded_by FROM main.lyntai_memory_node s WHERE s.id = ${id} AND COALESCE(s.ended_reason, s.valid_to) IS NULL
+    SELECT s.id, s.superseded_by FROM lyntai_memory_node s WHERE s.id = ${id} AND COALESCE(s.ended_reason, s.valid_to) IS NULL
     UNION SELECT s.id, s.superseded_by FROM up JOIN ${placed.replace(' WHERE ', ' ON ')} AND c.about = up.id AND c.successor = up.successor
-      JOIN main.lyntai_memory_node s ON s.id = up.successor WHERE COALESCE(s.ended_reason, s.valid_to) IS NULL)
+      JOIN lyntai_memory_node s ON s.id = up.successor WHERE COALESCE(s.ended_reason, s.valid_to) IS NULL)
   SELECT 1 FROM up WHERE successor IS NULL)`
 /** That a dream had put it away, for one that holds, and its words are there. */
-export const putAway = (row: string): string => `(${row}.superseded_by IS NOT NULL AND COALESCE(${row}.standing, '') <> 'gone' AND EXISTS (SELECT 1 FROM ${placed} AND c.about = ${row}.id AND c.successor = ${row}.superseded_by)
-  AND ${holds(`${row}.superseded_by`)})`
+const putAway = `(n.superseded_by IS NOT NULL AND COALESCE(n.standing, '') <> 'gone' AND EXISTS (SELECT 1 FROM ${placed} AND c.about = n.id AND c.successor = n.superseded_by)
+  AND ${holds('n.superseded_by')})`
 /** That it had stood in the place of others and holds, and none of the words it was made of are gone. */
-export const stoodFor = (row: string): string => `(EXISTS (SELECT 1 FROM ${placed} AND c.successor = ${row}.id) AND ${holds(`${row}.id`)}
-  AND NOT EXISTS (SELECT 1 FROM (SELECT c.about AS id FROM ${placed} AND c.successor = ${row}.id UNION SELECT value FROM json_each(json_extract(${row}.metadata, '$."dream.holds"'))) h
-    LEFT JOIN main.lyntai_memory_node o ON o.id = h.id WHERE ${isLost}))`
+const stoodFor = `(EXISTS (SELECT 1 FROM ${placed} AND c.successor = n.id) AND ${holds('n.id')}
+  AND NOT EXISTS (SELECT 1 FROM (SELECT c.about AS id FROM ${placed} AND c.successor = n.id UNION SELECT value FROM json_each(json_extract(n.metadata, '$."dream.holds"'))) h
+    LEFT JOIN lyntai_memory_node o ON o.id = h.id WHERE o.id IS NULL OR o.standing = 'gone'))`
 
 /** What the metadata of an entry held for the memory alone. */
 const inner = ['dream.what', 'dream.holds', 'dream.through', 'dream.heard', 'dream.own', 'dream.out', 'dream.again', 'dream.anew', 'dream.kept', 'dream.said', 'dream.unsure', 'from.over']
 
-export function upgrade(database: DatabaseSync): void {
+/** `lacking` names the columns of an entry that the file had not until now: by these one sees who wrote it. */
+export function upgrade(database: DatabaseSync, lacking: string[]): void {
   const all = (sql: string) => database.prepare(sql).all() as Record<string, any>[]
   const has = (table: string) => all(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = '${table}'`).length > 0
 
-  database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${dreamt('n')}`)
+  // Neither the .NET library nor the first version knew of dreams: there every key of the metadata is the application's, whatever it is called
+  if (!lacking.includes('derived') || lacking.includes('entry_kind')) return
+
+  database.exec("UPDATE lyntai_memory_node SET derived = 1 WHERE entry_kind IN ('dream', 'dream-note')")
   if (has('lyntai_memory_claim')) {
-    database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${stoodFor('n')}`)
+    database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${stoodFor}`)
     // first all of them are found, for one that is put back changes how another stands
-    const back = all(`SELECT n.id FROM lyntai_memory_node n WHERE ${putAway('n')}`).map((row) => Number(row.id))
+    const back = all(`SELECT n.id FROM lyntai_memory_node n WHERE ${putAway}`).map((row) => Number(row.id))
     database.exec(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL WHERE id IN (SELECT value FROM json_each('${JSON.stringify(back)}'))`)
   }
 
@@ -56,6 +62,8 @@ export function upgrade(database: DatabaseSync): void {
   database.exec(`INSERT OR IGNORE INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects)
     SELECT f, t, kind, weight, strengthened_position, connects FROM (SELECT ${teller('from_id')} AS f, ${teller('to_id')} AS t, e.* FROM lyntai_memory_edge e WHERE e.from_id IN ${places} OR e.to_id IN ${places})
     WHERE f <> t AND f NOT IN ${places} AND t NOT IN ${places}`)
+  // what a dream wrote is made of what it came from, also where it is told by itself, and what it had tied nobody had
+  database.exec(`UPDATE lyntai_memory_edge SET derived = 1 WHERE kind = 'dreamt' OR (kind = 'comes-from' AND from_id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE key = 'dream.id'))`)
 
   // the record of a dream says which entries it had read and written, and what it had tied
   const records = all(`SELECT id, replace(engine, '/own', '') AS engine, task_key, content AS direction, metadata FROM lyntai_memory_node WHERE standing = 'dreaming'`)
@@ -70,7 +78,6 @@ export function upgrade(database: DatabaseSync): void {
   database.exec(`DELETE FROM lyntai_memory_node WHERE standing IN ('gone', 'dreaming')`)
   database.exec(`UPDATE lyntai_memory_node SET metadata = NULLIF(json_remove(metadata, ${inner.map((key) => `'$."${key}"'`).join(', ')}), '{}')
     WHERE id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE key IN (${inner.map((key) => `'${key}'`).join(', ')}))`)
-  for (const table of ['claim', 'dreamt', 'scrub', 'scrub_mark']) database.exec(`DROP TABLE IF EXISTS lyntai_memory_${table}`)
 }
 
 /** The sources of an entry that had ended when it was written, each with what had taken its place, if anything had. */

@@ -31,7 +31,7 @@ export function matterOf(item: MemoryItem, now = new Date()): Matter | undefined
 export type Read = Pick<MemoryItem, 'id' | 'taskKey'> & { revision?: number }
 
 export function openMatters(memory: Memory, { now = () => new Date() }: { now?: () => Date } = {}) {
-  const all = async (which: { taskKey: string; scope?: string }): Promise<Matter[]> => (await memory.due(which)).flatMap((item) => matterOf(item, now()) ?? [])
+  const all = async (which: { taskKey: string; scope?: string; where?: Where }): Promise<Matter[]> => (await memory.due(which)).flatMap((item) => matterOf(item, now()) ?? [])
 
   /**
    * The open matter a telling repeats: the one with its occurrence; else one in the same words that came from the same entries, or from none, the one brought up last. What is said by
@@ -67,10 +67,9 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
      * What to bring up now: the day has come, and it was not brought up within `quietDays`. What was never brought up comes first, by its day, then what was left alone for longest; a day agreed on
      * after it was brought up counts before the quiet. How soon a second mention is one too many is yours to say, so this has no default. Changes nothing.
      */
-    async due({ quietDays, limit = 10, where, ...which }: { taskKey: string; scope?: string; quietDays: number | ((matter: Matter) => number); limit?: number; where?: Where }): Promise<Matter[]> {
+    async due({ quietDays, limit = 10, ...which }: { taskKey: string; scope?: string; quietDays: number | ((matter: Matter) => number); limit?: number; where?: Where }): Promise<Matter[]> {
       const at = now().getTime(), quiet = (m: Matter) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000
-      const due = (await all(which)).filter((m) => !where || where({ ...m, content: m.content! }))
-        .filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) <= at))
+      const due = (await all(which)).filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) <= at))
       const turn = (m: Matter) => (m.raised ?? m.opens)?.getTime() ?? Infinity
       return due.sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined) || turn(a) - turn(b) || a.id - b.id).slice(0, limit)
     },
@@ -83,11 +82,11 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
       return true
     }),
 
-    /** Writes how it ended, which ends it, in one change. Gives the number of the outcome; nothing when the matter was over by then, or said otherwise. */
+    /** Writes how it ended, which ends it, in one change: an entry of its own, for two matters may end in the same words. Gives the number of the outcome; nothing when the matter was over by then, or said otherwise. */
     settle: ({ id, taskKey, revision }: Read, outcome: Omit<MemoryWrite, 'taskKey'>): Promise<number | undefined> => memory.change((change) => {
       const entry = change.entry(id)
       if (entry?.taskKey !== taskKey || entry.validity?.end || (revision !== undefined && entry.revision !== revision)) return undefined
-      return change.remember({ ...outcome, taskKey, supersedes: [...outcome.supersedes ?? [], id] })
+      return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id] })
     }),
 
     /** Lets one go, with a reason and nothing that came of it. */

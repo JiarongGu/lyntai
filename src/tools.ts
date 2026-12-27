@@ -35,7 +35,10 @@ export interface WritingSettings extends ReadingSettings {
    * left out, and then nothing is ended.
    */
   approve?: (proposal: Proposal) => boolean | string | Promise<boolean | string>
-  /** Whether it may say since when and until when something held. Not when left out: with that it could end an entry that nobody looked at. */
+  /**
+   * Whether it may say since when and until when something held. Not when left out, for of that nobody is asked: said once more in its own words with an end, an entry that holds comes to that end, or holds again, and `approve` hears
+   * nothing of it, be it one that must not be forgotten.
+   */
   times?: boolean
   /** The longest text it may give, 2000 characters when left out, and the most entries it may name at once, 20. */
   longest?: number
@@ -141,11 +144,13 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
   }
 
   async function propose(targets: { id: number; revision: number }[], { by, at, reason, evidence, isNew = false }: { by?: number; at?: Date; reason: string; evidence?: string; isNew?: boolean }): Promise<object> {
-    const isWritten = isNew ? ' What you wrote is there, holds beside the other, and replaces nothing.' : '', entries = await read(targets.map((t) => t.id))
-    const isAsRead = (change: Changes) => targets.every((t) => change.entry(t.id)?.revision === t.revision), endAll = (change: Changes) => targets.every((t) => change.end(t.id, { taskKey, reason, by, at }))
+    const isWritten = isNew ? ' What you wrote is there, holds beside the other, and replaces nothing.' : '', entries = await read(targets.map((t) => t.id)), [taker] = by === undefined ? [] : await memory.entries({ taskKey, ids: [by] })
+    // what is to take their place has to be what it was as well when somebody was asked
+    const asRead = [...targets, ...(taker ? [{ id: taker.id, revision: taker.revision }] : [])]
+    const isAsRead = (change: Changes) => asRead.every((t) => change.entry(t.id)?.revision === t.revision), endAll = (change: Changes) => targets.every((t) => change.end(t.id, { taskKey, reason, by, at }))
     const hasChanged = async () => ({
       status: 'changed', message: `An entry is not as you read it, so nothing was ended. Read it again, and propose it again if that is still right.${isWritten}`,
-      revisions: (await read(targets.map((t) => t.id))).map((e) => ({ id: e.id, revision: e.revision, until: e.validity?.end && dayOf(e.validity.end) })),
+      revisions: (await read(asRead.map((t) => t.id))).map((e) => ({ id: e.id, revision: e.revision, until: e.validity?.end && dayOf(e.validity.end) })),
     })
     // nobody is asked about what could not be done anyway
     let isDone: boolean | undefined
@@ -160,7 +165,7 @@ export function writingTools(memory: Memory, settings: WritingSettings): Tool[] 
     if (!approve) return { status: 'not-approved', message: `Nobody is there to approve it, so nothing was ended.${isWritten}` }
     let said: boolean | string | undefined
     // whoever cannot answer has not approved
-    try { said = await approve({ entries, reason, ...(evidence ? { evidence } : {}), ...(by === undefined ? {} : { by: (await memory.entries({ taskKey, ids: [by] }))[0]! }), ...(at ? { at } : {}) }) } catch { said = undefined }
+    try { said = await approve({ entries, reason, ...(evidence ? { evidence } : {}), ...(taker ? { by: taker } : {}), ...(at ? { at } : {}) }) } catch { said = undefined }
     if (said !== true) return { status: 'not-approved', message: `${typeof said === 'string' && said ? said : said === false ? 'It was not approved' : 'Nobody answered whether it is right'}. Nothing was ended.${isWritten}` }
     return await memory.change((change) => isAsRead(change) && endAll(change)) ? { status: 'ended', message: targets.length === 1 ? 'It is history now, and can still be read.' : 'They are history now, and can still be read.' } : hasChanged()
   }

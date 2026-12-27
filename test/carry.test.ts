@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import { exportTask, importTask, type Carried } from '../src/carry.ts'
 import { companionNumbers, sharedWords } from '../src/companions.ts'
 import { dreaming, dreamNumbers } from '../src/dreaming/index.ts'
-import { openMemory, SqliteStore, type Memory, type MemoryItem, type MemoryOptions } from '../src/index.ts'
+import { byCalendar, openMemory, SqliteStore, type Memory, type MemoryItem, type MemoryOptions } from '../src/index.ts'
 import { matterOf, openMatters } from '../src/matters.ts'
 import { day, embedder, home, ids } from './help.ts'
 
@@ -84,8 +84,46 @@ test('where some of the numbers are taken all that come after are new, so that a
   await numbers(to.memory, 'other', 1), await numbers(to.memory, 'gone', 1), await numbers(to.memory, 'other two', 2), await to.memory.forget('gone')
   const carried = importTask(to.store, exportTask(from.store, { taskKey: 'away' }), { taskKey: 'away' })
   assert.deepEqual([...carried.numbers], [[3, 5], [4, 6], [5, 7]])
-  assert.deepEqual([...importTask(to.store, exportTask(from.store, { taskKey: 'me' }), { taskKey: 'me' }).numbers], [[1, 8], [2, 9]], 'though the second of them was free')
+  assert.deepEqual([...importTask(to.store, exportTask(from.store, { taskKey: 'me' }), { taskKey: 'me' }).numbers], [[1, 8], [2, 9]], 'though nobody has the second of them any more')
   assert.deepEqual([...importTask(to.store, exportTask(from.store, { taskKey: 'last' }), { taskKey: 'last' }).numbers], [[6, 10], [7, 11]])
+})
+
+test('a number is given once, so nothing that names one that is gone comes to mean another', async (t) => {
+  const from = kept(t), to = kept(t), secret = await to.memory.remember({ ...home, content: 'A private word.' }), then = await to.memory.remember({ ...home, content: 'Something else.', supersedes: [secret.id], reason: 'No matter.' })
+  await to.memory.forget('me', [then.id])
+  await from.memory.remember({ ...home, content: 'One.' }), await from.memory.remember({ taskKey: 'mei', scope: 'home', content: 'Hello there.' })
+  const { numbers } = importTask(to.store, exportTask(from.store, { taskKey: 'mei' }), { taskKey: 'mei' })
+  assert.deepEqual([[...numbers], (await to.memory.recall({ taskKey: 'mei', query: 'hello', detail: 'full' })).items.map((i) => [i.content, i.earlier])], [[[2, 3]], [['Hello there.', undefined]]])
+
+  // what a dream had written is gone, and what comes to its number elsewhere is not cleared away for that, but read
+  const night = kept(t), day = kept(t), ask = async () => '{"changes": []}'
+  for (const content of ['Mei cannot sleep.', 'Mei drank tea.']) await night.memory.remember({ ...home, content })
+  const dreams = dreaming(night.memory, { ask }), { entries: [made] } = await dreams.accept({ ...await dreams.dream({ taskKey: 'me' }), found: [{ what: 'entry', form: 'topic', text: 'Tea.', from: [1, 2] }] })
+  await night.memory.forget('me', [1])
+  importTask(day.store, exportTask(night.store, { taskKey: 'me' }), { taskKey: 'me' })
+  const later = await day.memory.remember({ ...home, content: 'Otto sings.' }), there = dreaming(day.memory, { ask }), next = await there.dream({ taskKey: 'me' })
+  assert.deepEqual([later.id > made!, next.read.sort()], [true, [2, later.id]])
+  await there.accept(next)
+  assert.deepEqual(ids(await day.memory.entries({ taskKey: 'me' })).sort(), [2, later.id])
+})
+
+test('when it was last written comes along, and whose a reason is', async (t) => {
+  let at = '2026-01-01'
+  const options: MemoryOptions = { now: () => new Date(at), aging: byCalendar() }, from = kept(t, options), [empty, before, after] = [kept(t, options), kept(t, options), kept(t, options)]
+  for (const content of ['It rained.', 'It snowed.']) await from.memory.remember({ ...home, content })
+  const nine = await from.memory.remember({ ...home, content: 'The fee is nine.', validTo: new Date('2025-12-01') }), ten = await from.memory.remember({ ...home, content: 'The fee is ten.', supersedes: [nine.id], reason: 'The rent went up.' })
+  await before.memory.remember({ taskKey: 'other', scope: 'home', content: 'Long ago.' })
+  at = '2026-05-01', await from.memory.remember({ ...home, content: 'It rained.' })
+  at = '2026-05-20', await after.memory.remember({ taskKey: 'other', scope: 'home', content: 'Just now.' })
+  at = '2026-06-01'
+  const lines = exportTask(from.store, { taskKey: 'me' }), told = async (memory: Memory) => (await memory.entries({ taskKey: 'me' })).map((i) => [i.content, i.retrievability.toFixed(6)]), is = await told(from.memory)
+  for (const to of [empty, before, after]) {
+    const { numbers } = importTask(to.store, lines, { taskKey: 'me', aging: options.aging })
+    assert.deepEqual(await told(to.memory), is, 'as well remembered, by the calendar too')
+    await to.memory.forget('me', [numbers.get(ten.id)!])
+    assert.equal((await to.memory.entries({ taskKey: 'me', ids: [numbers.get(nine.id)!] }))[0]?.validity?.endedReason, undefined)
+    assert.deepEqual([await to.memory.prune('me', { before: new Date('2026-02-01'), below: 0 }), (await to.memory.entries({ taskKey: 'me', validity: 'current' })).map((i) => i.content)], [1, ['It rained.']])
+  }
 })
 
 test('one scope can be carried by itself, and what is over stays so without the one that took its place', async (t) => {
@@ -132,7 +170,7 @@ test('what names entries by their numbers names the same ones afterwards', async
 test('a text that is not whole is refused before anything is written, by the line', async (t) => {
   const from = kept(t), to = kept(t)
   await from.memory.remember({ ...home, content: 'One.' })
-  const [line] = exportTask(from.store, { taskKey: 'me' }), entry = JSON.parse(line!)
+  const [, line] = exportTask(from.store, { taskKey: 'me' }), entry = JSON.parse(line!)
   for (const [bad, error] of [['{', /line 3 is no JSON/], [JSON.stringify({ ...entry, v: 2 }), /line 3 is of version 2/], [JSON.stringify({ ...entry, content: undefined }), /line 3 is no entry/], [JSON.stringify({ ...entry, written: 'then' }), /line 3 has a date that is none/], [JSON.stringify({ ...entry, reason: 'so' }), /line 3 says why it ended, and not when/], ['null', /line 3 is of version undefined/], ['{"v": 1, "record": "cat"}', /line 3 is no entry/]] as const) {
     assert.throws(() => importTask(to.store, [line!, '', bad], { taskKey: 'me' }), error)
   }

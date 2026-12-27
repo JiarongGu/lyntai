@@ -131,8 +131,10 @@ export async function retrace(memory: Memory, { taskKey, query, id, limit = Infi
     return { name: items.some((i) => i.story === name) ? name : undefined, entries }
   }).filter((s) => s.entries.length > 1 || s.name !== undefined || id !== undefined)
   const kept = new Set(told.flatMap((s) => s.entries).sort((a, b) => a.rank - b.rank || a.far - b.far).slice(0, limit))
+  // what is known of each goes by `where` as well, such as what it took the place of
+  const shown = where && new Map((await memory.entries({ taskKey, ids: [...kept].map((e) => e.item.id), where })).map((i) => [i.id, i]))
   return told.map(({ name, entries }) => {
-    const items = entries.filter((e) => kept.has(e)).map((e) => e.item)
+    const items = entries.filter((e) => kept.has(e)).flatMap((e) => (shown ? shown.get(e.item.id) ?? [] : e.item))
     return { ...(name === undefined ? {} : { name }), items, more: entries.length - items.length }
   }).filter((s) => s.items.length > 0)
 }

@@ -303,6 +303,44 @@ test('to save room, what a dream wrote can take the place of what it was made fr
   assert.ok((await dreams.dream({ taskKey: 'me' })).read.includes(entries[0]!), 'it is an original from then on')
 })
 
+test('what each dream wrote is its own, though another came to the same words', async (t) => {
+  for (const [contents, text] of [[said, 'Tea keeps Mei awake.'], [['小梅坐飞机前睡不着。', '小梅晚上喝了茶。', '坐船便宜。', '小鹿想坐窗边。'], '喝茶让小梅睡不着。']] as const) {
+    const memory = memoryOf(t), dreams = dreaming(memory, { ask: model(() => [{ kind: 'topic', text, evidence: cite(1, 2) }]).ask }), all = await fill(memory, [...contents]), accept = async (more: object) => dreams.accept(await dreams.dream({ taskKey: 'me', ...more }))
+    const one = await accept({ direction: 'one' }), other = await accept({ direction: 'other' }), dreamt = async () => ids(await memory.entries({ taskKey: 'me', kind: 'dream' }))
+    assert.deepEqual([one.entries[0] === other.entries[0], await dreams.undo(one.id, { taskKey: 'me' }), await dreamt()], [false, true, other.entries])
+    // and one that is to take the place of the words themselves is there once these are gone, though all that was made of them goes with them
+    const folded = await accept({ direction: 'third', fold: true })
+    assert.deepEqual((await memory.entries({ taskKey: 'me' })).map((i) => [i.id, i.content, i.derived]).sort(), [[all[2], contents[2], undefined], [all[3], contents[3], undefined], [folded.entries[0], text, undefined]].sort())
+  }
+})
+
+test('what must not be forgotten is not folded away, whatever led to it', async (t) => {
+  const memory = memoryOf(t), { ask } = model((rows) => { const dream = rows.find((r) => r.dream); return dream ? [{ kind: 'topic', text: 'Tea and milk, in short.', evidence: cite(dream.source, rows.find((r) => r.text.includes('milk'))!.source) }] : [{ kind: 'topic', text: 'Tea keeps Mei awake.', evidence: cite(1, 2) }] }), dreams = dreaming(memory, { ask })
+  const [rule] = await fill(memory, said.slice(0, 1), { grade: 'authoritative' }), [tea] = await fill(memory, said.slice(1, 2))
+  await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+  const [milk] = await fill(memory, ['Mei drank milk at ten in the evening.']), before = ids(await memory.entries({ taskKey: 'me' })), dream = await dreams.dream({ taskKey: 'me', fold: true })
+  assert.deepEqual([dream.found, dream.read], [[], [milk]], 'an earlier dream led to it')
+  // nor where it was marked so, or put into the dream, after that was dreamt
+  const found = [{ what: 'entry' as const, form: 'topic' as const, text: 'Tea and milk.', from: [tea!, milk!] }, { what: 'entry' as const, form: 'topic' as const, text: 'No sleep, but milk.', from: [rule!, milk!] }]
+  const { entries, left } = await dreams.accept({ ...dream, found: found.slice(1) })
+  assert.deepEqual([entries, left, ids(await memory.entries({ taskKey: 'me' }))], [[], found.slice(1), before])
+  const next = await dreams.dream({ taskKey: 'me', direction: 'other', fold: true })
+  assert.equal((await dreams.accept({ ...next, found: found.slice(0, 1) })).left.length, 0, 'what is not made of it can be')
+})
+
+test('a dream that was taken back keeps its number, and what somebody said since of a tie that it saw is theirs', async (t) => {
+  const memory = memoryOf(t), dreams = dreaming(memory, { ask: model((rows) => (rows.length < 5 ? [{ kind: 'link', text: 'Travel.', evidence: cite(1, 3) }] : [{ kind: 'topic', text: 'All of it.', evidence: cite(1, 2) }])).ask }), all = await fill(memory), accept = async () => dreams.accept(await dreams.dream({ taskKey: 'me' }))
+  const first = await accept()
+  assert.deepEqual((await memory.ties([all[0]!], ['reminds-of'])).map((l) => [l.note, l.derived]), [['Travel.', true], ['Travel.', true]])
+  await memory.link(all[0]!, all[2]!, { kind: 'reminds-of', symmetric: true, note: 'mine' })
+  assert.equal(await dreams.undo(first.id, { taskKey: 'me' }), true)
+  assert.deepEqual((await memory.ties([all[0]!], ['reminds-of'])).map((l) => [l.note, l.derived]), [['mine', undefined], ['mine', undefined]])
+
+  await fill(memory, ['Rain.'])
+  const second = await accept()
+  assert.deepEqual([second.id > first.id, await dreams.undo(first.id, { taskKey: 'me' }), ids(await memory.entries({ taskKey: 'me', kind: 'dream' }))], [true, false, second.entries], 'told once more, it takes back no other')
+})
+
 test('nothing of what is forgotten stays in what a dream made of it, nor in the file', async (t) => {
   const path = join(folder(t), 'memory.db'), memory = memoryOf(t, {}, path), { ask } = model(() => [{ kind: 'topic', text: 'Zanzibar keeps Mei awake; 桑给巴尔.', evidence: cite(1, 2) }, { kind: 'link', text: 'Both name Zanzibar.', evidence: cite(1, 3) }]), dreams = dreaming(memory, { ask })
   const [trip] = await fill(memory, ['Mei flies to Zanzibar. 小梅飞桑给巴尔。', ...said])

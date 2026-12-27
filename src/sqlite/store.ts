@@ -6,8 +6,13 @@ import { grades, hashOf, keptAs, metadataFor, namesOf, nodeOf, timeOf, timeText,
 import { indexOf, indexPairs, openDatabase, ownOf, type Standing } from './schema.ts'
 
 const ties = 'FROM lyntai_memory_edge e WHERE e.from_id = n.id AND e.connects = 1'
+/**
+ * That the reason an entry has came with what took its place, and not with an end of its own. An earlier version did not note it, nor does the .NET library where it writes to the same file: there an end of its own is
+ * where it stopped holding before it was replaced.
+ */
+const came = (row = '') => `(${row}ended_reason IS NOT NULL AND ${row}superseded_at IS NOT NULL AND COALESCE(${row}reason_came, ${row}valid_to IS NULL OR ${row}valid_to > ${row}superseded_at))`
 const columns = `n.id, n.task_key, n.scope, n.headline, n.content, n.occurrence, n.grade, n.metadata, n.stability, n.difficulty, n.salience, n.valid_from, n.valid_to,
-  n.superseded_by, n.superseded_at, n.ended_reason, n.revision, n.entry_kind, n.standing, n.days, n.derived, n.recheck, n.confirmed_at, n.created_at, n.last_recalled_position,
+  n.superseded_by, n.superseded_at, n.ended_reason, ${came('n.')} AS reason_came, n.written_at, n.revision, n.entry_kind, n.standing, n.days, n.derived, n.recheck, n.confirmed_at, n.created_at, n.last_recalled_position,
   (SELECT COUNT(*) ${ties}) AS degree,
   (SELECT COALESCE(SUM(e.weight), 0) ${ties}) AS strength,
   (SELECT COALESCE(MAX(e.strengthened_position), 0) ${ties}) AS tied_at`
@@ -17,8 +22,6 @@ const inQuestion = 'AND n.standing IS @standing AND (@kind IS NULL OR n.entry_ki
 /** The entries of these numbers. What else is asked of them has a `+` before the engine: SQLite would go by its index otherwise, through all there are, to come by a few. */
 const byIds = 'n.id IN (SELECT value FROM json_each(@ids))'
 const isOver = '(n.superseded_at IS NOT NULL OR n.valid_to IS NOT NULL)'
-/** That the reason an entry has came with what took its place, and not with an end of its own: such an end is where it stopped holding, before it was replaced. */
-const cameWithSuccessor = '(superseded_at IS NOT NULL AND (valid_to IS NULL OR valid_to > superseded_at))'
 /** The entry that another wording finds. */
 const ownerOf = 'CAST(substr(n.occurrence, 5) AS INTEGER)'
 /** The rows by which an entry can be found: its own, and those of its other wordings; and the entry each of them means. */
@@ -37,6 +40,8 @@ const isReadOnly = (error: unknown): boolean => isRefusal(error) && ((error as {
 /** Keeps a memory in a SQLite file, which may be your application's own. Several can share one file, each under the name of its engine, and none sees another's entries. */
 export class SqliteStore implements MemoryStore {
   readonly #db: DatabaseSync
+  /** Sees to what others have written to a file that lacks something and is opened for reading alone. */
+  readonly #follow?: () => void
   readonly #engine: string
   readonly #statements = new Map<string, StatementSync>()
   readonly #apart = new Map<string, boolean>()
@@ -44,7 +49,9 @@ export class SqliteStore implements MemoryStore {
   #compared?: { vector: Float32Array; key: string; hits: Hit[] }
 
   constructor(path: string, engine = 'memory') {
-    this.#db = openDatabase(path)
+    const { database, follow } = openDatabase(path)
+    this.#db = database
+    this.#follow = follow
     this.#engine = engine
   }
 
@@ -94,6 +101,7 @@ export class SqliteStore implements MemoryStore {
   }
 
   #within<T>(begin: string, work: () => T): T {
+    this.#follow?.()
     this.#db.exec(begin)
     this.#compared = undefined
     try {
@@ -116,6 +124,12 @@ export class SqliteStore implements MemoryStore {
       ON CONFLICT (engine) DO UPDATE SET position = @at, moved_at = @now`, { at, now: timeText(now) })
   }
 
+  numbered(least = 0): number {
+    const held = this.#get("SELECT seq FROM main.sqlite_sequence WHERE name = 'lyntai_memory_node'", {})?.seq as number | undefined
+    if (least > (held ?? 0)) this.#run(held === undefined ? "INSERT INTO main.sqlite_sequence (name, seq) VALUES ('lyntai_memory_node', @least)" : "UPDATE main.sqlite_sequence SET seq = @least WHERE name = 'lyntai_memory_node'", { least })
+    return Math.max(least, held ?? 0)
+  }
+
   insert(node: NewNode): number {
     return this.#insert('@engine', node.apart ? 'beside' : undefined, node)
   }
@@ -123,14 +137,14 @@ export class SqliteStore implements MemoryStore {
   #insert(engine: string, standing: Standing | undefined, node: Omit<NewNode, 'apart'>): number {
     const values = {
       taskKey: node.taskKey, scope: node.scope, headline: node.headline, content: node.content, hash: hashOf(node), occurrence: node.occurrence, grade: grades[node.grade ?? 'associative'],
-      metadata: metadataFor(node), now: timeText(node.now), position: node.position, stability: node.stability, validFrom: timeText(node.validFrom), validTo: timeText(node.validTo),
+      metadata: metadataFor(node), now: timeText(node.now), restated: timeText(node.restated), position: node.position, stability: node.stability, validFrom: timeText(node.validFrom), validTo: timeText(node.validTo),
       kind: node.kind, standing, days: node.days?.join(' '), recheck: node.recheck, derived: node.derived && 1, id: node.id, difficulty: node.difficulty, salience: node.salience,
     }
     // the entry last begun has the key of the words, and one before it makes way
     this.#run(`UPDATE lyntai_memory_node SET content_hash = content_hash || '#' || id WHERE engine = ${engine} AND task_key = @taskKey AND scope = @scope AND content_hash = @hash`, values)
     const { id } = this.#get(`INSERT INTO lyntai_memory_node (id, difficulty, salience, engine, task_key, scope, headline, content, content_hash, occurrence, grade, metadata, created_at, written_at,
         last_recalled_position, stability, valid_from, valid_to, entry_kind, standing, days, recheck, derived)
-      VALUES ((SELECT @id WHERE NOT EXISTS (SELECT 1 FROM lyntai_memory_node WHERE id = @id)), COALESCE(@difficulty, 5), COALESCE(@salience, 1), ${engine}, @taskKey, @scope, @headline, @content, @hash, @occurrence, @grade, @metadata, @now, @now, @position, @stability, @validFrom, @validTo, @kind, @standing, @days, @recheck, @derived)
+      VALUES ((SELECT @id WHERE @id > COALESCE((SELECT seq FROM main.sqlite_sequence WHERE name = 'lyntai_memory_node'), 0)), COALESCE(@difficulty, 5), COALESCE(@salience, 1), ${engine}, @taskKey, @scope, @headline, @content, @hash, @occurrence, @grade, @metadata, @now, COALESCE(@restated, @now), @position, @stability, @validFrom, @validTo, @kind, @standing, @days, @recheck, @derived)
       RETURNING id`, values)!
     indexPairs(this.#db, id)
     return id
@@ -143,8 +157,8 @@ export class SqliteStore implements MemoryStore {
     // an entry that was ended keeps the time it held
     const changes = {
       headline: 'COALESCE(@headline, headline)', grade: 'COALESCE(@grade, grade)', metadata: metadata === undefined ? 'metadata' : '@metadata', recheck: 'COALESCE(@recheck, recheck)',
-      valid_from: `CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN COALESCE(@validFrom, valid_from) ELSE valid_from END`,
-      valid_to: `CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN COALESCE(@validTo, valid_to) ELSE valid_to END`,
+      valid_from: `CASE WHEN ended_reason IS NULL OR ${came()} THEN COALESCE(@validFrom, valid_from) ELSE valid_from END`,
+      valid_to: `CASE WHEN ended_reason IS NULL OR ${came()} THEN COALESCE(@validTo, valid_to) ELSE valid_to END`,
     }
     this.#run(`UPDATE lyntai_memory_node SET ${Object.entries(changes).map(([column, value]) => `${column} = ${value}`).join(', ')}, days = COALESCE(@days, days), written_at = @now,
         last_recalled_position = COALESCE(@used, last_recalled_position), content_hash = COALESCE(@hash, content_hash), occurrence = CASE WHEN @hash IS NULL THEN occurrence ELSE @occurrence END,
@@ -163,7 +177,8 @@ export class SqliteStore implements MemoryStore {
   inWords(identity: Identity): Node[] {
     // '$' comes right after the '#' that marks one that made way, so this is a range of the index
     // every write asks this, so all of it is told apart by the index: with a scope that may be any, it would go through the whole task
-    return this.#nodes(`n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash >= @hash AND n.content_hash < @hash || '$' ORDER BY n.id DESC`, { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity) })
+    return this.#nodes(`n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash >= @hash AND n.content_hash < @hash || '$' AND n.derived IS @derived ORDER BY n.id DESC`,
+      { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity), derived: identity.derived && 1 })
   }
 
   list({ taskKey, ids, scope, content, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
@@ -248,24 +263,25 @@ export class SqliteStore implements MemoryStore {
     return this.#compared.hits.slice(0, limit)
   }
 
-  tie({ from, to, kind, position, weight = 1, connects, adds = false, note, seen }: NewTie): void {
-    this.#run(`INSERT INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects, note, seen) VALUES (@from, @to, @kind, @weight, @position, COALESCE(@connects, 1), @note, @seen)
+  tie({ from, to, kind, position, weight = 1, connects, adds = false, derived, note, seen }: NewTie): void {
+    // what a program says of a tie gives way to what somebody says of it, and never the other way round
+    this.#run(`INSERT INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects, note, seen, derived) VALUES (@from, @to, @kind, @weight, @position, COALESCE(@connects, 1), @note, @seen, NULLIF(@derived, 0))
       ON CONFLICT (from_id, to_id, kind) DO UPDATE SET weight = weight + @weight * @adds, strengthened_position = excluded.strengthened_position, connects = COALESCE(@connects, connects),
-        note = COALESCE(excluded.note, note), seen = COALESCE(excluded.seen, seen)`,
-    { from, to, kind, weight, position, connects: connects === undefined ? undefined : Number(connects), adds: Number(adds), note, seen })
+        note = CASE WHEN @derived = 0 AND derived = 1 THEN @note WHEN @derived = 1 AND derived IS NULL THEN note ELSE COALESCE(@note, note) END, seen = COALESCE(excluded.seen, seen), derived = CASE WHEN @derived = 0 THEN NULL ELSE derived END`,
+    { from, to, kind, weight, position, connects: connects === undefined ? undefined : Number(connects), adds: Number(adds), derived: derived === undefined ? undefined : Number(derived), note, seen })
   }
 
   untie(from: number, to: number, kinds: string[]): void {
     this.#run('DELETE FROM lyntai_memory_edge WHERE from_id = @from AND to_id = @to AND kind IN (SELECT value FROM json_each(@kinds))', { from, to, kinds: JSON.stringify(kinds) })
   }
 
-  neighbours(ids: number[], taskKey: string, reads: { kinds?: string[]; without?: string[]; perKind: number; total: number }): Neighbour[] {
+  neighbours(ids: number[], taskKey: string, reads: { kinds?: string[]; without?: string[]; perKind: number; total: number; saidOnly?: boolean }): Neighbour[] {
     return this.#all(`SELECT to_id AS id, from_id AS "from", kind, weight, strengthened_position AS position, note
       FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY kind ORDER BY weight DESC, to_id DESC) AS kind_place
             FROM (SELECT e.*, ROW_NUMBER() OVER (PARTITION BY e.to_id, e.kind ORDER BY e.weight DESC, e.from_id DESC) AS pair_place
                   FROM lyntai_memory_edge e CROSS JOIN lyntai_memory_node t ON t.id = e.to_id
                   WHERE e.from_id IN (SELECT value FROM json_each(@ids)) AND e.to_id NOT IN (SELECT value FROM json_each(@ids)) AND t.engine = @engine AND t.task_key = @taskKey
-                    AND (@kinds IS NULL OR e.kind IN (SELECT value FROM json_each(@kinds))) AND e.kind NOT IN (SELECT value FROM json_each(@without)))
+                    AND (@kinds IS NULL OR e.kind IN (SELECT value FROM json_each(@kinds))) AND e.kind NOT IN (SELECT value FROM json_each(@without))${reads.saidOnly ? ' AND e.derived IS NULL AND t.derived IS NULL' : ''})
             WHERE pair_place = 1)
       WHERE kind_place <= @perKind ORDER BY weight DESC, to_id DESC, kind LIMIT @total`, {
       ids: listed(ids), taskKey, kinds: reads.kinds && JSON.stringify(reads.kinds), without: JSON.stringify(reads.without ?? []), perKind: atMost(reads.perKind), total: atMost(reads.total),
@@ -273,9 +289,9 @@ export class SqliteStore implements MemoryStore {
   }
 
   ties(ids: Iterable<number>, kinds?: string[]): Tie[] {
-    const by = (end: string) => `SELECT from_id AS "from", to_id AS "to", kind, weight, note, strengthened_position AS position, connects, seen FROM lyntai_memory_edge
+    const by = (end: string) => `SELECT from_id AS "from", to_id AS "to", kind, weight, note, strengthened_position AS position, connects, seen, derived FROM lyntai_memory_edge
       WHERE ${end} IN (SELECT value FROM json_each(@ids)) AND (@kinds IS NULL OR kind IN (SELECT value FROM json_each(@kinds)))`
-    return this.#all(`${by('from_id')} UNION ${by('to_id')} ORDER BY 1, 2, 3`, { ids: listed(ids), kinds: kinds && JSON.stringify(kinds) }).map((row) => ({ ...noted(row), connects: row.connects === 1, seen: row.seen ?? undefined }) as Tie)
+    return this.#all(`${by('from_id')} UNION ${by('to_id')} ORDER BY 1, 2, 3`, { ids: listed(ids), kinds: kinds && JSON.stringify(kinds) }).map((row) => ({ ...noted(row), connects: row.connects === 1, seen: row.seen ?? undefined, derived: row.derived === 1 ? true : undefined }) as Tie)
   }
 
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined {
@@ -294,7 +310,7 @@ export class SqliteStore implements MemoryStore {
 
   derivedFrom(ids: number[]): number[] {
     return this.#all(`SELECT DISTINCT n.id FROM lyntai_memory_edge e JOIN lyntai_memory_node n ON n.id = e.from_id
-      WHERE e.to_id IN (SELECT value FROM json_each(@ids)) AND e.kind = 'comes-from' AND n.derived = 1 AND +n.engine = @engine ORDER BY n.id`, { ids: listed(ids) }).map((row) => row.id)
+      WHERE e.to_id IN (SELECT value FROM json_each(@ids)) AND e.kind = 'comes-from' AND (n.derived = 1 OR e.derived = 1) AND +n.engine = @engine ORDER BY n.id`, { ids: listed(ids) }).map((row) => row.id)
   }
 
   earlier(ids: number[]): Map<number, Node[]> {
@@ -312,17 +328,19 @@ export class SqliteStore implements MemoryStore {
   }
 
   supersede(id: number, by: number, at: Date, reason?: string): void {
-    this.#run('UPDATE lyntai_memory_node SET superseded_by = @by, superseded_at = @at, ended_reason = COALESCE(@reason, ended_reason), revision = revision + 1 WHERE id = @id AND engine = @engine', { id, by, at: timeText(at), reason })
+    this.#run(`UPDATE lyntai_memory_node SET superseded_by = @by, superseded_at = @at, ended_reason = COALESCE(@reason, ended_reason),
+        reason_came = CASE WHEN @reason IS NOT NULL THEN 1 WHEN ended_reason IS NOT NULL AND superseded_at IS NULL THEN 0 ELSE reason_came END, revision = revision + 1
+      WHERE id = @id AND engine = @engine`, { id, by, at: timeText(at), reason })
   }
 
   end(id: number, reason: string, at: Date): boolean {
-    return this.#run(`UPDATE lyntai_memory_node SET ended_reason = @reason, revision = revision + 1, valid_to = CASE WHEN valid_to IS NULL OR valid_to > @at THEN @at ELSE valid_to END
+    return this.#run(`UPDATE lyntai_memory_node SET ended_reason = @reason, reason_came = 0, revision = revision + 1, valid_to = CASE WHEN valid_to IS NULL OR valid_to > @at THEN @at ELSE valid_to END
       WHERE id = @id AND engine = @engine AND ended_reason IS NULL`, { id, reason, at: timeText(at) }) > 0
   }
 
   reopen(id: number): void {
     // when somebody ended it, that was its end from then on, whatever its writer had said before
-    this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, valid_to = CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN valid_to END, ended_reason = NULL, revision = revision + 1
+    this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, valid_to = CASE WHEN ended_reason IS NULL OR ${came()} THEN valid_to END, ended_reason = NULL, reason_came = NULL, revision = revision + 1
       WHERE id = @id AND engine = @engine AND (superseded_at IS NOT NULL OR ended_reason IS NOT NULL)`, { id })
   }
 
@@ -334,7 +352,7 @@ export class SqliteStore implements MemoryStore {
     const values = { taskKey, ids: ids && listed(ids) }
     if (ids) {
       // why one took the place of another was said with it
-      this.#run(`UPDATE lyntai_memory_node SET ended_reason = NULL, revision = revision + 1 WHERE ended_reason IS NOT NULL AND ${cameWithSuccessor}
+      this.#run(`UPDATE lyntai_memory_node SET ended_reason = NULL, reason_came = NULL, revision = revision + 1 WHERE ${came()}
         AND superseded_by IN (SELECT n.id FROM lyntai_memory_node n WHERE ${byIds} AND +n.engine = @engine AND n.task_key = @taskKey)`, values)
       this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, revision = revision + 1
         WHERE superseded_by IN (SELECT n.id FROM lyntai_memory_node n WHERE ${byIds} AND n.derived = 1 AND +n.engine = @engine AND n.task_key = @taskKey)`, values)

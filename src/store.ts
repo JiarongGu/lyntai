@@ -28,28 +28,30 @@ export interface Node extends MemoryEntry {
   tiedAt: number
   /** What was stated of it as such, and not only put into the metadata: by this one happening is told from another. */
   said: Pick<MemoryEntry, 'by' | 'at' | 'source' | 'story'>
-  /** The two ends its validity is made of: the one that was stated or decided, and that at which another took its place. */
-  ends: { stated?: Date; replaced?: Date }
+  /** The two ends its validity is made of: the one that was stated or decided, and that at which another took its place; and whether the reason came with that other, and goes with it, or is of an end of its own. */
+  ends: { stated?: Date; replaced?: Date; reasonCame?: true }
+  /** When it was last written, or something said of it. */
+  restated: Date
 }
 
-/** What makes two writes one entry, as long as they speak of the same time. */
-export type Identity = Pick<MemoryEntry, 'taskKey' | 'scope' | 'content' | 'occurrence' | 'kind'>
+/** What makes two writes one entry, as long as they speak of the same time. What was derived is never one with what somebody said, whatever the words. */
+export type Identity = Pick<MemoryEntry, 'taskKey' | 'scope' | 'content' | 'occurrence' | 'kind' | 'derived'>
 
 /** What is stated of an entry: what is left out stays as it is. */
 export type Stated = Partial<Pick<MemoryEntry, 'headline' | 'grade' | 'metadata' | 'days' | 'by' | 'at' | 'source' | 'story' | 'note' | 'recheck'>> & { validFrom?: Date; validTo?: Date }
 
 export interface NewNode extends Identity, Stated {
   headline: string
-  derived?: true
   apart?: true
   position: number
   stability: number
   /** As every new entry has them when left out. */
   difficulty?: number
   salience?: number
-  /** When it is written. */
+  /** When it is written, and when it was last, where that is not the same. */
   now: Date
-  /** The number it had elsewhere: it is given that again where no other has it. */
+  restated?: Date
+  /** The number it had elsewhere. It is given that again where no entry has ever had it: history and notes may still name one that is gone, and are never to mean another by it. */
   id?: number
 }
 
@@ -100,6 +102,8 @@ export interface NewTie {
   connects?: boolean
   /** Whether making it again adds to its weight. False when left out. */
   adds?: boolean
+  /** Whether nobody stated it, but a program saw it. False where somebody does, which makes it theirs from then on, with what they say of it. Left out, it stays whose it is. */
+  derived?: boolean
   note?: string
   /** Of a tie to what an entry came from: how that stood then. */
   seen?: string
@@ -126,6 +130,8 @@ export interface MemoryStore {
   position(): { at: number; moved?: Date }
   moveTo(at: number, now: Date): void
 
+  /** The highest number an entry here has ever had. None that comes later gets one up to `least` either: they were given where a task comes from, and it may name one that is gone. */
+  numbered(least?: number): number
   insert(node: NewNode): number
   /** Writes what is stated of an entry that is there. With `used` it is written again, and fresh; without, only more is said of it. `identity` where it is another happening now. */
   state(id: number, stated: Stated, how: { now: Date; used?: number; identity?: Identity }): void
@@ -146,15 +152,15 @@ export interface MemoryStore {
 
   tie(tie: NewTie): void
   untie(from: number, to: number, kinds: string[]): void
-  /** What these are tied to in their task, one tie of each kind to each, the strongest first. */
-  neighbours(ids: number[], taskKey: string, reads: { kinds?: string[]; without?: string[]; perKind: number; total: number }): Neighbour[]
+  /** What these are tied to in their task, one tie of each kind to each, the strongest first. With `saidOnly` neither by a tie nor to an entry that is derived. */
+  neighbours(ids: number[], taskKey: string, reads: { kinds?: string[]; without?: string[]; perKind: number; total: number; saidOnly?: boolean }): Neighbour[]
   /** The ties these have, to and from. */
   ties(ids: Iterable<number>, kinds?: string[]): Tie[]
   /** The entry written before this one that is no kind of its own: in the same scope, or anywhere in the task with the same value under a metadata key. */
   before(id: number, taskKey: string, by: { scope: string } | { key: string; value: string }): number | undefined
   /** What each came from. */
   sources(ids: number[]): Map<number, Source[]>
-  /** What was derived from these. */
+  /** What was derived from these, or came from one of them by a tie that is. */
   derivedFrom(ids: number[]): number[]
   /** What each took the place of, and what that had taken the place of, the latest first. */
   earlier(ids: number[]): Map<number, Node[]>

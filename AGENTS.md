@@ -36,16 +36,20 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 
 - Nobody's words are changed or lost but by whoever wrote them, or by `forget`. What is made of others is `derived`: it says from which entries it is, puts none of them away, is told only while these are as they were, and goes when one of
   them is forgotten. The core sees to that for all, whoever made it.
+- **A number is given once.** What names an entry that is gone, in history, in a note or in somebody's program, never comes to mean another. A dream that was taken back keeps its number as well.
+- **The same words are not the same entry** where one was derived and the other said, where two dreams wrote them, or where two matters ended in them: whoever takes one away leaves the other.
+- **What came with what is noted as it is written**, such as whose a reason is, or whether a tie is anybody's word. It is not worked out afterwards from times or numbers.
+- What `change` hands out is good until it is made or refused, and no longer.
 - An entry goes on changing after something was read of it. So whoever writes later than it read says which `revision` it saw, within one `change`.
 - What an application writes is never taken for something the memory noted: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`.
 - Why something was replaced or ended stands with what gave way, and is told with it to whoever finds what holds now. It is somebody's word: nobody makes one up, and it says why and changes nothing else. A model that gives none has given none.
-- A language model proposes, and somebody else decides: by `src/tools.ts` it writes what it heard, and ends or replaces nothing unless `approve` says so, to the entry as it was read. Whose memory it is and what is noted of a write are never among what a model can give.
+- A language model proposes, and somebody else decides: by `src/tools.ts` it writes what it heard, and ends or replaces nothing unless `approve` says so, to the entry as it was read. The one way around that is `times`, which is off, as in the .NET library, and says what it lets through. Whose memory it is and what is noted of a write are never among what a model can give.
 - What is told in a prompt is one line for each entry, by `oneLine`, whatever is in it.
-- `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may.
+- `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may. And nothing of what is hidden is told with another.
 - Table and column names in `src/sqlite/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns; never rename one or give it another meaning. What is in the
   file and is no entry stands under the engine that `ownOf` names, or in a table of its own, so that a program that does not know it never sees it.
 - Files of every version there was open, and tell what they told: `test/files/` has one of each, written by that version. What has to be turned into today's form is in `src/sqlite/upgrade.ts`
-  alone. Who only reads reads them as well, and not a byte is changed.
+  alone. Who only reads reads them as well, by the same steps in a copy in memory, and not a byte is changed: so both tell the same.
 - SQL that asks for entries by their numbers goes by `byIds`, or it goes through all there are.
 - People write in Chinese as much as in English, and the index of pairs that finds it is another part of SQLite: what is tried in the one is tried in the other.
 

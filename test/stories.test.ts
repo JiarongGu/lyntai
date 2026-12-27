@@ -48,6 +48,14 @@ test('a story goes on through what came from its entries, what replaced them, an
   assert.deepEqual(await retrace(memory, { taskKey: 'other', id: dread.id }), [])
 })
 
+test('what where hides is not told by what took its place either, nor does it cut a story in two', async (t) => {
+  const memory = memoryOf(t), paris = await memory.remember({ ...home, content: 'Mei lives in Paris.', at: on(1) }), rome = await memory.remember({ ...home, content: 'Mei lives in Rome.', at: on(2), supersedes: [paris.id], reason: 'She fell in love.' }), oslo = await memory.remember({ ...home, content: 'Mei lives in Oslo.', at: on(3), supersedes: [rome.id] })
+  const [all] = await retrace(memory, { taskKey: 'me', id: oslo.id }), [some] = await retrace(memory, { taskKey: 'me', id: oslo.id, where: (e) => e.id !== rome.id })
+  assert.deepEqual([ids(all!.items), all!.items[2]?.earlier?.length, ids(some!.items), some!.items[1]?.earlier?.map((e) => e.id)], [[paris.id, rome.id, oslo.id], 2, [paris.id, oslo.id], [paris.id]])
+  const told = JSON.stringify(await retrace(memory, { taskKey: 'me', id: oslo.id, where: (e) => e.id !== paris.id }))
+  assert.deepEqual([told.includes('Paris'), told.includes('love'), told.includes('Rome')], [false, false, true])
+})
+
 test('what is unsettled comes back by itself on its day, until somebody says how it ended', async (t) => {
   const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), due = async (quietDays = 3) => ids(await book.due({ taskKey: 'me', quietDays }))
   const quarrel = await memory.remember({ ...home, content: 'Argued with the landlord.' }), deposit = await book.open({ ...home, content: 'The landlord owes the deposit.', from: [quarrel.id] })
@@ -82,6 +90,14 @@ test('two who say it in the same words have two matters, and one that was number
   await assert.rejects(book.open({ ...call, occurrence: 'm1' }), /'m1' is over/)
   await assert.rejects(book.open({ ...call }, { from: '2025-02-30' }), /is no day such as/)
   assert.equal(matterOf((await memory.expand(event.id)).items[0]!), undefined)
+})
+
+test('two matters that ended in the same words ended each by itself', async (t) => {
+  for (const [calls, done] of [[['Call Mei.', 'Call Lin.'], 'Called.'], [['给小梅打电话。', '给小林打电话。'], '打过了。']] as const) {
+    const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), ended: number[] = []
+    for (const content of calls) { const { id } = await book.open({ ...home, content }); ended.push(id, (await book.settle({ id, taskKey: 'me' }, { scope: 'home', content: done }))!) }
+    assert.deepEqual([new Set(ended).size, ids((await retrace(memory, { taskKey: 'me', id: ended[0]! }))[0]!.items), ids((await retrace(memory, { taskKey: 'me', id: ended[2]! }))[0]!.items)], [4, ended.slice(0, 2), ended.slice(2)])
+  }
 })
 
 test('a feeling goes with what was said, and takes no place from what was asked for', async (t) => {

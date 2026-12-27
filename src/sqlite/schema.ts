@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { narrow, pairsIn, wholeWord } from '../search-terms.ts'
-import { dreamt, putAway, stoodFor, upgrade } from './upgrade.ts'
+import { outgrown, upgrade } from './upgrade.ts'
 
 /**
  * Where a row stands: an entry that every recall may tell when there is nothing here, or one that is kept apart, `beside`. A `cue` is another wording that finds an entry
@@ -42,8 +42,8 @@ export const indexOf = (standing: string | null | undefined): string => (standin
 
 // The tables, columns and indexes are those of Lyntai for .NET, less what is not used here, so a file it wrote opens as it is. Our own are the vectors, kept with
 // their entry so that nothing of an entry outlives it; the index of pairs, and the index of what is kept apart; the notes of what is built on the memory; and the
-// columns in `added` that library has none of: an entry's kind, where it stands, the days it came up, and whether it is derived; what was said of a tie, and how a
-// source stood when something was written from it; and when the memory last moved on.
+// columns in `added` that library has none of: an entry's kind, where it stands, the days it came up, whether it is derived, and whether the reason of its end came with what took its
+// place; what was said of a tie, how a source stood when something was written from it, and whether it was no person who tied the two; and when the memory last moved on.
 const schema = `
 CREATE TABLE IF NOT EXISTS lyntai_memory_position (engine TEXT PRIMARY KEY, position REAL NOT NULL, moved_at TEXT NULL);
 CREATE TABLE IF NOT EXISTS lyntai_memory_node (
@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_node (
   entry_kind TEXT NULL,
   standing TEXT NULL,
   days TEXT NULL,
-  derived INTEGER NULL
+  derived INTEGER NULL,
+  reason_came INTEGER NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_lyntai_memory_node_dedup ON lyntai_memory_node(engine, task_key, scope, content_hash);
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_node_order ON lyntai_memory_node(engine, task_key, scope) WHERE standing IS NULL;
@@ -94,6 +95,7 @@ CREATE TABLE IF NOT EXISTS lyntai_memory_edge (
   connects INTEGER NOT NULL DEFAULT 1,
   note TEXT NULL,
   seen TEXT NULL,
+  derived INTEGER NULL,
   PRIMARY KEY (from_id, to_id, kind)
 );
 CREATE INDEX IF NOT EXISTS ix_lyntai_memory_edge_to ON lyntai_memory_edge(to_id);
@@ -146,52 +148,65 @@ const added: Record<string, Record<string, string>> = {
   lyntai_memory_position: { moved_at: 'TEXT NULL' },
   lyntai_memory_node: {
     written_at: 'TEXT NULL', difficulty: 'REAL NOT NULL DEFAULT 5', recheck: 'TEXT NULL', confirmed_at: 'TEXT NULL', entry_kind: 'TEXT NULL', standing: 'TEXT NULL', days: 'TEXT NULL',
-    derived: 'INTEGER NULL',
+    derived: 'INTEGER NULL', reason_came: 'INTEGER NULL',
   },
-  lyntai_memory_edge: { note: 'TEXT NULL', seen: 'TEXT NULL' },
+  lyntai_memory_edge: { note: 'TEXT NULL', seen: 'TEXT NULL', derived: 'INTEGER NULL' },
 }
-const tables = /CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)[^;]+;/g
+const tables = /CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)[^;]+;/g, indexes = /CREATE (?:UNIQUE )?INDEX IF NOT EXISTS \w+ ON (\w+)\([^;]+;/g, metaTriggers = /CREATE TRIGGER IF NOT EXISTS (lyntai_memory_node_meta)_\w+ [^]+?END;/g
+/** The tables that are written to when a file is brought up to date. */
+const changing = ['lyntai_memory_position', 'lyntai_memory_node', 'lyntai_memory_edge', 'lyntai_memory_note', 'lyntai_memory_node_meta']
 
-export function openDatabase(path: string): DatabaseSync {
+const namesIn = (database: DatabaseSync, sql: string): string[] => database.prepare(sql).all().map((row) => row.name as string)
+const columnsOf = (database: DatabaseSync, table: string, where = 'main'): string[] => namesIn(database, `SELECT name FROM pragma_table_info('${table}', '${where}')`)
+
+/** Which tables a file has, and what it lacks of today's form. */
+function formOf(database: DatabaseSync) {
+  const there = namesIn(database, "SELECT name FROM main.sqlite_master WHERE type = 'table'")
+  const lacking = Object.entries(added).flatMap(([table, columns]) => {
+    const held = columnsOf(database, table)
+    return held.length === 0 ? [] : Object.entries(columns).filter(([column]) => !held.includes(column)).map(([column, type]) => ({ table, column, type }))
+  })
+  return { there, lacking, isNew: !there.includes('lyntai_memory_node'), isOlder: lacking.length > 0 || [...schema.matchAll(tables)].some(([, name]) => !there.includes(name!)) }
+}
+const ofEntries = (lacking: { table: string; column: string }[]): string[] => lacking.filter((c) => c.table === 'lyntai_memory_node').map((c) => c.column)
+
+/** Opens a file, and makes what it lacks. `follow` is there where that may not be written: it is called before each reading, and sees to what others have written meanwhile. */
+export function openDatabase(path: string): { database: DatabaseSync; follow?: () => void } {
   if (/^file:[^?]*#/.test(path)) throw new Error(`'${path}' would open another file, for '#' ends the path of a URI: make it by \`pathToFileURL(path).href\`, or write %23`)
   const database = new DatabaseSync(path, { timeout: 5000 })
   try {
-    const names = (sql: string) => database.prepare(sql).all().map((row) => row.name as string)
-    const lacking = () => Object.entries(added).flatMap(([table, columns]) => {
-      const held = names(`SELECT name FROM pragma_table_info('${table}', 'main')`)
-      return held.length === 0 ? [] : Object.entries(columns).filter(([column]) => !held.includes(column)).map(([column, type]) => ({ table, column, type }))
-    })
-    const there = names("SELECT name FROM main.sqlite_master WHERE type = 'table'"), isNew = !there.includes('lyntai_memory_node')
-    if (!isNew && !names("SELECT name FROM pragma_table_info('lyntai_memory_node')").includes('occurrence')) {
+    const { isNew, isOlder } = formOf(database)
+    if (!isNew && !columnsOf(database, 'lyntai_memory_node').includes('occurrence')) {
       throw new Error(`${path} was written by Lyntai for .NET 3.5.3 or earlier, which does not open as it is; nothing was changed. A later version of that library brings it up to date when it opens it`)
     }
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
-    const incomplete = [...schema.matchAll(tables)].filter(([, name]) => !there.includes(name!))
-    let readOnly = /[?&](?:mode=ro|immutable=1)\b/.test(path)
+    let readOnly = /[?&](?:mode=ro|immutable=1)\b/.test(path), follow: (() => void) | undefined
     /** Writes what the file lacks, whole and by one process, while others that open it as well wait. */
     const complete = (work: () => void) => {
-      if (!readOnly) try { return whole(database, work) } catch (error) { if (codeOf(error) !== refused) throw error }
+      if (!readOnly) try { return whole(database, 'BEGIN IMMEDIATE', work) } catch (error) { if (codeOf(error) !== refused) throw error }
       readOnly = true
     }
-    if (incomplete.length > 0 || lacking().length > 0) {
+    if (isOlder) {
       complete(() => {
-        for (const { table, column, type } of lacking()) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        // another may have done it while this one waited
+        const { lacking, isNew } = formOf(database)
+        for (const { table, column, type } of lacking) database.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
         database.exec(schema)
-        if (!isNew) upgrade(database)
+        if (!isNew) upgrade(database, ofEntries(lacking))
+        for (const table of outgrown) database.exec(`DROP TABLE IF EXISTS ${table}`)
       })
       if (readOnly && isNew) throw new Error(`there is no memory in ${path} yet, and it is opened for reading alone; open it once for writing, which makes one`)
-      if (readOnly) standIn(database, incomplete.map(([made]) => made), lacking())
+      if (readOnly) follow = standIn(database)
     }
     if (!readOnly) writeAhead(database)
     teach(database)
-    const unindexed = names(`SELECT id AS name FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize) AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize)
-      AND COALESCE(standing, '') NOT IN ('dreaming', 'gone')`)
+    const unindexed = unindexedIn(database)
     if (unindexed.length > 0) {
-      complete(() => { for (const id of unindexed) indexPairs(database, Number(id)) })
+      complete(() => { for (const id of unindexed) indexPairs(database, id) })
       if (readOnly) throw new Error(`${path} holds entries that another program wrote, and they are not indexed yet; open it once for writing, which does that`)
     }
-    return database
+    return { database, follow }
   } catch (error) {
     database.close()
     if (codeOf(error) === 14) throw new Error(`${path} cannot be read here: SQLite has to make a file beside it for that, and may not. Copy it to where it may, or, if nobody writes to it meanwhile, open it as 'file:<path>?immutable=1'`, { cause: error })
@@ -199,8 +214,8 @@ export function openDatabase(path: string): DatabaseSync {
   }
 }
 
-function whole(database: DatabaseSync, work: () => void): void {
-  database.exec('BEGIN IMMEDIATE')
+function whole(database: DatabaseSync, begin: string, work: () => void): void {
+  database.exec(begin)
   try {
     work()
     database.exec('COMMIT')
@@ -214,22 +229,40 @@ const codeOf = (error: unknown): number => ((error as { errcode?: number }).errc
 /** What SQLite says to whoever would write to a file that is opened for reading alone. */
 const refused = 8
 
-/** Makes up in memory for what a file lacks that an earlier version wrote and that nobody may write to: the tables, which are empty, and the columns. SQLite looks there first for a name. */
-function standIn(database: DatabaseSync, missing: string[], lacking: { table: string; column: string; type: string }[]): void {
-  // nothing is written that a key would have to be held to
-  database.exec('PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = OFF')
-  for (const made of missing) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
-  for (const [table, columns] of Map.groupBy(lacking, (c) => c.table)) {
-    // before there were kinds there were no dreams; and what these had put away holds, as it does once the file is brought up to date
-    const isPut = table === 'lyntai_memory_node' && isPlaced(database), derived = columns.some((c) => c.column === 'entry_kind') ? 'NULL' : `CASE WHEN ${dreamt('n')}${isPut ? ` OR ${stoodFor('n')}` : ''} THEN 1 END`
-    const held = database.prepare(`SELECT name FROM pragma_table_info('${table}', 'main')`).all().map(({ name }) => (isPut && /^superseded_(by|at)$/.test(String(name)) ? `CASE WHEN ${putAway('n')} THEN NULL ELSE n.${name} END AS ${name}` : `n.${name}`))
-    database.exec(`CREATE TEMP VIEW ${table} AS SELECT ${held.join(', ')}, ${columns.map(({ column, type }) => `${column === 'derived' ? derived : /DEFAULT (.+)$/.exec(type)?.[1] ?? 'NULL'} AS ${column}`).join(', ')} FROM main.${table} n`)
+/**
+ * Brings a copy in memory up to date of what is written to for that, where the file itself may not be written. SQLite looks there first for a name: so what is read is what would be read of the file once
+ * it is brought up to date. Gives what does it anew when somebody has written to the file, and leaves it at the file itself once somebody has brought that up to date.
+ */
+function standIn(database: DatabaseSync): () => void {
+  const written = () => database.prepare('PRAGMA main.data_version').get()!.data_version
+  function copy(): void {
+    const { there, lacking, isOlder } = formOf(database), isCopied = (table: string) => changing.includes(table) || !there.includes(table)
+    for (const [, name] of [...schema.matchAll(tables)].reverse()) database.exec(`DROP TABLE IF EXISTS temp.${name}`)
+    if (!isOlder) return
+    for (const [made, table] of [tables, metaTriggers, indexes].flatMap((some) => [...schema.matchAll(some)])) if (isCopied(table!)) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
+    // the triggers see to the metadata
+    for (const table of changing.filter((name) => there.includes(name) && name !== 'lyntai_memory_node_meta')) {
+      const held = columnsOf(database, table), both = columnsOf(database, table, 'temp').filter((name) => held.includes(name)).join(', ')
+      database.exec(`INSERT INTO temp.${table} (${both}) SELECT ${both} FROM main.${table}`)
+    }
+    upgrade(database, ofEntries(lacking))
+    // a file of the .NET library has no such index at all
+    if (!there.includes('lyntai_memory_node_pairs')) for (const id of unindexedIn(database)) indexPairs(database, id)
   }
+  database.exec('PRAGMA temp_store = MEMORY')
+  let seen: unknown
+  const follow = () => {
+    const now = written()
+    if (now !== seen) whole(database, 'BEGIN', copy)
+    seen = now
+  }
+  follow()
+  return follow
 }
 
-/** Whether a dream had put one entry in the place of others. */
-const isPlaced = (database: DatabaseSync): boolean => database.prepare("SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'lyntai_memory_claim'").get() !== undefined
-  && database.prepare("SELECT 1 FROM main.lyntai_memory_claim WHERE what = 'placed' LIMIT 1").get() !== undefined
+/** The entries of which nobody has noted yet which pairs they hold. */
+const unindexedIn = (database: DatabaseSync): number[] => database.prepare(`SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)
+  AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND COALESCE(standing, '') NOT IN ('dreaming', 'gone')`).all().map((row) => Number(row.id))
 
 /** Gives SQLite what the reading needs of it and it does not have. */
 function teach(database: DatabaseSync): void {

@@ -129,6 +129,10 @@ test('what somebody else changes while one decides is not overruled', async (t) 
   const memory = memoryOf(t), fee = await memory.remember({ ...home, content: 'The fee is ten.' }), call = writer(memory, { approve: async () => { await memory.amend(fee.id, { taskKey: 'me', note: 'and stays so' }); return true } })
   const said = await call('end', { id: fee.id, revision: 0, reason: 'It is six.' })
   assert.deepEqual([said.status, said.revisions[0].revision, (await memory.expand(fee.id)).items[0]?.validity], ['changed', 1, undefined])
+
+  // nor what is said meanwhile of the one that is to take its place
+  const six = await memory.remember({ ...home, content: 'The fee is six.' }), other = writer(memory, { approve: async ({ by }) => { await memory.amend(by!.id, { taskKey: 'me', by: 'somebody else' }); return true } }), then = await other('end', { id: fee.id, revision: 1, by: six.id, reason: 'It was lowered.' })
+  assert.deepEqual([then.status, then.revisions.map((r: { id: number; revision: number }) => [r.id, r.revision]), (await memory.expand(fee.id)).items[0]?.validity], ['changed', [[fee.id, 1], [six.id, 1]], undefined])
 })
 
 test('a model can note what is unsettled, and look back on one thing', async (t) => {

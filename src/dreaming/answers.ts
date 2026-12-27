@@ -37,7 +37,7 @@ export function findingsIn(reply: string, { rows }: Reading, isFold: boolean): F
       found.push({ what: 'link', text, from })
     } else if (kind === 'rule' || kind === 'topic' || kind === 'merge') {
       // a merge says once what was said twice, so it is made of what people said; and what must not be forgotten is not folded away
-      if ((kind === 'merge' && parents.length > 0) || ((kind === 'merge' || isFold) && sources.some((r) => r.item.grade === 'authoritative'))) continue
+      if ((kind === 'merge' && parents.length > 0) || ((kind === 'merge' || isFold) && rows.some((r) => (sources.includes(r) || from.includes(r.item.id)) && r.item.grade === 'authoritative'))) continue
       const revised = revises === undefined || revises === null ? undefined : parents.find((r) => r === rows[Number(revises) - 1])
       if (revises !== undefined && revises !== null && !revised) continue
       const builtOn = parents.filter((r) => r !== revised).map((r) => r.item.id)

@@ -83,7 +83,8 @@ export function nodeOf(row: Row): Node {
     strength: row.strength,
     tiedAt: row.tied_at,
     said: saidIn(Object.fromEntries(Object.entries(metadata).filter(([key]) => own.test(key)))),
-    ends: { stated: timeOf(row.valid_to), replaced: timeOf(row.superseded_at) },
+    ends: { stated: timeOf(row.valid_to), replaced: timeOf(row.superseded_at), reasonCame: row.reason_came === 1 ? true : undefined },
+    restated: timeOf(row.written_at) ?? written,
     apart: row.standing === 'beside' ? true : undefined,
   }
 }

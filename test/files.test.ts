@@ -48,7 +48,34 @@ test('why something changed is read from a file of the .NET library, which kept 
     db.close()
     const memory = memoryOf(t, { now: () => new Date(Date.UTC(2026, 5, 1)) }, isAlone ? alone(path) : path), [berlin] = (await memory.recall({ taskKey: 'me', query: 'Mei lives', lens: 'lookup' })).items
     assert.deepEqual([berlin?.headline, berlin?.earlier?.map((e) => [e.headline, e.reason])], ['Mei lives in Berlin.', [['Mei lives in Paris.', 'She found work there.']]])
+    if (isAlone) continue
+    // that library notes nowhere that it came with the one that took the place, and it goes with that all the same
+    await memory.forget('me', [berlin!.id])
+    assert.deepEqual((await memory.entries({ taskKey: 'me' })).map((i) => i.validity?.endedReason), [undefined, undefined])
+    // nor that somebody had ended one for a day to come, and why, before anything took its place: that is no reason of what did
+    const hall = await memory.remember({ ...home, content: 'We rent the hall.' }), other = new DatabaseSync(path)
+    other.prepare("UPDATE lyntai_memory_node SET ended_reason = 'It is to be sold.', valid_to = '2027-01-01 00:00:00+00:00' WHERE id = ?").run(hall.id)
+    other.close()
+    const barn = await memory.remember({ ...home, content: 'We rent the barn.', supersedes: [hall.id] })
+    await memory.forget('me', [barn.id])
+    assert.equal((await memory.expand(hall.id)).items[0]?.validity?.endedReason, 'It is to be sold.')
   }
+})
+
+test('a file of the .NET library is read before it was ever opened for writing, and what an application noted in it stays whatever it is called', async (t) => {
+  const path = fileOf(t, 'first'), db = new DatabaseSync(path), noted = { 'dream.what': 'a note of ours', 'from.over': 'another' }
+  // it has none of these
+  db.exec('DROP TRIGGER IF EXISTS lyntai_memory_node_pairs_ad; DROP TABLE IF EXISTS lyntai_memory_node_pairs; DROP TABLE IF EXISTS lyntai_memory_vector')
+  db.prepare("UPDATE lyntai_memory_node SET metadata = ? WHERE content = '小梅住在巴黎。'").run(JSON.stringify(noted))
+  db.close()
+  const bytes = readFileSync(path), read = async (way: string) => {
+    const memory = memoryOf(t, {}, way), { items } = await memory.recall({ taskKey: 'me', query: '巴黎', lens: 'lookup', detail: 'full' })
+    assert.deepEqual(items.map((i) => [i.content, i.metadata, i.derived]), [['小梅住在巴黎。', noted, undefined]])
+    memory.close()
+  }
+  await read(alone(path))
+  assert.ok(readFileSync(path).equals(bytes), 'and not a byte of it is changed')
+  await read(path), await read(alone(path))
 })
 
 test('a file of a later version tells all that somebody said in it, with who, when, and what it is found by', async (t) => {
@@ -117,18 +144,36 @@ test('what a dream had put away holds again where its words are there, and what 
   assert.deepEqual(ids(await memory.entries({ taskKey: 'me', ids: [made.id, tea.id, awake.id, legumes.id] })), [tea.id, awake.id, legumes.id], 'taken back, it is gone, and what they had said is there')
 })
 
+test('what is forgotten goes from what a dream had once made of it as well, be that history by now or all there is of another', async (t) => {
+  const path = fileOf(t, 'replaced'), memory = memoryOf(t, { now: () => new Date(Date.UTC(2026, 5, 1)) }, path), all = await inWords(memory, 'history')
+  await memory.forget('me', ['豆子要松土。', 'The fee is nine.', '费用是九块。'].map((text) => all.get(text)!.id))
+  const left = await inWords(memory, 'history'), found = async (query: string) => (await memory.recall({ taskKey: 'me', query, lens: 'lookup', detail: 'full' })).items
+  assert.deepEqual(['Charge: nine 九块钱.', 'Legumes 豆类: loose soil, no frost.', 'It costs ten now.'].map((text) => left.has(text)), [false, false, true])
+  assert.deepEqual([(await found('豆类 松土')).length, (await found('costs ten')).map((i) => i.earlier)[0]], [0, undefined])
+  await memory.scrub(), memory.close()
+  const bytes = readFileSync(path)
+  for (const word of ['oose soil', '松土', 'harge: nine', '九块']) assert.ok(!bytes.includes(word), word)
+})
+
 test('opened once it is brought up to date for good, and opened for reading alone it tells the same and does not change by a byte', async (t) => {
   for (const [name, options] of [['first', {}], ['middle', { embedder, threadKey: 'thread' }], ['main', { embedder, threadKey: 'thread' }], ['replaced', {}]] as [string, MemoryOptions][]) {
     const [path, other] = [fileOf(t, name), fileOf(t, name)], now = () => new Date(Date.UTC(2026, 5, 1)), learning = { recall: false, expand: false }, bytes = readFileSync(path)
     for (let time = 0; time < 2; time++) openMemory(other, options).close()
-    const old = openMemory(alone(path), { ...options, now }), brought = openMemory(other, { ...options, now, learning })
-    const [was, is] = [await answers(old), await answers(brought)]
-    // places without words were rows of their own before, and what was noted for the memory alone stood in the metadata
-    if (name === 'first') assert.deepEqual(was, is)
-    else assert.deepEqual((was.at(-3) as { content: string }[]).map((i) => i.content), (is.at(-3) as { content: string }[]).map((i) => i.content))
+    const old = openMemory(alone(path), { ...options, now }), brought = openMemory(other, { ...options, now, learning }), unread = async (memory: Memory) => (await dreaming(memory, { ask: async () => '{"changes": [], "reviews": []}' }).dream({ taskKey: 'me' })).read
+    assert.deepEqual([await answers(old), await unread(old)], [await answers(brought), await unread(brought)], name)
     for (const write of [() => old.remember({ ...home, content: 'no' }), () => old.amend(1, { taskKey: 'me', note: 'no' }), () => old.forget('me')]) await assert.rejects(write(), /attempt to write a readonly database/)
     old.close(), brought.close()
     assert.ok(readFileSync(path).equals(bytes))
+  }
+})
+
+test('who reads an older file goes on reading while somebody else brings it up to date, and writes to it', async (t) => {
+  for (const name of ['first', 'middle', 'main', 'replaced']) {
+    const path = fileOf(t, name), now = () => new Date(Date.UTC(2026, 5, 1)), learning = { recall: false, expand: false }, reader = memoryOf(t, { now }, alone(path)), before = await answers(reader)
+    const writer = memoryOf(t, { now, learning }, path)
+    assert.deepEqual(await answers(reader), before, name)
+    const { id } = await writer.remember({ ...home, content: '海风拂面 and more.' })
+    assert.deepEqual([(await reader.recall({ taskKey: 'me', query: '海风', lens: 'lookup' })).items[0]?.id, await answers(reader)], [id, await answers(writer)], name)
   }
 })
 

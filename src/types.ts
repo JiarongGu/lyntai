@@ -75,6 +75,8 @@ export interface MemoryLink {
   /** Reads from the entry to its target, such as `reminds-of`, `disputes` or `amends`. It ends neither of them. */
   kind: string
   symmetric?: boolean
+  /** A program saw it, such as a dream, and it is nobody's word. Once somebody states the same tie it is theirs, with what they say of it and no longer what the program did. */
+  derived?: true
   /** What the two have to do with one another, in words. */
   note?: string
 }
@@ -95,8 +97,8 @@ export interface WriteResult {
 }
 
 /**
- * What a recall tells where it finds an entry that was `derived` from others: the entry `itself`; or its `sources` in its place, the words it was made of in the end; or `nothing`, as if
- * nobody had derived any. It stands for its sources itself where none of them can be told here: they are gone, in another scope, or of a kind that is kept apart or was not asked for. One
+ * What a recall tells where it finds an entry that was `derived` from others: the entry `itself`; or its `sources` in its place, the words it was made of in the end; or `nothing`: then it comes
+ * to nothing by what was derived either, be it an entry or a tie, and a walk goes along none of these. It stands for its sources itself where none of them can be told here: they are gone, in another scope, or of a kind that is kept apart or was not asked for. One
  * that `where` hides is there all the same, and is not told in other words.
  */
 export type DerivedAs = 'itself' | 'sources' | 'nothing'
@@ -289,7 +291,7 @@ export interface RecallCandidate {
   hop: number
   /**
    * `cut` by the limit, and `budget` by the characters; `unanswering` where whoever looked at it did not name it, and only what is named is told; `sources` where what it was made of stands in its
-   * place; `outside` what does not hold in this reading, or `where` left out; `dropped` by the ranking.
+   * place; `outside` what does not hold in this reading; `dropped` by the ranking. What `where` hides is not named at all, nor what was derived from that where its sources would stand in its place.
    */
   outcome: 'returned' | 'cut' | 'budget' | 'unanswering' | 'sources' | 'outside' | 'dropped'
   /** With `verify`, whether it was said to answer. Missing where nobody was shown it. */
@@ -351,6 +353,7 @@ export interface DueQuery {
   scope?: string
   /** What was looked at since then is left out. All that has a `recheck` when left out. */
   since?: Date
+  where?: Where
   /** The most to tell: all when left out. */
   limit?: number
 }
@@ -362,6 +365,8 @@ export interface MemoryTie {
   kind: string
   weight: number
   note?: string
+  /** Nobody has stated it, but a program saw it. */
+  derived?: true
 }
 
 export interface MemorySource {
