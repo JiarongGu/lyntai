@@ -50,7 +50,7 @@ export interface MemoryWrite {
   headline?: string
   /** `associative` when left out. */
   grade?: Grade
-  /** Yours to read back, whatever else you know of it. Replaced whole when given again. */
+  /** Yours to read back, whatever else you know of it and whatever you call it. Replaced whole when given again, and taken away by `{}`. */
   metadata?: Record<string, string>
   /** When it began to hold in the world, which need not be when it was written. What replaces another holds from `at`, else from now. */
   validFrom?: Date
@@ -144,7 +144,7 @@ export type Ranking = 'even' | 'words' | 'meaning' | 'model' | Decide | RankingO
 
 /**
  * Says which of these answer the question, by their ids and the best first; an empty list where none does. Whoever is not named comes after. When it fails,
- * `onModelError` is told, and the rule stands.
+ * or names none that it was shown, `onModelError` is told, and the rule stands. What `where` hides is not told here either.
  */
 export type Decide = (asked: { query: string; found: RankedEntry[] }) => Iterable<number> | Promise<Iterable<number>>
 
@@ -172,7 +172,7 @@ export interface RankingOptions {
    */
   k?: number
   /**
-   * How many entries are looked at for being near in meaning: 20 when left out, or fewer where few are asked for. More are no better by themselves: with a large `k`
+   * How many entries that may be told are looked at for being near in meaning: 20 when left out, or fewer where few are asked for. More are no better by themselves: with a large `k`
    * they were mostly worse, since more was found by both.
    */
   nearest?: number
@@ -187,7 +187,8 @@ export interface RankingOptions {
   ask?: Ask
   /**
    * What its word is worth. `first` when left out: whom it names comes first, in its order, and the others after. `vote`: it counts as much as the words do, or the
-   * meaning, which costs little where it is right and saves something where it guesses. `only`: whom it does not name is left out.
+   * meaning, which costs little where it is right and saves something where it guesses. `only`: whom it does not name is left out, but for what is
+   * `authoritative`.
    */
   verdict?: 'first' | 'vote' | 'only'
   /** How many of the best it is shown: 20 when left out; and how much of each: 400 characters. With 120 of long entries it did more harm than good. */
@@ -257,6 +258,8 @@ export interface MemoryEntry {
 /** What an entry said beside its words, in whose place another stands now. It may be deleted since. */
 export interface Part {
   id: number
+  /** Who said it, where that was corrected later, so that not all was said by one. */
+  by?: string
   at?: Date
   source?: string
   note?: string
@@ -358,8 +361,9 @@ export interface MemoryRecall {
    */
   beside: MemoryItem[]
   /**
-   * Those of the items that were named by whoever has the last word on the order, a `model` or a function of yours: they answer, in its opinion, and none does when it is
-   * empty. Missing where nobody was asked, or it failed. With a recall that has it, these alone are remembered better for being found.
+   * Whom the one with the last word on the order has named, a `model` or a function of yours, the best first: they answer, in its opinion, also those there was no
+   * place for among the items; and none does when it is empty. Missing where nobody has decided: since nobody was asked, or it failed, or all it had named are said
+   * otherwise by now. Then the rule has them as if nobody had been asked. With a recall that has it, these alone are remembered better for being found.
    */
   named?: number[]
 }
@@ -488,6 +492,11 @@ export interface Dream {
   found: DreamFinding[]
   /** The entries it read for the first time. None are left when it is empty. */
   read: number[]
+  /**
+   * In which version it was told of each entry. What rests on one that is said otherwise by the time it is accepted, by another person, say, is not written, and that one is
+   * read again.
+   */
+  versions?: Record<string, string>
   /** How many are left once this one is accepted. */
   unread: number
 }

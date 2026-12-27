@@ -446,3 +446,26 @@ test('experiences, feelings and open matters that the .NET library wrote are kno
   const left = readFileSync(path)
   for (const word of ['怕忘词', '踏实', '实多了']) assert.equal(left.includes(word), false)
 })
+
+test('that one gave way to another is a story, found by the words of either', async (t) => {
+  const memory = memoryOf(t), home = { taskKey: 'me', scope: 'home' }
+  for (const [old, now, before, after] of [['I live in Paris.', 'I live in Berlin.', 'Paris', 'Berlin'], ['大门五点关。', '大门六点关。', '五点', '六点']] as const) {
+    const { id } = await memory.remember({ ...home, content: old })
+    await memory.remember({ ...home, content: now, supersedes: [id] })
+    for (const query of [before, after]) assert.deepEqual((await memory.retrace({ taskKey: 'me', query })).map((s) => s.items.map((i) => i.content)), [[old, now]], query)
+  }
+  await memory.remember({ ...home, content: 'Rome is far.' })
+  assert.deepEqual([await memory.retrace({ taskKey: 'me', query: 'Rome' }), await memory.stories('me')], [[], []])
+})
+
+test('a follow-up is one until the day another takes its place', async (t) => {
+  let now = new Date('2026-05-01T12:00:00Z')
+  const home = { taskKey: 'me', scope: 'home' }
+  const memory = openMemory(':memory:', { now: () => now }), { id } = await memory.remember({ ...home, content: 'Call back.', followUp: '2026-04-01' })
+  t.after(() => memory.close())
+  await memory.remember({ ...home, content: 'From June on the office calls.', supersedes: [id], validFrom: new Date('2026-06-01') })
+  const due = async () => (await memory.followUps({ taskKey: 'me', where: (e) => e.followUp !== undefined })).map((i) => [i.id, i.followUp?.from !== undefined])
+  assert.deepEqual([await due(), (await memory.expand(id)).items[0]?.followUp !== undefined], [[[id, true]], true])
+  now = new Date('2026-06-02')
+  assert.deepEqual([await due(), (await memory.expand(id)).items[0]?.followUp], [[], undefined])
+})

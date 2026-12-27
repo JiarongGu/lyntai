@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { deletedOf, goingWith, retired, settle, withoutDreams, wordOf, type Claim } from './claims.ts'
 import { agePast, continued, faded, retrievability, salienceOf, tickOf, type Burst } from './decay.ts'
 import { byModel } from './deciding.ts'
-import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dream.ts'
-import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withTies, type Telling } from './items.ts'
+import { checked, correctable, dreamPrompt, findingsIn, nextReading, versionOf } from './dream.ts'
+import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withoutHidden, withTies, type Telling } from './items.ts'
 import { matcherOf, openingOf } from './matching.ts'
-import { commonOf, dayOf, followUpIn, isDreamt, listIn, markOf, metadataOf, occurrenceOf, overAs, overIn, saidIn, sourceKeys, standsFor, statedBy } from './notes.ts'
-import { measured, placesOf, placesReserved, rank, rankingOf, votesOf, type Candidate, type Place, type Votes } from './ranking.ts'
+import { commonOf, dayOf, followUpIn, happeningOf, isDreamt, keptAs, listIn, markOf, metadataOf, occurrenceOf, overAs, overIn, partAnew, saidIn, sourceKeys, standsFor, statedBy } from './notes.ts'
+import { measured, placesOf, placesReserved, rank, rankingOf, votesOf, widened, type Candidate, type Place, type Votes } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
-import { pairsIn } from './search-terms.ts'
+import { narrow, pairsIn, piecesOf, says } from './search-terms.ts'
 import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
@@ -22,8 +22,9 @@ const defaultPassage = 400
 const maxHops = 2
 /** Below this an entry counts as faded. */
 const fadedFloor = 0.05
-/** Candidates read for each entry asked for, and the most read when entries that no longer hold crowd out those that do. */
+/** Candidates read for each entry asked for. Where some are not to be told more are read, until there are as many that are. */
 const candidatesPerItem = 4
+/** How many entries a topic may be near to in meaning, for the stories they belong to. */
 const maxCandidates = 1000
 /** How many entries in a row that are not to be shown an `expand` passes through on its way. */
 const mostPassed = 20
@@ -178,7 +179,7 @@ export class Memory {
     if (isDreamt(kind)) throw new RangeError(`kind '${kind}' is for what a dream wrote; name yours otherwise`)
     if (validFrom && validTo && validTo < validFrom) throw new RangeError('validTo is before validFrom')
     const { ask } = this.#options, standing = this.#store.standingOf(kind)
-    const prompt = ask && !standing && this.#promptFor(write)
+    const asked = ask && !standing ? this.#promptFor(write) : undefined
     const now = this.#now()
     const replaced = [...new Set(write.supersedes)], from = [...new Set(write.from)]
     // what stands beside the items buries nothing that was known
@@ -192,6 +193,7 @@ export class Memory {
       const held = this.#heldAs(same, start, validTo, now)
       if (write.followUp && !open && same.length > 0) throw new Error(`the follow-up '${write.occurrence}' is over; under another occurrence it is open again`)
       if (held && from.includes(held.id)) throw new RangeError(`entry ${held.id} cannot come from itself`)
+      const anew = held && this.#anew(taskKey, held.metadata, metadataOf(write, held.metadata), now)
       const id = this.#store.keep({
         ...write,
         ...identity,
@@ -199,14 +201,15 @@ export class Memory {
         days: daysWith(write, sources, held, now),
         // said again without a day, it waits for the day it had
         recheck: write.followUp && !(open && write.followUp === true) ? markOf(write.followUp) : undefined,
-        metadata: metadataOf(write, held?.metadata, overAs({ ...overIn(held?.metadata), ...this.#store.overOf(from, now) })),
+        metadata: metadataOf(write, held?.metadata, { ...overAs({ ...overIn(held?.metadata), ...this.#store.overOf(from, now) }), ...anew }),
         derivedHeadline: write.grade === 'authoritative' ? content : headlineOf(content),
         // what replaces another, or comes back after it had ended, does not reach back before it
         validFromIfUnset: replaced.length > 0 || (same.length > 0 && held === undefined) ? start : undefined,
         now,
         tick: standing || !burst ? apart : tickOf(burst),
       }, held?.id)
-      if (held && (validFrom || validTo)) settle(this.#store, now, { over: [id] })
+      if (anew) this.#store.unreadBy(taskKey, id)
+      if (anew || (held && (validFrom || validTo))) settle(this.#store, now, { over: [id] })
       if (replaced.length > 0) this.#supersede(id, replaced, taskKey, now)
       this.#derive(id, from, !standing)
       for (const { to, kind, symmetric } of write.links ?? []) this.#link(this.#own(id, taskKey), to, { kind, symmetric })
@@ -215,20 +218,22 @@ export class Memory {
         const key = this.#options.threadKey, value = key && write.metadata?.[key]
         if (value) this.#order(id, this.#store.before(id, taskKey, { key, value }), 'follows-in-thread', 'precedes-in-thread')
       }
-      return { id, cues: this.#keepCues({ ...identity, id, standing }, write.foundBy, now) }
+      const cues = this.#keepCues({ ...identity, id, standing }, write.foundBy, now)
+      return { id, cues: held ? [...cues, ...this.#passOn(id, write.foundBy, now)] : cues }
     })
     this.#burst = burst
 
     const [vector, subjects, wordings] = await Promise.all([
       this.#embed(content, 'document'),
-      prompt ? this.#orWithout('ask', async () => subjectsIn(await ask!(prompt))) : undefined,
+      asked && this.#orWithout('ask', async () => subjectsIn(await ask!(asked.prompt))),
       cues.length > 0 ? this.#vectors(cues.map((c) => c.content), 'document') : undefined,
     ])
     const added = (vector || subjects) && this.#store.attempt(() => {
       wordings?.forEach((v, i) => this.#store.keepVector(cues[i]!.id, this.#options.embedder!.model, v))
-      return this.#add(id, vector, subjects)
+      const sure = asked && subjects && this.#stillSaid(taskKey, subjects, asked)
+      return this.#add(id, vector, sure) && { all: sure?.length === subjects?.length }
     })
-    return { id, embedded: added === true && vector !== undefined, annotated: added === true && subjects !== undefined }
+    return { id, embedded: Boolean(added) && vector !== undefined, annotated: Boolean(added) && subjects !== undefined && (added as { all: boolean }).all }
   }
 
   /**
@@ -242,18 +247,48 @@ export class Memory {
     notBlank(stated, ['by', 'source', 'story'])
     const now = this.#now()
     const cues = this.#store.transaction(() => {
-      const node = this.#own(id, taskKey), { scope, content, kind, standing } = node, metadata = metadataOf(stated, node.metadata)
-      const isNamed = node.occurrence !== occurrenceOf(saidIn(node.metadata)), occurrence = isNamed || !metadata ? node.occurrence : occurrenceOf(saidIn(metadata))
-      const identity = { taskKey, scope, content, kind, occurrence }, isAnother = occurrence !== node.occurrence
+      const node = this.#own(id, taskKey), { scope, content, kind, standing } = node, stands = metadataOf(stated, node.metadata), anew = this.#anew(taskKey, node.metadata, stands, now), metadata = stands && { ...stands, ...anew }
+      const occurrence = happeningOf(node.occurrence, node.metadata, metadata), identity = { taskKey, scope, content, kind, occurrence }, isAnother = occurrence !== node.occurrence
       const [same] = isAnother ? this.#store.inWords(identity) : []
       if (same) throw new RangeError(`entry ${same.id} says this already, in the same words`)
       // the day it was written stood for the day it was said, for as long as nobody told that
       const days = stated.at && [...new Set([...daysOf(node).filter((day) => day !== dayOf(whenOf(node))), dayOf(stated.at)])].sort()
       this.#store.amend(id, { ...stated, metadata, days, now }, isAnother ? identity : undefined)
-      return this.#keepCues({ ...identity, id, standing }, stated.foundBy, now)
+      const cues = this.#keepCues({ ...identity, id, standing }, stated.foundBy, now)
+      if (anew) this.#store.unreadBy(taskKey, id), settle(this.#store, now, { over: [id] })
+      // a dream ends nothing that is authoritative
+      const { claims } = stated.grade === 'authoritative' ? wordOf(this.#store, id) : { claims: [] }
+      if (claims.length > 0) settle(this.#store, now, { struck: claims })
+      return [...cues, ...this.#passOn(id, stated.foundBy, now)]
     })
     const vectors = cues.length > 0 ? await this.#vectors(cues.map((c) => c.content), 'document') : undefined
     if (vectors) this.#store.attempt(() => vectors.forEach((v, i) => this.#store.keepVector(cues[i]!.id, this.#options.embedder!.model, v)))
+  }
+
+  /**
+   * What an entry notes when it is now said to be by another, of another time or in another story than it was: what a dream made of it before went by that.
+   * Nothing where that was not told, or there never was a dream.
+   */
+  #anew(taskKey: string, before: Node['metadata'], after: Node['metadata'], now: Date): Record<string, string> | undefined {
+    const [was, is] = [saidIn(before), saidIn(after ?? before)]
+    const differs = [[was.by, is.by], [was.at?.getTime(), is.at?.getTime()], [was.story, is.story]].some(([one, other]) => one !== undefined && one !== other)
+    return differs && this.#store.hasDreams(taskKey) ? { 'said.anew': JSON.stringify({ after: this.#store.last(), at: timeText(now) }) } : undefined
+  }
+
+  /**
+   * What is said of an entry later is said of what a dream has put in its place as well, and of what stands in the place of that: so it stays when the entry is
+   * deleted for being told there. Gives the other words that are new.
+   */
+  #passOn(id: number, foundBy: string[] | undefined, now: Date): { id: number; content: string }[] {
+    const node = this.#store.node(id)!, found: { id: number; content: string }[] = []
+    for (let at = id; ;) {
+      const by = this.#store.held(at)!.supersededBy
+      if (by === undefined || !this.#store.claims('about', at).some((c) => c.what === 'placed' && c.by === by)) return found
+      const { gone, metadata } = this.#store.held(by)!, teller = this.#store.node(by)
+      if (!gone) this.#store.keepMetadata(by, partAnew(metadata, node, this.#store.claims('entry', by).filter((c) => c.what === 'placed').map((c) => c.about)))
+      if (teller && foundBy) found.push(...this.#keepCues(teller, [...this.#store.cuesOf([by]), ...foundBy], now))
+      at = by
+    }
   }
 
   #keepCues(entry: Parameters<Store['keepCues']>[0], foundBy: string[] | undefined, now: Date): { id: number; content: string }[] {
@@ -280,41 +315,60 @@ export class Memory {
   }
 
   /**
-   * Has somebody else than the rule say which of the best that were found answer; no `named` where nothing was found, or nobody answered. The file is not held
-   * meanwhile, so what was `gathered` is of use only as long as nobody wrote to it.
+   * Has somebody else than the rule say which of the best that were found answer. Nothing where nothing was found, nobody answered, or the answer fits none of
+   * these. The file is not held meanwhile, so what was `gathered` is of use only as long as nobody wrote to it.
    */
-  async #decided(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, decide: Decide): Promise<Decided> {
+  async #decided(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, decide: Decide): Promise<Decided | undefined> {
     const { shown = shownToDecide, passageLength = defaultPassage } = ranking, said = query.query!
     const { gathered, stamp, found } = this.#store.reading(() => {
-      const { gathered, others } = this.#ordered(query, way, vector, ranking, this.#now()), best = others.slice(0, shown), matcher = matcherOf(said, best.map((c) => c.node))
-      return { gathered, stamp: this.#store.stamp(), found: best.map(({ node, places }): RankedEntry => {
+      const now = this.#now(), { gathered, others, wanted } = this.#ordered(query, way, vector, ranking, now, { wide: true })
+      const best = others.slice(0, shown), matcher = matcherOf(said, best.map((c) => c.node))
+      return { gathered, stamp: this.#store.stamp(), found: withoutHidden(this.#store, best.map(({ node, places }): RankedEntry => {
         const { content } = node, at = (by: Place['by']) => places.find((place) => place.by === by)?.at
         const passage = content.length <= passageLength ? content : matcher?.passage(content, passageLength)?.text ?? openingOf(content, passageLength)
-        return { ...entryOf(node), passage, places: { words: at('words'), meaning: at('meaning') } }
-      }) }
+        return { ...entryOf(node, now), passage, places: { words: at('words'), meaning: at('meaning') } }
+      }), new Map(best.map((c) => [c.id, c.node])), wanted) }
     })
-    const known = new Set(found.map((entry) => entry.id))
-    const named = found.length === 0 ? undefined : await this.#orWithout('rank', async () => [...new Set(await decide({ query: said, found }))].filter((id) => known.has(id)))
-    return { gathered, stamp, named }
+    if (found.length === 0) return undefined
+    const revisions = new Map(found.map((entry) => [entry.id, entry.revision]))
+    const named = await this.#orWithout('rank', async () => {
+      const answer = await decide({ query: said, found }) as unknown
+      if (answer === null || typeof answer !== 'object' || !(Symbol.iterator in answer)) throw new Error('whoever decides what comes first gave no list of ids')
+      const all = [...new Set(answer as Iterable<number>)], known = all.filter((id) => revisions.has(id))
+      if (all.length > 0 && known.length === 0) throw new Error('whoever decides what comes first named none of those that were shown')
+      return known
+    })
+    return named && { gathered, stamp, named, revisions }
   }
 
-  /** What a recall finds, the best first; what is authoritative apart, for it has places of its own. `decided` is what somebody else than the rule has said. */
-  #ordered(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, now: Date, decided?: Decided) {
-    const { validity = 'current', query: said = '' } = query, { verdict = 'first' } = ranking
-    const limit = Math.min(query.limit ?? defaultLimit, everyOne), wanted = wantedBy(query.where)
+  /**
+   * Whom somebody has named of those shown, but for those that are over or said otherwise by now: it had judged what was said before. Nothing where that is all of
+   * them, for then it has judged nothing that is there.
+   */
+  #namedStill({ named, revisions }: Decided, { taskKey, validity = 'current' }: MemoryQuery, now: Date): number[] | undefined {
+    if (named.length === 0) return named
+    const { held } = this.#heldOn(taskKey, validity, now), there = new Map(this.#store.some(named).filter(held).map((n) => [n.id, n.revision])), still = named.filter((id) => there.get(id) === revisions.get(id))
+    return still.length > 0 ? still : undefined
+  }
+
+  /**
+   * What a recall finds, the best first; what is authoritative apart, for it has places of its own. `decided` is what somebody else than the rule has said, who
+   * sees so many, however few are asked for: `wide`.
+   */
+  #ordered(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, now: Date, { decided, wide = decided !== undefined }: { decided?: Decided; wide?: boolean } = {}) {
+    const { validity = 'current', query: said = '' } = query, { verdict = 'first', shown = shownToDecide } = ranking, { named = [] } = decided ?? {}
+    const limit = Math.min(query.limit ?? defaultLimit, everyOne), wanted = wantedBy(query.where, now)
     const { held, since } = this.#heldOn(query.taskKey, validity, now), reads = (node: Node) => held(node) && wanted(node)
-    const { named = [] } = decided ?? {}, { by = 'rule', shown = shownToDecide } = ranking
-    // whoever decides is to see so many, however few are asked for
-    const most = by === 'rule' ? limit : Math.max(limit, Math.ceil(shown / candidatesPerItem))
-    const gathered = decided && decided.stamp === this.#store.stamp() ? decided.gathered : this.#gather(query, way, most, vector, reads, ranking), admitted = gathered.filter((c) => reads(c.node))
+    const most = wide ? Math.max(limit, Math.ceil(shown / candidatesPerItem)) : limit
+    const gathered = decided && decided.stamp === this.#store.stamp() ? decided.gathered : this.#gather(query, way, most, vector, reads, ranking, now), admitted = gathered.filter((c) => reads(c.node))
     const behind = gathered.filter((c) => c.relevance > 0 && !wanted(c.node) && held(c.node)).sort((a, b) => b.relevance - a.relevance).map((c) => c.id)
-    // who asks for a kind, or for history, sees what no longer rests on anything as well
-    const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
+    // who asks for what dreams wrote, or for history, sees what no longer rests on anything as well
+    const stale = !isDreamt(query.kind) && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
     if (verdict === 'vote') for (const [i, id] of named.entries()) found.find((c) => c.id === id)?.places.push({ by: 'verdict', at: i + 1 })
-    const votes = votesOf(ranking, vector !== undefined || (verdict === 'vote' && named.length > 0)), ranked = this.#dreamsFirst(this.#ranked(found, way.ages, votes))
+    const votes = votesOf(ranking, vector !== undefined || (verdict === 'vote' && named.length > 0)), ranked = this.#dreamsFirst(this.#ranked(found, way.ages, votes, now))
     // a way that starts at what answers best led further, with dreams and without, in all that was measured
-    const best = way === lenses.wander && said.trim() && ranking.wanderFrom !== 'fresh' ? this.#dreamsFirst(this.#ranked(found, false, votes)) : []
+    const best = way === lenses.wander && said.trim() && ranking.wanderFrom !== 'fresh' ? this.#dreamsFirst(this.#ranked(found, false, votes, now)) : []
     // authoritative entries have places kept for them, after the others, and leave room for what else was found
     const [authoritative, ordinary] = [true, false].map((exact) => {
       const isOne = (c: Found) => (c.node.grade === 'authoritative') === exact, first = best.find(isOne), own = ranked.filter(isOne)
@@ -325,23 +379,22 @@ export class Memory {
   }
 
   #read(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, decided: Decided | undefined): { recall: MemoryRecall; used: Node[]; behind: number[] } {
-    const { detail, query: said = '' } = query, now = this.#now(), named = decided?.named
-    const { authoritative, others: all, chosen, found, behind, limit, wanted, reads, since } = this.#ordered(query, way, vector, ranking, now, decided)
+    const { detail, query: said = '' } = query, now = this.#now(), named = decided && this.#namedStill(decided, query, now)
+    // where nobody decides, or none of them answers, the rule has them as if nobody had been asked
+    const { authoritative, others: all, chosen, found, behind, limit, wanted, reads, since } = this.#ordered(query, way, vector, ranking, now, named?.length ? { decided: { ...decided!, named } } : {})
     const others = named && ranking.verdict === 'only' ? chosen : all
     const reserved = placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, authoritative.some((c) => c.places.length > 0))
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)]
     const beside = query.kind === undefined ? this.#beside(query, page.map((c) => c.node), vector, reads, now, ranking) : []
     const matcher = matcherOf(said, [...found.map((c) => c.node), ...beside])
     const itemsOf = (all: { node: Node; relevance?: number; reach?: Reach }[]) => all.map(({ node, relevance, reach }) => ({
-      ...since(this.#item(node, { full: detail === 'full', relevance, reach })),
+      ...since(this.#item(node, now, { full: detail === 'full', relevance, reach })),
       score: matcher ? matcher.score(node) : undefined,
       passage: matcher && detail === 'matching' ? matcher.passage(node.content, query.passageLength ?? defaultPassage) : undefined,
     }))
     const recall = this.#told(itemsOf([...page, ...beside.map((node) => ({ node }))]), wanted, query.charBudget, [...page.map((c) => c.node), ...beside], page.length, now)
     const told = page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id))
-    if (!named) return { recall, used: told, behind }
-    const answers = named.filter((id) => told.some((n) => n.id === id))
-    return { recall: { ...recall, named: answers }, used: told.filter((n) => answers.includes(n.id)), behind }
+    return named ? { recall: { ...recall, named }, used: told.filter((n) => named.includes(n.id)), behind } : { recall, used: told, behind }
   }
 
   /**
@@ -363,9 +416,9 @@ export class Memory {
     return { items: told.filter((i) => main.has(i.id)), beside: told.filter((i) => !main.has(i.id)) }
   }
 
-  #ranked(found: Found[], ages: boolean, votes: Votes): Found[] {
+  #ranked(found: Found[], ages: boolean, votes: Votes, now: Date): Found[] {
     const { weight } = this.#options
-    if (weight) for (const c of found) c.weight = measured('weight', weight(entryOf(c.node)))
+    if (weight) for (const c of found) c.weight = measured('weight', weight(entryOf(c.node, now)))
     return rank(found, ages, votes, (c) => c.weight)
   }
 
@@ -380,50 +433,50 @@ export class Memory {
 
   /**
    * Those of these entries that a dream wrote from something that has changed since, or to tell of a correction, when the entry it ended tells that. And
-   * those that were put to rest, of whatever day it is asked: what they were made of tells of that day.
+   * those that were put to rest, of whatever day it is asked, and whatever kind they are of: what they were made of tells of that day.
    */
   #stale(nodes: Node[], now: Date): Set<number> {
     const dreamt = nodes.filter((n) => isDreamt(n.kind)), sources = dreamt.length > 0 ? this.#store.sources(dreamt.map((n) => n.id)) : new Map()
     const isAtRest = ({ metadata }: Node) => metadata?.['dream.out'] !== undefined && !metadata['dream.kept']
-    return new Set(dreamt.filter((n) => isAtRest(n) || (n.metadata?.['dream.what'] === 'correction' && !n.metadata['dream.hunch']) || changedOf(sources.get(n.id) ?? [], now).length > 0).map((n) => n.id))
+    return new Set([...nodes.filter(isAtRest), ...dreamt.filter((n) => (n.metadata?.['dream.what'] === 'correction' && !n.metadata['dream.hunch']) || changedOf(sources.get(n.id) ?? [], now).length > 0)].map((n) => n.id))
   }
 
   /** How well an entry is still remembered, at the speed the application has it fade at. */
-  #remembered(node: Node): number {
-    return node.grade === 'authoritative' ? 1 : retrievability({ ...node, age: node.age * this.#pace(node) })
+  #remembered(node: Node, now: Date): number {
+    return node.grade === 'authoritative' ? 1 : retrievability({ ...node, age: node.age * this.#pace(node, now) })
   }
 
-  #pace(node: Node): number {
+  #pace(node: Node, now: Date): number {
     const { fades = 1 } = this.#options
-    return typeof fades === 'number' ? fades : measured('fades', fades(entryOf(node)))
+    return typeof fades === 'number' ? fades : measured('fades', fades(entryOf(node, now)))
   }
 
-  #item(node: Node, how: Telling): MemoryItem {
-    return itemOf(node, this.#remembered(node), how)
+  #item(node: Node, now: Date, how: Telling): MemoryItem {
+    return itemOf(node, this.#remembered(node, now), now, how)
   }
 
   /** Of each kind that stands beside the items, what came from these entries or matches the query, the best first. */
-  #beside(query: Pick<MemoryQuery, 'taskKey' | 'scope' | 'query' | 'lens'>, items: Node[], vector: Float32Array | undefined, reads: (node: Node) => boolean, now: Date, ranking: RankingOptions): Node[] {
+  #beside(query: Pick<MemoryQuery, 'taskKey' | 'scope' | 'query' | 'lens' | 'validity'>, items: Node[], vector: Float32Array | undefined, reads: (node: Node) => boolean, now: Date, ranking: RankingOptions): Node[] {
     const { taskKey, scope, query: said, lens } = query
     return this.#store.besideKinds(taskKey).flatMap((kind) => {
       const most = Math.min(this.#options.beside?.[kind] || (this.#options.beside?.[kind] === undefined ? besideItems : 0), everyOne)
       if (most === 0) return []
-      const window = most * candidatesPerItem
-      const matched = said?.trim() ? this.#byWords(taskKey, scope, said, window, kind).filter((s) => s.matched) : []
+      const window = most * candidatesPerItem, admits = (n: Node) => reads(n) && (lens !== 'lookup' || scope === undefined || n.scope === scope)
+      const matched = said?.trim() ? widened(window, (few) => this.#byWords(taskKey, scope, said, few, kind).filter((s) => s.matched), admits).filter(admits) : []
       const best = matched.reduce((weight, s) => Math.max(weight, s.wordWeight!), 0)
       const channels: Record<Exclude<Place['by'], 'verdict'>, Node[]> = {
         words: matched.filter((s) => s.wordWeight! >= best / 2),
-        meaning: vector ? this.#alike(vector, taskKey, scope, window, kind).filter((s) => s.relevance >= resembling) : [],
-        ties: this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: window, total: window, of: kind }),
+        meaning: vector ? this.#alike(vector, taskKey, scope, window, kind, admits).filter((s) => s.relevance >= resembling) : [],
+        ties: widened(window, (few) => this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: few, total: few, of: kind }), admits),
       }
       const found = new Map<number, Found>()
       for (const [by, channel] of Object.entries(channels) as [Place['by'], Node[]][]) {
-        for (const [i, node] of channel.filter((n) => reads(n) && (lens !== 'lookup' || scope === undefined || n.scope === scope)).entries()) {
-          if (!found.has(node.id)) found.set(node.id, this.#foundOf(node, 0, 0))
+        for (const [i, node] of channel.filter(admits).entries()) {
+          if (!found.has(node.id)) found.set(node.id, this.#foundOf(node, 0, 0, now))
           found.get(node.id)!.places.push({ by, at: i + 1 })
         }
       }
-      const ranked = this.#ranked([...found.values()], true, votesOf(ranking, vector !== undefined)).map((c) => c.node), stale = this.#stale(ranked, now)
+      const ranked = this.#ranked([...found.values()], true, votesOf(ranking, vector !== undefined), now).map((c) => c.node), stale = query.validity === 'history' ? new Set<number>() : this.#stale(ranked, now)
       return ranked.filter((n) => !stale.has(n.id)).slice(0, most)
     })
   }
@@ -433,7 +486,13 @@ export class Memory {
    * what stands in its place. Nothing when there is no such entry.
    */
   async expand(id: number, options: ExpandOptions = {}): Promise<MemoryRecall> {
-    return this.#expand(id, options, wayOf(options.lens).learns.expand)
+    return this.#open(id, options, wayOf(options.lens).learns.expand)
+  }
+
+  #open(id: number, options: ExpandOptions, learns: boolean): MemoryRecall {
+    const { recall, used } = this.#store.reading(() => this.#expand(id, options))
+    if (learns && used.length > 0) this.#store.attempt(() => this.#learn(used), 100)
+    return recall
   }
 
   /**
@@ -447,7 +506,7 @@ export class Memory {
     const vector = query.id === undefined && query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
     return this.#store.reading(() => {
       const now = this.#now(), alike = () => (vector ? this.#nearest(vector, taskKey, undefined, maxCandidates) : []).filter((n) => n.score >= resembling).map((n) => n.id)
-      return retrace(this.#store, query.id === undefined ? query : { ...query, id: this.#store.nodeFor(query.id)?.id ?? query.id }, alike).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now, query.where), more }))
+      return retrace(this.#store, query.id === undefined ? query : { ...query, id: this.#store.nodeFor(query.id)?.id ?? query.id }, alike, now).map(({ name, nodes, more }) => ({ name, items: this.#whole(nodes, now, query.where), more }))
     })
   }
 
@@ -461,24 +520,24 @@ export class Memory {
     return this.#store.reading(() => {
       const node = this.#store.nodeFor(asked)
       if (!node || (taskKey !== undefined && taskKey !== node.taskKey)) return []
-      const { id } = node, { threadKey } = this.#options, thread = threadKey && node.metadata?.[threadKey], { source } = saidIn(node.metadata)
-      const places = [...(thread ? [{ keys: [threadKey], value: thread }] : []), ...(source ? [{ keys: sourceKeys, value: source }] : [])]
+      const { id } = node, now = this.#now(), { threadKey } = this.#options, key = threadKey && keptAs(threadKey), thread = key && node.metadata?.[key], { source } = saidIn(node.metadata)
+      const places = [...(thread ? [{ keys: [key], value: thread }] : []), ...(source ? [{ keys: sourceKeys, value: source }] : [])]
       // a source that holds nothing else is the message itself, and says nothing of what was around it
       let said = places.map((by) => this.#store.saidWhere(node.taskKey, by)).find((all) => all.some((e) => e.id !== id))
         ?? this.#store.saidWhere(node.taskKey, { scope: node.scope })
       if (!said.some((e) => e.id === id)) said = [...said, { ...node, text: node.content }]
       const order = said.map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id), at = order.indexOf(id)
-      const wanted = wantedBy(where), sees = (ids: number[]) => (where ? this.#store.some(ids).filter(wanted).map((n) => n.id) : ids)
+      const wanted = wantedBy(where, now), sees = (ids: number[]) => (where ? this.#store.some(ids).filter(wanted).map((n) => n.id) : ids)
       const seen = new Set(where ? sees(order) : order), [earlier, later] = [order.slice(0, at).filter((i) => seen.has(i)), order.slice(at + 1).filter((i) => seen.has(i))]
       const shown = [...earlier.slice(Math.max(earlier.length - before, 0)), ...(seen.has(id) ? [id] : []), ...later.slice(0, after)]
       const nodes = new Map(this.#store.some(shown).map((n) => [n.id, n]))
-      return this.#whole(shown.map((i) => nodes.get(i)!), this.#now(), where)
+      return this.#whole(shown.map((i) => nodes.get(i)!), now, where)
     })
   }
 
   /** The names stories have, the one last added to first: the name to use again for the same one. */
   async stories(taskKey: string, { where }: { where?: Where } = {}): Promise<StoryName[]> {
-    return this.#store.reading(() => storyNames(this.#store, taskKey, where))
+    return this.#store.reading(() => storyNames(this.#store, taskKey, where, this.#now()))
   }
 
   /**
@@ -487,9 +546,9 @@ export class Memory {
    */
   async followUps({ taskKey, scope, limit = defaultLimit, where, quietDays = 3, all = false }: FollowUpQuery): Promise<MemoryItem[]> {
     whole('limit', limit)
-    const now = this.#now(), quietFor = (node: Node) => measured('quietDays', typeof quietDays === 'number' ? quietDays : quietDays(entryOf(node)), Infinity) * day
+    const now = this.#now(), quietFor = (node: Node) => measured('quietDays', typeof quietDays === 'number' ? quietDays : quietDays(entryOf(node, now)), Infinity) * day
     return this.#store.reading(() => {
-      const due = this.#openMatters(taskKey, scope, now).filter(wantedBy(where))
+      const due = this.#openMatters(taskKey, scope, now).filter(wantedBy(where, now))
         .map((node) => ({ node, from: followUpIn(node.recheck)!.from?.getTime(), raised: node.raised?.getTime() }))
         .filter(({ node, from, raised }) => all || (!(from! > now.getTime()) && (raised === undefined || from! > raised || raised + quietFor(node) <= now.getTime())))
         .sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined)
@@ -511,7 +570,7 @@ export class Memory {
 
   /** Where the entries that hold now come from, by scope and by `source`, and when the latest of each was said: how recent an answer can be. */
   async sources(taskKey: string, scope?: string): Promise<MemorySource[]> {
-    return this.#store.origins(taskKey, scope, this.#now())
+    return this.#store.reading(() => this.#store.origins(taskKey, scope, this.#now()))
   }
 
   /**
@@ -530,29 +589,38 @@ export class Memory {
     const proposed = prompt ? findingsIn(await ask(prompt), reading).filter((f, _, all) => !this.#dreamtBefore(taskKey, all).has(f.text)) : []
     const found = check ? await checked(checkedBy!, check, proposed, reading, characters)
       : proposed.map((f) => (f.what === 'correction' ? { ...f, hunch: true as const } : f))
-    return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread }
+    return { id: randomUUID(), taskKey, ...(scope === undefined ? {} : { scope }), direction, found, read: reading.read, unread: reading.unread,
+      versions: Object.fromEntries(reading.rows.map(({ node }) => [node.id, versionOf(node)])) }
   }
 
   /**
    * Writes what a dream found, as entries of their own, and notes what it read, so that the next one reads on. With nothing left in
    * `found` it notes that alone. A correction ends the entry it overturns, as `supersedes` does, unless it is still a `hunch`; every other
    * entry stays as it is, unless `originals` says otherwise. What a dream wrote before in the same words is not written again.
+   *
+   * What rests on an entry that was said otherwise since the dream read it is not written, and is read again; and where one of those it read was deleted since, neither is
+   * what says a word that nobody else does.
    */
-  async acceptDream({ id: key, taskKey, scope, direction, found, read }: Dream, { originals = 'keep' }: AcceptOptions = {}): Promise<DreamResult> {
+  async acceptDream({ id: key, taskKey, scope, direction, found, read, versions = {} }: Dream, { originals = 'keep' }: AcceptOptions = {}): Promise<DreamResult> {
     if (originals !== 'keep' && originals !== 'replace') throw new RangeError(`originals: '${originals}' is neither 'keep' nor 'replace'`)
     const now = this.#now()
     const { id, written, overruled, replaced } = this.#store.transaction(() => {
       const record = { taskKey, scope: scope ?? '', content: direction, occurrence: `dream/${key}`, standing: 'dreaming' as const, derivedHeadline: '', now, tick: apart }
       if (this.#store.inWords(record).length > 0) throw new Error('this dream was accepted before')
       const id = this.#store.keep(record, undefined)
-      const nodes = new Map(this.#store.some(found.flatMap((f) => [...f.from, ...(f.builtOn ?? []), ...(f.replaces === undefined ? [] : [f.replaces])])).map((n) => [n.id, n]))
+      const named = (f: DreamFinding) => [...f.from, ...(f.builtOn ?? []), ...(f.replaces === undefined ? [] : [f.replaces])]
+      const nodes = new Map(this.#store.some([...found.flatMap(named), ...Object.keys(versions).map(Number)]).map((n) => [n.id, n]))
+      const isAsRead = (entry: number) => versions[entry] === undefined || (nodes.has(entry) && versionOf(nodes.get(entry)!) === versions[entry])
+      const unsaid = Object.keys(versions).every((entry) => nodes.has(Number(entry)) || this.#store.held(Number(entry))) ? new Set<DreamFinding>() : this.#unsaid(taskKey, found.map((f) => [f, `${f.text}\n${f.reason ?? ''}`]))
+      const outdated = new Set(found.filter((f) => unsaid.has(f) || !named(f).every(isAsRead)))
+      const again = new Set([...read.filter((entry) => !isAsRead(entry)), ...[...outdated].flatMap((f) => f.from)])
       const holds = (entry: number) => {
         const node = nodes.get(entry)
         return node?.taskKey === taskKey && !isDreamt(node.kind) && !node.metadata?.['dream.kept'] && admits('current', node.validity, now) ? node : undefined
       }
       const stands = (entry: number) => { const node = nodes.get(entry); return node?.taskKey === taskKey && node.kind === 'dream' && !node.validity?.end }
       const before = this.#dreamtBefore(taskKey, found)
-      const sound = found.filter((f) => f.from.length > 1 && f.from.every(holds) && (f.builtOn ?? []).every(stands)
+      const sound = found.filter((f) => !outdated.has(f) && f.from.length > 1 && f.from.every(holds) && (f.builtOn ?? []).every(stands)
         && (f.what !== 'correction' || correctable(holds(f.from[0]!)!)) && !before.has(f.text))
       const { overturned, since, placed } = endedBy(sound, (entry) => nodes.get(entry)!, originals === 'replace')
       const bettered = new Set<number>(), entries = new Map<DreamFinding, number>()
@@ -604,7 +672,7 @@ export class Memory {
       // by how they stand now: what one finding overturns may take from another what that was made of
       const overruled = written.filter((w) => this.#store.held(w.id)!.metadata['dream.out'] !== undefined).map((w) => w.id)
       const replaced = [...placed].map(([entry, finding]) => [entry, entries.get(finding)!] as const).filter(([entry, by]) => this.#store.held(entry)!.supersededBy === by)
-      this.#store.keepMetadata(id, { 'dream.read': JSON.stringify(read), 'dream.wrote': JSON.stringify(written.map((w) => w.id)), ...(replaced.length > 0 ? { 'dream.replaced': JSON.stringify(replaced) } : {}) })
+      this.#store.keepMetadata(id, { 'dream.read': JSON.stringify(read.filter((entry) => !again.has(entry))), 'dream.wrote': JSON.stringify(written.map((w) => w.id)), ...(replaced.length > 0 ? { 'dream.replaced': JSON.stringify(replaced) } : {}) })
       return { id, written, overruled, replaced: replaced.map(([entry]) => entry) }
     })
     const vectors = written.length > 0 ? await this.#vectors(written.map((w) => w.text), 'document') : undefined
@@ -671,7 +739,7 @@ export class Memory {
     // what the recall was asked for holds for all that follows
     const where = kind === undefined ? query.where : (entry: MemoryEntry) => entry.kind === kind && (query.where?.(entry) ?? true)
     return walk(() => this.#find(query), (id) => {
-      const { items, beside } = this.#expand(id, { taskKey, validity, lens, hops, where, detail: detail === 'full' ? 'full' : 'headline' }, learns)
+      const { items, beside } = this.#open(id, { taskKey, validity, lens, hops, where, detail: detail === 'full' ? 'full' : 'headline' }, learns)
       return { items: kind === undefined ? items : [...items, ...beside], beside }
     }, options)
   }
@@ -707,19 +775,20 @@ export class Memory {
     const window = Math.max(limit * 5, 20)
     const self = this.#store.inWords({ taskKey, scope, content, kind, occurrence: occurrenceOf(write) }).find((n) => overlaps(n.validity, now, undefined))?.id
     const found = new Map<number, { node: Node; score: number; byWords: boolean; byMeaning: boolean }>()
-    for (const seed of this.#byWords(taskKey, scope, content, window, kind)) {
+    const isMeant = (node: Node) => node.id !== self && !isDreamt(node.kind) && admits('current', node.validity, now)
+    for (const seed of widened(window, (few) => this.#byWords(taskKey, scope, content, few, kind), isMeant)) {
       if (seed.matched) found.set(seed.id, { node: seed, score: seed.relevance, byWords: true, byMeaning: false })
     }
-    for (const { id, score } of vector ? this.#nearest(vector, taskKey, scope, window + 1, { kind }) : []) {
-      if (score < resembling) continue
-      const words = found.get(id)
-      found.set(id, { node: words?.node ?? this.#store.node(id)!, score: Math.max(score, words?.score ?? 0), byWords: !!words, byMeaning: true })
+    const near = new Map((vector ? this.#nearest(vector, taskKey, scope, everyOne, { kind }) : []).filter((n) => n.score >= resembling).map((n) => [n.id, n.score]))
+    for (const node of this.#first([...near.keys()], window, isMeant)) {
+      const words = found.get(node.id)
+      found.set(node.id, { node: words?.node ?? node, score: Math.max(near.get(node.id)!, words?.score ?? 0), byWords: !!words, byMeaning: true })
     }
     return [...found.values()]
-      .filter(({ node }) => node.id !== self && !isDreamt(node.kind) && admits('current', node.validity, now))
+      .filter(({ node }) => isMeant(node))
       .sort((a, b) => Number(b.byMeaning) - Number(a.byMeaning) || b.score - a.score || b.node.id - a.node.id)
       .slice(0, limit)
-      .map(({ node, score, byWords, byMeaning }) => ({ item: this.#item(node, { full: true, relevance: score }), byWords, byMeaning }))
+      .map(({ node, score, byWords, byMeaning }) => ({ item: this.#item(node, now, { full: true, relevance: score }), byWords, byMeaning }))
   }
 
   /**
@@ -727,7 +796,7 @@ export class Memory {
    * wrote that holds words of any of them. Says how many entries went. What a dream had put away for an entry that goes so comes back. What an
    * entry replaced is an entry of its own, and stays. Where a dream has put another in the place of one that is named by its id, that one alone
    * goes, and nothing is told less for it: its words are still told by the other, which has to be named if they are to go, and then takes them all
-   * along. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` or `scrub` wipes them, and should the process
+   * along. A name that nobody else says is taken from what a model had said others are about. While the file is open the words may still stand in it, or in the `-wal` file beside it: `close` or `scrub` wipes them, and should the process
    * not come to that, the next `close` does.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
@@ -737,9 +806,13 @@ export class Memory {
       const now = this.#now(), { emptied, anew, going, holding } = byName ? goingWith(this.#store, taskKey, what, named) : wholly(named, this.#store.tellingOf(named))
       // who names an entry of a dream does not want it made again, and what it said of others stays
       const dreamt = named.filter((id) => this.#store.held(id)!.metadata['dream.id'] !== undefined), gone = byName ? holding : [...new Set([...dreamt, ...holding])]
+      const lost = piecesIn(this.#store.wordsOf([...going, ...emptied])), without = new Set([...going, ...emptied])
+      this.#store.dropSubjects(taskKey, [...this.#unsaid(taskKey, this.#store.subjectsOf(taskKey).map((s) => [s, s]), lost, without)])
       for (const [about, by] of anew) this.#store.claim({ dream: Number(this.#store.held(by)!.metadata['dream.id']), entry: by, what: 'placed', about, by, at: now })
       for (const id of gone) this.#store.unread(Number(this.#store.held(id)!.metadata['dream.id']), this.#store.sourcesOf(id))
       settle(this.#store, now, { gone, deleted: going.filter((id) => !gone.includes(id)), emptied })
+      // what somebody said of one since, when it stood there no longer, goes on as well
+      for (const id of emptied) this.#passOn(id, this.#store.cuesOf([id]), now)
       return this.#store.forget(taskKey, going, emptied)
     })
   }
@@ -751,26 +824,28 @@ export class Memory {
    */
   async prune(taskKey: string, { scope, below = fadedFloor, before }: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
     if (!(below >= 0 && below <= 1)) throw new RangeError('below lies between 0 and 1')
-    const past = agePast(below)
+    const past = agePast(below), now = this.#now()
     return this.#store.transaction(() => {
-      const faded = this.#store.faded(taskKey, scope, (n) => (n.age * this.#pace(n)) / n.stability > past, before)
+      const faded = this.#store.faded(taskKey, scope, (n) => (n.age * this.#pace(n, now)) / n.stability > past, before)
       if (faded.length === 0) return 0
       // what a dream had put in the place of others takes none with it that were not to go
       const dreamt = faded.filter((id) => this.#store.held(id)!.metadata['dream.id'] !== undefined)
-      if (dreamt.length > 0) settle(this.#store, this.#now(), { deleted: dreamt })
+      if (dreamt.length > 0) settle(this.#store, now, { deleted: dreamt })
       this.#store.remove(faded, taskKey)
       return faded.length
     })
   }
 
   async count(taskKey: string, scope?: string): Promise<MemoryCounts> {
-    const nodes = this.#store.nodes(taskKey, scope)
-    return {
-      entries: nodes.length,
-      authoritative: nodes.filter((n) => n.grade === 'authoritative').length,
-      faded: nodes.filter((n) => !n.validity?.end && !n.standing && this.#remembered(n) < fadedFloor).length,
-      ...this.#store.counts(taskKey, scope),
-    }
+    return this.#store.reading(() => {
+      const nodes = this.#store.nodes(taskKey, scope), now = this.#now()
+      return {
+        entries: nodes.length,
+        authoritative: nodes.filter((n) => n.grade === 'authoritative').length,
+        faded: nodes.filter((n) => !n.validity?.end && !n.standing && this.#remembered(n, now) < fadedFloor).length,
+        ...this.#store.counts(taskKey, scope),
+      }
+    })
   }
 
   /** Embeds what has no vector of the present model: after the model changed, or failed, or came later than the entries. */
@@ -788,17 +863,17 @@ export class Memory {
     }
   }
 
-  #expand(asked: number, options: ExpandOptions, learns: boolean): MemoryRecall {
+  #expand(asked: number, options: ExpandOptions): { recall: MemoryRecall; used: Node[] } {
     const way = wayOf(options.lens)
     const { validity = 'current', kinds } = options
     const node = this.#store.nodeFor(asked)
-    if (!node || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { items: [], beside: [] }
-    const { id } = node, now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where), { held, since } = this.#heldOn(node.taskKey, validity, now)
-    const nodes = [node].filter(wanted), items = nodes.map((n) => this.#item(n, { full: true, relevance: 1 }))
+    if (!node || (options.taskKey !== undefined && options.taskKey !== node.taskKey)) return { recall: { items: [], beside: [] }, used: [] }
+    const { id } = node, now = this.#now(), full = options.detail === 'full', wanted = wantedBy(options.where, now), { held, since } = this.#heldOn(node.taskKey, validity, now)
+    const nodes = [node].filter(wanted), items = nodes.map((n) => this.#item(n, now, { full: true, relevance: 1 }))
     // what a dream made opens with all it was made from, whether or not that still holds
     const madeOf = !kinds && (options.hops ?? 1) > 0 && node.metadata?.['dream.id'] !== undefined ? this.#store.sources([id]).get(id)?.map((s) => s.id) ?? [] : []
     for (const source of this.#store.some(madeOf).filter(wanted)) {
-      items.push(this.#item(source, { full, reach: { steps: 1, origin: id, from: id, kind: 'comes-from', weight: 1 } }))
+      items.push(this.#item(source, now, { full, reach: { steps: 1, origin: id, from: id, kind: 'comes-from', weight: 1 } }))
       nodes.push(source)
     }
     const seen = new Set([id, ...madeOf])
@@ -813,18 +888,17 @@ export class Memory {
       }
       const stale = validity === 'history' ? new Set<number>() : this.#stale(reached, now)
       for (const next of reached.filter((n) => held(n) && !stale.has(n.id))) {
-        items.push(since(this.#item(next, { full, reach: reachOf(next, steps + passed.get(next.id)!, id) })))
+        items.push(since(this.#item(next, now, { full, reach: reachOf(next, steps + passed.get(next.id)!, id) })))
         nodes.push(next)
       }
       frontier = reached.map((n) => n.id)
     }
-    if (learns && !node.standing && wanted(node)) this.#store.attempt(() => this.#learn([node]), 100)
-    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => held(n) && wanted(n), now, rankingOf(this.#options.ranking))
-    return this.#told([...items, ...beside.map((n) => this.#item(n, { full }))], wanted, options.charBudget, [...nodes, ...beside], items.length, now)
+    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey, validity }, [node], undefined, (n) => held(n) && wanted(n), now, rankingOf(this.#options.ranking))
+    return { recall: this.#told([...items, ...beside.map((n) => this.#item(n, now, { full }))], wanted, options.charBudget, [...nodes, ...beside], items.length, now), used: node.standing || !wanted(node) ? [] : [node] }
   }
 
   #whole(nodes: Node[], now: Date, where: Where | undefined): MemoryItem[] {
-    return withTies(this.#store, nodes.map((n) => this.#item(n, { full: true })), new Map(nodes.map((n) => [n.id, n])), now, ownKinds, wantedBy(where))
+    return withTies(this.#store, nodes.map((n) => this.#item(n, now, { full: true })), new Map(nodes.map((n) => [n.id, n])), now, ownKinds, wantedBy(where, now))
   }
 
   #openMatters(taskKey: string, scope: string | undefined, now: Date): Node[] {
@@ -919,37 +993,38 @@ export class Memory {
     }
   }
 
-  /** Reads more candidates for as long as entries outside the reading fill the places of those inside it. */
-  #gather(query: MemoryQuery, way: Way, limit: number, vector: Float32Array | undefined, reads: (node: Node) => boolean, ranking: RankingOptions): Found[] {
-    const { taskKey, scope, kind } = query
-    // what the application asks for by a function may be a few among many, and is looked for to the end
-    const wanted = limit * candidatesPerItem, most = query.where ? everyOne * candidatesPerItem : maxCandidates
-    const read = (seeds: Seed[]) => seeds.filter(reads)
-    const nearest = ranking.nearest ?? Math.min(nearestToQuery, wanted)
-    let near = vector && this.#alike(vector, taskKey, scope, nearest, kind)
-    if (vector && query.where) {
-      for (let looked = nearest; near!.length >= looked && read(near!).length < nearest;) near = this.#alike(vector, taskKey, scope, looked *= 4, kind)
-      near = read(near!).slice(0, nearest)
-    }
-    for (let window = wanted; ;) {
-      const channels: Channel[] = [{ by: 'words', seeds: this.#byWords(taskKey, scope, query.query, window, kind) }]
-      if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope).slice(0, window) })
-      if (near) channels.push({ by: 'meaning', seeds: near })
-      const wider = Math.min(window * 4, most)
-      const crowded = channels.some(({ seeds: c }) => c.length >= window && read(c).length < Math.min(c.length, wanted))
-      if (!crowded || wider <= window) {
-        const share = query.query && pairsIn(query.query).length > 0 ? leastShare : 0
-        return this.#follow(channels, read, share, taskKey, way, wanted)
+  /**
+   * What the query matches, by each way of finding it. Of each there are as many as are asked for that may be told, however many are over by now or not to be shown: these
+   * take the place of none. Some of them come along, for what they are tied to is found through them.
+   */
+  #gather(query: MemoryQuery, way: Way, limit: number, vector: Float32Array | undefined, reads: (node: Node) => boolean, ranking: RankingOptions, now: Date): Found[] {
+    const { taskKey, scope, kind } = query, wanted = limit * candidatesPerItem
+    const channels: Channel[] = [{ by: 'words', seeds: widened(wanted, (few) => this.#byWords(taskKey, scope, query.query, few, kind), reads) }]
+    if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope, reads).slice(0, wanted) })
+    if (vector) channels.push({ by: 'meaning', seeds: this.#alike(vector, taskKey, scope, ranking.nearest ?? Math.min(nearestToQuery, wanted), kind, reads) })
+    const share = query.query && pairsIn(query.query).length > 0 ? leastShare : 0
+    return this.#follow(channels, (seeds) => seeds.filter(reads), share, taskKey, way, wanted, now)
+  }
+
+  /** The first of these entries that may be told, as many as are asked for; and no more than that of the others, which come first among them. */
+  #first(ids: number[], most: number, reads: (node: Node) => boolean): Node[] {
+    const found: Node[] = []
+    let told = 0, others = 0
+    for (let at = 0; at < ids.length && told < most;) {
+      const some = ids.slice(at, at += Math.max(at, Math.min(most, ids.length))), nodes = new Map(this.#store.some(some).map((n) => [n.id, n]))
+      for (const node of some.flatMap((id) => nodes.get(id) ?? [])) {
+        if (told >= most) break
+        if (reads(node) ? told++ < most : others++ < most) found.push(node)
       }
-      window = wider
     }
+    return found
   }
 
   /** What is about a subject the query names. */
-  #named(query: string, taskKey: string, scope: string | undefined): Seed[] {
+  #named(query: string, taskKey: string, scope: string | undefined, reads: (node: Node) => boolean): Seed[] {
     const about = this.#store.subjects(taskKey, scope, 256).filter((s) => names(query, s))
-      .flatMap((s) => this.#store.about(s, taskKey, scope, broughtBySubject))
-    return [...new Set(about)].map((id) => ({ ...this.#store.node(id)!, relevance: 0, matched: false }))
+      .flatMap((s) => this.#first(this.#store.about(s, taskKey, scope, everyOne), broughtBySubject, reads))
+    return [...new Map(about.map((node) => [node.id, { ...node, relevance: 0, matched: false }])).values()]
   }
 
   /** What the words of the query match, by an entry's own words or by a wording it is found by, whichever holds more of them. */
@@ -967,23 +1042,22 @@ export class Memory {
     return [...matched.map((s, i) => ({ ...s, relevance: 1 - i / matched.length })), ...seeds.filter((s) => !found.get(s.id)!.matched)]
   }
 
-  /** What is near the query in meaning, by its own words or by a wording it is found by. */
-  #alike(vector: Float32Array, taskKey: string, scope: string | undefined, limit: number, kind: string | undefined): Seed[] {
-    const near = this.#nearest(vector, taskKey, scope, limit, { kind }).map(({ id, score }) => ({ node: this.#store.node(id)!, score }))
-    for (const { id, score } of this.#store.hasCues(taskKey, kind) ? this.#nearest(vector, taskKey, scope, limit, { kind, cues: true }) : []) {
-      const node = this.#store.ownerOf(id)
-      if (node) near.push({ node, score })
+  /** What is near the query in meaning, by its own words or by a wording it is found by: the nearest that may be told, and of the others some that are as near. */
+  #alike(vector: Float32Array, taskKey: string, scope: string | undefined, most: number, kind: string | undefined, reads: (node: Node) => boolean): Seed[] {
+    let near = this.#nearest(vector, taskKey, scope, everyOne, { kind })
+    if (this.#store.hasCues(taskKey, kind)) {
+      const best = new Map([...near, ...this.#nearest(vector, taskKey, scope, everyOne, { kind, cues: true })].sort((a, b) => a.score - b.score).map((n) => [n.id, n]))
+      near = [...best.values()].sort((a, b) => b.score - a.score || b.id - a.id)
     }
-    const best = new Map(near.sort((a, b) => a.score - b.score).map((n) => [n.node.id, n]))
-    return [...best.values()].sort((a, b) => b.score - a.score || b.node.id - a.node.id).slice(0, limit)
-      .map(({ node, score }) => ({ ...node, relevance: Math.min(Math.max(score, 0), 1), matched: true }))
+    const scores = new Map(near.map((n) => [n.id, n.score]))
+    return this.#first([...scores.keys()], most, reads).map((node) => ({ ...node, relevance: Math.min(Math.max(scores.get(node.id)!, 0), 1), matched: true }))
   }
 
   /** The seeds, with their places in each channel among those the reading admits, and what the way brings from them. */
-  #follow(channels: Channel[], read: (seeds: Seed[]) => Seed[], share: number, taskKey: string, way: Way, wanted: number): Found[] {
+  #follow(channels: Channel[], read: (seeds: Seed[]) => Seed[], share: number, taskKey: string, way: Way, wanted: number, now: Date): Found[] {
     const found = new Map<number, Found>()
     for (const { by, seeds } of channels) {
-      for (const s of seeds) if (!found.has(s.id)) found.set(s.id, this.#foundOf(s, 0, s.relevance))
+      for (const s of seeds) if (!found.has(s.id)) found.set(s.id, this.#foundOf(s, 0, s.relevance, now))
       const own = read(seeds), least = share * own.reduce((most, s) => Math.max(most, s.wordWeight ?? 0), 0)
       const matched = own.filter((s) => s.matched && (s.wordWeight ?? least) >= least)
       const places = placesOf(matched.map((s) => -s.relevance))
@@ -998,15 +1072,15 @@ export class Memory {
         // what a dream made is found by what it says, and stands for its own words alone
         if (found.has(next.id) || isDreamt(next.kind) || isDreamt(found.get(next.from)!.node.kind)) continue
         const origin = found.get(next.from)!.reach?.origin ?? next.from
-        found.set(next.id, { ...this.#foundOf(next, hop, 0), reach: reachOf(next, hop, origin) })
+        found.set(next.id, { ...this.#foundOf(next, hop, 0, now), reach: reachOf(next, hop, origin) })
         frontier.push(next.id)
       }
     }
     return [...found.values()]
   }
 
-  #foundOf(node: Node, hop: number, relevance: number): Found {
-    return { id: node.id, node, hop, relevance, places: [], retrievability: this.#remembered(node), weight: 1 }
+  #foundOf(node: Node, hop: number, relevance: number, now: Date): Found {
+    return { id: node.id, node, hop, relevance, places: [], retrievability: this.#remembered(node, now), weight: 1 }
   }
 
   /** What the entries are tied to, the ties that still weigh most first. */
@@ -1069,10 +1143,40 @@ export class Memory {
     })
   }
 
-  /** Asks what a write is about, given what was written before it. */
-  #promptFor({ taskKey, scope, content }: MemoryWrite): { system: string; user: string } {
-    const recent = this.#store.seed(taskKey, scope, undefined, 8).map((s) => s.content)
-    return subjectPrompt(content, this.#store.subjects(taskKey, scope, 24), recent)
+  /** Asks what a write is about, given what was written before it, which the model may name it by. */
+  #promptFor({ taskKey, scope, content }: MemoryWrite): Asked {
+    const recent = this.#store.seed(taskKey, scope, undefined, 8), known = this.#store.subjects(taskKey, scope, 24)
+    return { prompt: subjectPrompt(content, known, recent.map((s) => s.content)), recent, known }
+  }
+
+  /** Those of a model's answers that may be kept: what it had read may have been forgotten since, and then nothing is named by a word that only that had. */
+  #stillSaid(taskKey: string, subjects: string[], { recent, known }: Asked): string[] {
+    const there = new Set(this.#store.some(recent.map((n) => n.id)).map((n) => n.id)), inUse = new Set(this.#store.subjectsOf(taskKey))
+    const lost = [...recent.filter((n) => !there.has(n.id)).map((n) => n.content), ...known.filter((s) => !inUse.has(s))]
+    if (lost.length === 0) return subjects
+    const unsaid = this.#unsaid(taskKey, subjects.map((s) => [s, s]), piecesIn(lost))
+    return subjects.filter((s) => !unsaid.has(s))
+  }
+
+  /**
+   * Those of these texts, each by what it is known by, that say a word nobody says of all who go on to be there: a name, a pair of characters. Of the words that are
+   * `lost` alone, where it is known which these are. What a model or a dream took up from others is no witness to it.
+   */
+  #unsaid<T>(taskKey: string, texts: [T, string][], lost?: Set<string>, without = new Set<number>()): Set<T> {
+    const owners = new Map<string, T[]>()
+    for (const [key, text] of texts) {
+      for (const piece of piecesOf(text)) {
+        const word = lost ? lostIn(piece, lost) : piece
+        if (word !== undefined) owners.set(word, [...(owners.get(word) ?? []), key])
+      }
+    }
+    if (owners.size > 0) for (const { id, words } of this.#store.saidIn(taskKey)) {
+      if (without.has(id)) continue
+      const plain = narrow(words).toLowerCase()
+      for (const word of owners.keys()) if (says(plain, word)) owners.delete(word)
+      if (owners.size === 0) break
+    }
+    return new Set([...owners.values()].flat())
   }
 
   async #orWithout<T>(during: 'embed' | 'ask' | 'rank', call: () => Promise<T>): Promise<T | undefined> {
@@ -1086,17 +1190,25 @@ export class Memory {
   }
 }
 
+/** What a model was asked of a write, and what it was given to go by. */
+interface Asked {
+  prompt: { system: string; user: string }
+  recent: Node[]
+  known: string[]
+}
+
 /** What one way of finding brought, the best first. */
 interface Channel {
   by: Place['by']
   seeds: Seed[]
 }
 
-/** What somebody else than the rule has said of what was found, and when that was. */
+/** Whom somebody else than the rule has named of what was found, when that was, and in which revision each was shown. */
 interface Decided {
   gathered: Found[]
   stamp: string
-  named?: number[]
+  named: number[]
+  revisions: Map<number, number>
 }
 
 interface Found extends Candidate {
@@ -1104,6 +1216,16 @@ interface Found extends Candidate {
   /** What the application makes of it. */
   weight: number
   reach?: Reach
+}
+
+/** The words of some texts. */
+const piecesIn = (texts: string[]): Set<string> => new Set(texts.flatMap(piecesOf))
+
+/** The word that is lost and stands in this one, be it with an ending. */
+function lostIn(word: string, lost: Set<string>): string | undefined {
+  if (lost.has(word)) return word
+  for (let length = word.length - 1; length >= 4; length--) for (let at = 0; at + length <= word.length; at++) if (lost.has(word.slice(at, at + length))) return word.slice(at, at + length)
+  return undefined
 }
 
 /** What is stated has to say something. */

@@ -12,6 +12,14 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - Table and column names in `src/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns;
   never rename one or give it another meaning. What a write states beside its words is in the entry's metadata, under keys of
   `src/notes.ts`, which also reads those the samples wrote.
+- Nothing an application writes is taken for something the memory noted, in new files and in old: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`,
+  and read through `metadataIn`; and which entries a dream wrote stands in a table of its own, by the record of that dream. What a dream takes back or a deletion takes along is of its own task.
+- An entry goes on changing after something was made of it. So whoever answers later than it asked says which version it saw, and what it says of another counts for nothing: a model that names
+  what a write is about, one that decides what comes first, a dream before it is accepted. What was made of an entry before it was said to be another's, or of another time, rests; and
+  what was taken up from others goes when nobody says it any more.
+- What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`widened`, `#first`). Whoever is shown an entry, be it the one who
+  decides, is told of others by `withoutHidden` alone.
+- What was worked out when a file was opened is worked out again once somebody else has written to it, whichever version that was.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
   its ties, what it came from and when it held; a feeling or a promise is one use of that, and no code knows such a kind by name but
   the two a dream writes. Where a rule is a matter of taste, it is a default with its reason beside it, and a value

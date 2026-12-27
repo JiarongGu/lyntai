@@ -7,9 +7,10 @@ import type { DreamFinding, Earlier, MemoryEntry, MemoryItem, Reach, Reading, Va
 const headlineLength = 120
 
 /** What is known of an entry, for the application to go by. */
-export function entryOf(node: Node): MemoryEntry {
+export function entryOf(node: Node, now: Date): MemoryEntry {
   const { metadata = {}, validity } = node
-  const followUp = validity?.supersededBy === undefined && validity?.endedReason === undefined ? followUpIn(node.recheck) : undefined
+  // what is to take its place some day has not yet
+  const followUp = validity?.end && validity.end <= now ? undefined : followUpIn(node.recheck)
   const dreamt = metadata['dream.id']
   return {
     id: node.id,
@@ -41,8 +42,8 @@ export interface Telling {
   reach?: Reach
 }
 
-export const itemOf = (node: Node, retrievability: number, { full, relevance = 0, reach }: Telling): MemoryItem => ({
-  ...entryOf(node),
+export const itemOf = (node: Node, retrievability: number, now: Date, { full, relevance = 0, reach }: Telling): MemoryItem => ({
+  ...entryOf(node, now),
   content: full || node.grade === 'authoritative' ? node.content : undefined,
   relevance,
   retrievability,
@@ -65,11 +66,11 @@ function answered(answer: unknown): boolean {
 const every = (): boolean => true
 
 /** Whether an entry is one the application wants, asked once of each. */
-export function wantedBy(where: Where | undefined): (node: Node) => boolean {
+export function wantedBy(where: Where | undefined, now: Date): (node: Node) => boolean {
   if (!where) return every
   const known = new Map<number, boolean>()
   return (node) => {
-    if (!known.has(node.id)) known.set(node.id, answered(where(entryOf(node))))
+    if (!known.has(node.id)) known.set(node.id, answered(where(entryOf(node, now))))
     return known.get(node.id)!
   }
 }
@@ -84,36 +85,50 @@ export function withEarlier(store: Store, items: MemoryItem[], wanted: (node: No
   })
 }
 
+/** The number of another entry, for whoever may see that one. One that was deleted is no secret, and tells that something was there. */
+function namedTo(store: Store, others: (number | undefined)[], nodes: Map<number, Node>, wanted: (node: Node) => boolean): (id: number | undefined) => number | undefined {
+  if (wanted === every) return (id) => id
+  const known = new Map([...store.some(new Set(others.filter((id) => id !== undefined && !nodes.has(id)) as number[])), ...nodes.values()].map((n) => [n.id, n]))
+  return (id) => (id !== undefined && known.has(id) && !wanted(known.get(id)!) ? undefined : id)
+}
+
+/**
+ * What an entry says of others, for whoever is told of it, be that who asked or who is to decide what comes first: one that is not `wanted` is named nowhere, neither
+ * as what replaced it nor with what it had said beside its words.
+ */
+export function withoutHidden<T extends Pick<MemoryEntry, 'validity' | 'parts'>>(store: Store, entries: T[], nodes: Map<number, Node>, wanted: (node: Node) => boolean): T[] {
+  const tellers = store.tellers(entries.flatMap((e) => e.validity?.supersededBy ?? []))
+  const told = namedTo(store, [...entries.flatMap((e) => [e.validity?.supersededBy, ...(e.parts ?? []).map((p) => p.id)]), ...tellers.values()], nodes, wanted)
+  return entries.map((entry) => {
+    const { validity } = entry, parts = entry.parts?.filter((p) => told(p.id) !== undefined)
+    // where the words of what replaced it are gone, what tells these did
+    const by = validity?.supersededBy, successor = by !== undefined && tellers.has(by) ? tellers.get(by) : by
+    return { ...entry, ...(parts ? { parts: parts.length > 0 ? parts : undefined } : {}), validity: validity && { ...validity, supersededBy: told(successor) } }
+  })
+}
+
 /**
  * Says of each item what it came from, which of that has changed since, and how a writer tied it to the others. An entry that is not `wanted` is
  * named nowhere, neither there nor as what replaced an item or led to it.
  */
 export function withTies(store: Store, items: MemoryItem[], nodes: Map<number, Node>, now: Date, unsaid: string[], wanted: (node: Node) => boolean): MemoryItem[] {
-  const ids = items.map((i) => i.id)
-  const stated = store.among(ids, unsaid), sources = store.sources(ids), tellers = store.tellers(items.flatMap((i) => i.validity?.supersededBy ?? []))
-  const others = wanted === every ? [] : [...items.flatMap((i) => [i.validity?.supersededBy, i.reach?.from, i.reach?.origin, ...(i.parts ?? []).map((p) => p.id), ...(sources.get(i.id) ?? []).map((s) => s.id)]), ...tellers.values()].filter((id) => id !== undefined)
-  const known = new Map([...store.some(new Set(others.filter((id) => !nodes.has(id)))), ...nodes.values()].map((n) => [n.id, n]))
-  // one that was deleted is no secret, and tells that something was there
-  const told = (id: number | undefined) => (id !== undefined && known.has(id) && !wanted(known.get(id)!) ? undefined : id)
-  return items.map((item) => {
-    const { validity, reach } = item
-    const links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
-    const sound = sources.get(item.id)?.filter((s) => told(s.id) !== undefined), from = [...new Set(sound?.map((s) => s.id))]
-    const changed = sound && changedOf(sound, now), parts = item.parts?.filter((p) => told(p.id) !== undefined)
-    // where the words of what replaced it are gone, what tells these did
-    const by = validity?.supersededBy, successor = by !== undefined && tellers.has(by) ? tellers.get(by) : by
+  const ids = items.map((i) => i.id), stated = store.among(ids, unsaid), sources = store.sources(ids)
+  const told = namedTo(store, items.flatMap((i) => [i.reach?.from, i.reach?.origin, ...(sources.get(i.id) ?? []).map((s) => s.id)]), nodes, wanted)
+  return withoutHidden(store, items, nodes, wanted).map((item) => {
+    const { reach } = item, links = stated.filter((l) => l.from === item.id).map(({ to, kind }) => ({ to, kind }))
+    const sound = sources.get(item.id)?.filter((s) => told(s.id) !== undefined), from = [...new Set(sound?.map((s) => s.id))], changed = sound && changedOf(sound, now)
     return {
-      ...item, ...(parts ? { parts: parts.length > 0 ? parts : undefined } : {}), links: links.length > 0 ? links : undefined, from: from.length > 0 ? from : undefined, changed: changed?.length ? changed : undefined,
-      validity: validity && { ...validity, supersededBy: told(successor) }, reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
+      ...item, links: links.length > 0 ? links : undefined, from: from.length > 0 ? from : undefined, changed: changed?.length ? changed : undefined,
+      reach: reach && { ...reach, from: told(reach.from), origin: told(reach.origin) },
     }
   })
 }
 
 /**
  * The sources that ended after an entry was written. How one had ended before then is known to it. What a dream wrote was made of what held then, so
- * there one counts as well that is now said to hold from some later time on.
+ * there one counts as well that is now said to hold from some later time on, or to have been said by another than it read.
  */
-export const changedOf = (sources: Source[], now: Date): number[] => [...new Set(sources.filter((s) => (s.dreamt && s.from && s.from > now)
+export const changedOf = (sources: Source[], now: Date): number[] => [...new Set(sources.filter((s) => s.anew || (s.dreamt && s.from && s.from > now)
   || (s.end && s.end <= now && s.known !== null && !(s.by !== undefined && s.known === s.by))).map((s) => s.id))]
 
 /** Leaves out what does not fit, though never the first or an authoritative one. A later, shorter one may still fit. */

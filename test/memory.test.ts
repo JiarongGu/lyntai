@@ -485,7 +485,7 @@ test('who only reads can open a file that an earlier version wrote, and is told 
   for (const [what, sql] of Object.entries({
     // an entry of the .NET library, which has no index of pairs
     'written to by the other library': `DELETE FROM lyntai_memory_node_pairs WHERE rowid = ${ids[1]}`,
-    'by the version before': `${triggers()} ${['beside_fts', 'beside_pairs', 'claim'].map((name) => `DROP TABLE lyntai_memory_${name};`).join(' ')}
+    'by the version before': `${triggers()} ${['beside_fts', 'beside_pairs', 'claim', 'dreamt'].map((name) => `DROP TABLE lyntai_memory_${name};`).join(' ')}
       ${['order', 'recheck', 'kind', 'standing'].map((name) => `DROP INDEX ix_lyntai_memory_node_${name};`).join(' ')}
       ${['recheck', 'confirmed_at', 'entry_kind', 'standing', 'days'].map((name) => `ALTER TABLE lyntai_memory_node DROP COLUMN ${name};`).join(' ')}`,
     'by the other library alone': 'DROP TABLE lyntai_memory_node_pairs; DROP TABLE lyntai_memory_vector',
@@ -506,6 +506,7 @@ test('who only reads can open a file that an earlier version wrote, and is told 
   }
 
   // and what cannot be read so says what to do
+  assert.throws(() => openMemory(`file:${path.replaceAll('\\', '/')}#1?mode=ro`), /'#' ends the path of a URI/)
   const kinds = openMemory(newer)
   await kinds.remember({ ...people, kind: 'feeling', content: 'I was glad.' })
   kinds.close()
@@ -514,4 +515,48 @@ test('who only reads can open a file that an earlier version wrote, and is told 
   empty.exec('CREATE TABLE notes (text TEXT)')
   empty.close()
   assert.throws(() => openMemory(alone(`${path}.empty`)), /no memory in .* open it once for writing/)
+})
+
+test('who only reads is told what others write meanwhile, also of a file that lacked something when it was opened', async (t) => {
+  for (const [what, sql] of [['an index of some', 'DELETE FROM lyntai_memory_node_pairs WHERE rowid = 1'], ['the index', 'DROP TABLE lyntai_memory_node_pairs; DROP TRIGGER lyntai_memory_node_pairs_ad'], ['what a dream says', 'DROP TABLE lyntai_memory_dreamt; DROP TABLE lyntai_memory_claim; DELETE FROM lyntai_memory_node_pairs WHERE rowid = 1']] as const) {
+    const path = join(folder(t), 'memory.db'), first = openMemory(path), sea = await first.remember({ ...people, content: '海风拂面。', headline: '旧词' }), tea = await first.remember({ ...people, content: '茶凉了。' }), note = await first.remember({ ...people, content: 'She noted it.', from: [sea.id] })
+    first.close()
+    const other = new DatabaseSync(path)
+    other.exec(sql)
+    const reader = openMemory(`${pathToFileURL(path).href}?mode=ro`), finds = async (query: string) => (await reader.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.headline)
+    assert.deepEqual([await finds('旧词'), await finds('海风')], [['旧词'], ['旧词']], what)
+    // another library, that knows of no such index
+    const tell = (headline: string) => other.prepare('INSERT INTO lyntai_memory_node (engine, task_key, scope, headline, content, content_hash, grade, created_at, last_recalled_position, stability) SELECT engine, task_key, scope, ?1, ?1, ?1, 1, created_at, 0, 20 FROM lyntai_memory_node WHERE id = 1').run(headline)
+    tell('纸船')
+    assert.deepEqual([await finds('纸船'), await finds('海风')], [['纸船'], ['旧词']], what)
+    // what is no longer there has no part in how rare a word is
+    for (const text of [...Array.from({ length: 9 }, (_, i) => `雪灯${i}`), '月圆', '雪灯', '雨停', '风大']) tell(text)
+    assert.equal((await finds('雪灯')).length, 10)
+    other.exec("DELETE FROM lyntai_memory_node WHERE content GLOB '雪灯?'")
+    const fresh = openMemory(`${pathToFileURL(path).href}?mode=ro`), { items } = await fresh.recall({ taskKey: 'me', query: '雪灯月圆', lens: 'lookup' })
+    assert.deepEqual([await finds('雪灯月圆'), items.map((i) => i.headline)], [['雪灯', '月圆'], ['雪灯', '月圆']], what)
+    fresh.close()
+    other.close()
+    const writer = openMemory(path)
+    await writer.amend(sea.id, { taskKey: 'me', headline: '新词' })
+    await writer.remember({ ...people, content: '青灯 violet' })
+    assert.deepEqual([await finds('旧词'), await finds('新词'), await finds('青灯'), await finds('violet'), await finds('纸船')], [[], ['新词'], ['青灯 violet'], ['青灯 violet'], ['纸船']], what)
+    // and so what a dream did there, and what is gone
+    const { replaced, entries } = await writer.acceptDream({ id: 'd', taskKey: 'me', direction: 'd', found: [{ what: 'entry', text: '海风里喝茶。', from: [sea.id, tea.id] }], read: [], unread: 0 }, { originals: 'replace' })
+    assert.deepEqual([await finds('海风'), (await reader.expand(entries[0]!)).items[0]?.dream?.direction], [['海风里喝茶。'], 'd'], what)
+    assert.equal((await reader.expand(note.id)).items[0]?.changed, undefined, 'to stand in its place says the same, and changes nothing')
+    await writer.forget('me', replaced)
+    assert.deepEqual([(await reader.expand(sea.id)).items[0]?.id, await finds('茶凉')], [entries[0], []], what)
+    writer.close()
+    reader.close()
+  }
+})
+
+test('that another had said it makes it another happening, whatever else stands beside the words', async (t) => {
+  for (const metadata of [{ source: 'letter' }, { story: 'play' }, { at: '2026-06-01' }, { colour: 'red' }, { thread: 'play' }] as Record<string, string>[]) for (const content of ['It snowed.', '下雪了。']) {
+    const memory = memoryOf(t), say = async (by: string) => (await memory.remember({ ...people, content, by, metadata })).id, mei = await say('Mei')
+    await memory.amend(mei, { taskKey: 'me', by: 'Lin' })
+    const again = await say('Mei'), told = (await memory.recall({ taskKey: 'me', lens: 'lookup' })).items.map((i) => [i.id, i.by]).toSorted()
+    assert.deepEqual([again !== mei, await say('Lin'), told], [true, mei, [[mei, 'Lin'], [again, 'Mei']].toSorted()], JSON.stringify(metadata))
+  }
 })

@@ -26,8 +26,8 @@ const storyOf = (node: Pick<Node, 'metadata'>): string | undefined => saidIn(nod
 const inTime = (a: Node, b: Node): number => whenOf(a).getTime() - whenOf(b).getTime() || a.id - b.id
 
 /** The stories a topic or an entry belongs to, the best match's first. `alike` finds entries by meaning where no word matches. */
-export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[]): Told[] {
-  const known = new Map<number, Node>(), standing = new Map<number, number>(), wanted = wantedBy(where)
+export function retrace(store: Store, { taskKey, query = '', id, limit = Infinity, where, links = [] }: RetraceQuery, alike: () => number[], now: Date): Told[] {
+  const known = new Map<number, Node>(), standing = new Map<number, number>(), wanted = wantedBy(where, now)
   /**
    * Those of these entries that can be part of a story: all but what dreams wrote of it. The way goes through what is gone as it did before, and a place
    * is what stands in it, which is of the same story, by a number of its own.
@@ -139,7 +139,7 @@ export function retrace(store: Store, { taskKey, query = '', id, limit = Infinit
 function matching(store: Store, taskKey: string, query: string, alike: () => number[], best: (ids: number[]) => number[]): number[] | string {
   const topic = folded(query)
   if (topic === '') return []
-  const entries = store.belonging(taskKey, storyTies).map((e) => ({ ...e, story: storyOf(e) }))
+  const entries = store.belonging(taskKey, storyTies, true).map((e) => ({ ...e, story: storyOf(e) }))
   const name = entries.find((e) => e.story !== undefined && folded(e.story) === topic)?.story
   if (name !== undefined) return name
   const words = [...new Set(topic.match(/\p{Lo}{2,}|[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{N}]{2,}/gu) ?? [topic])]
@@ -178,8 +178,8 @@ function shareHeld(words: string[], text: string): number {
 }
 
 /** The names in use, the story with the latest entry first. */
-export function storyNames(store: Store, taskKey: string, where: Where | undefined): StoryName[] {
-  const all = store.belonging(taskKey, []), shown = where && new Set(store.some(all.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
+export function storyNames(store: Store, taskKey: string, where: Where | undefined, now: Date): StoryName[] {
+  const all = store.belonging(taskKey, []), shown = where && new Set(store.some(all.map((e) => e.id)).filter(wantedBy(where, now)).map((n) => n.id))
   const entries = all.filter((e) => !shown || shown.has(e.id)).map((e) => ({ name: storyOf(e), at: whenOf(e) })).filter((e) => e.name !== undefined)
   return [...Map.groupBy(entries, (e) => e.name!)].map(([name, own]) => {
     const times = own.map((e) => e.at.getTime())

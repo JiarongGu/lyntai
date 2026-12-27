@@ -11,6 +11,8 @@ const spaceless = [
 ]
 const letter = `[[${spaceless.map((s) => s.source.slice(1, -1)).join('')}]&&[\\p{L}\\p{M}]]`
 const paired = new RegExp(letter, 'v')
+/** What a word of another script would go on with. A character of a spaceless one beside it begins another word. */
+const goesOn = `[[\\p{L}\\p{M}\\p{Nd}_]--${letter}]`
 const stretch = new RegExp(`[${letter}\\p{N}]+`, 'gv')
 const maxTerms = 256
 
@@ -26,6 +28,31 @@ export function wordsIn(query: string): string[] {
   const words = tokens(query).flatMap((token) => [...runs(token)])
     .flatMap((run) => (run.spaceless ? run.text.match(/\p{N}{3,}/gu) ?? [] : trimmed(run.text)))
   return distinct(words.flatMap(bothWidths))
+}
+
+/**
+ * The words of a query that no index has, being shorter than what it is made of. Of two letters: those written as a name is, with a capital or a digit, such
+ * as Go, UK or 5G, and any beside spaceless text, for the little words of a sentence, is and to, stand in others of their kind. And a character
+ * of a spaceless script that stands alone.
+ */
+export function shortIn(query: string): string[] {
+  const asked = narrow(query), mixed = paired.test(asked)
+  const words = tokens(asked).flatMap((token) => [...runs(token)]).filter((run) => !run.spaceless).map((run) => bare(run.text))
+    .filter((word) => /^[\p{L}\p{N}]{2}$/u.test(word) && (mixed || /[\p{Lu}\p{N}]/u.test(word)))
+  const alone = [...asked.matchAll(stretch)].map(([part]) => part).filter((part) => [...part].length === 1 && paired.test(part))
+  return distinct([...words, ...alone]).slice(0, 8)
+}
+
+/** Finds each place where a word stands as one: whatever its case, unless `exact`. A character of a spaceless script is one anywhere. */
+export function wholeWord(word: string, exact = false): RegExp {
+  const escaped = word.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+  return new RegExp(paired.test(word) ? `(?=${escaped})` : `(?<!${goesOn})(?=${escaped}(?!${goesOn}))`, exact ? 'gv' : 'giv')
+}
+
+/** The ways in which a word may be written, but for those that SQLite, which folds only the case of ASCII, takes for the same. */
+export function waysToWrite(word: string): string[] {
+  const cases = (w: string) => [w.toLowerCase(), w.toUpperCase(), w.slice(0, 1).toUpperCase() + w.slice(1).toLowerCase()]
+  return [...new Set([...(/^[ -~]+$/.test(word) ? [word] : cases(word)), ...(wide(word) === word ? [] : cases(wide(word)))])]
 }
 
 /** The pairs of a query, in both widths. */
@@ -47,12 +74,26 @@ export function pairsIn(text: string): string[] {
   return [...pairs]
 }
 
-/** All a text is compared with a query by: its words, and pieces of three and of two characters of spaceless text. */
+/** All a text is compared with a query by: its words, and pieces of three and of two characters of spaceless text, which are found across its scripts as well. */
 export function termsIn(query: string): string[] {
   const pieces = (length: number, words: boolean) => distinct(tokens(query).flatMap((token) => [...runs(token)])
     .flatMap((run) => (run.spaceless ? overlapping(run.text, length) : words ? trimmed(run.text) : [])))
-  return [...new Set([...pieces(3, true), ...pieces(2, false)])].slice(0, maxTerms)
+  return [...new Set([...pieces(3, true), ...pieces(2, false), ...pairsIn(query)])].slice(0, maxTerms)
 }
+
+/** A text without the punctuation round it. */
+export const bare = (text: string): string => text.trim().replace(/^\p{P}+|\p{P}+$/gu, '')
+
+/**
+ * What a text says, piece by piece, for telling whether another says it as well: its words of two letters and more, and the pairs of its spaceless stretches.
+ */
+export function piecesOf(text: string): string[] {
+  const plain = narrow(text).toLowerCase()
+  return [...new Set([...plain.split(new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')).filter((word) => [...word].length > 1), ...pairsIn(plain)])]
+}
+
+/** Whether a text, in small letters, says one of these: as a word of its own where it is a short one. */
+export const says = (text: string, piece: string): boolean => text.includes(piece) && (piece.length > 2 || paired.test(piece) || wholeWord(piece).test(text))
 
 /** Whether a text begins in a script written without spaces. */
 export const startsSpaceless = (text: string): boolean => runs(text).next().value!.spaceless
@@ -60,7 +101,7 @@ export const startsSpaceless = (text: string): boolean => runs(text).next().valu
 const tokens = (query: string): string[] => query.replaceAll('\0', ' ').split(/\s+/)
 
 const trimmed = (run: string): string[] => {
-  const word = run.replace(/^\p{P}+|\p{P}+$/gu, '')
+  const word = bare(run)
   return [...word].length >= 3 ? [word] : []
 }
 

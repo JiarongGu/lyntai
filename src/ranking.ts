@@ -97,6 +97,14 @@ export function rank<T extends Candidate>(candidates: T[], ages: boolean, votes:
 export const placesReserved = (authoritative: number, others: number, most: number, found = true): number =>
   Math.min(authoritative, most - Math.min(others, Math.max(Math.floor(most / 2), found ? 0 : 1)))
 
+/** Reads further for as long as entries that are not `wanted` fill the places of those that are, until there are `enough` of these: as many as were read at first when left out. */
+export function widened<T>(window: number, read: (few: number) => T[], wanted: (one: T) => boolean, enough = window): T[] {
+  for (let few = window; ; few *= 4) {
+    const found = read(few)
+    if (found.length < few || found.filter(wanted).length >= enough) return found
+  }
+}
+
 /** The place of each value, the lowest first. Equal values share a place, and the ones it would have filled stay empty. */
 export function placesOf(values: number[]): number[] {
   const first = new Map<number, number>()

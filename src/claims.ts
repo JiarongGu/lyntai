@@ -8,7 +8,7 @@
 // it is still known whose words an entry holds, and when it is all that is left of some.
 
 import { isDeepStrictEqual } from 'node:util'
-import { isDreamt, listIn, overIn } from './notes.ts'
+import { anewIn, isDreamt, listIn, overIn } from './notes.ts'
 import { timeOf, timeText, type Held, type Store } from './store.ts'
 import type { Validity } from './types.ts'
 
@@ -205,7 +205,9 @@ function standingOf(book: Book, touched: number[], fallen: Set<number>, says: Sa
    * say does where it is news to that one, and does not come from it; `asked` gathers the entries of dreams that say so.
    */
   function reasons(id: number, seenFrom: number, stands: (entry: number) => boolean, asked?: Set<number>): Reason[] {
-    const known = overIn(held(seenFrom)?.metadata)[id], word = wordOn(id)
+    const known = overIn(held(seenFrom)?.metadata)[id], word = wordOn(id), anew = anewIn(held(id)?.metadata)
+    // that it was said by another, or at another time, than was put down when that one was written of it
+    if (anew && seenFrom <= anew.after) return [{ at: anew.at, after: anew.after, instead: [id] }]
     if (known === null) return []
     return [...(word && (known === undefined || known !== word.by) ? [byWord(word)] : []), ...about(id).flatMap((c) => {
       const said = c.by === seenFrom ? undefined : saying(c)

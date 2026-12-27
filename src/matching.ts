@@ -1,4 +1,4 @@
-import { narrow, termsIn } from './search-terms.ts'
+import { bare, narrow, shortIn, termsIn, wholeWord } from './search-terms.ts'
 import type { Passage } from './types.ts'
 
 const inWord = '[\\p{L}\\p{Nd}_]'
@@ -13,6 +13,8 @@ interface Term {
   text: string
   /** Matches the empty place before each occurrence, so that occurrences may overlap. */
   pattern: RegExp
+  /** That of a name counts only whole and in its case. This finds it in any, to show where it is that it was found by. */
+  loose?: RegExp
   weight: number
 }
 
@@ -21,19 +23,21 @@ export function matcherOf(asked: string, texts: Text[]) {
   const query = narrow(asked)
   const names = identifiersIn(query)
   const folded = new Set(names.map((n) => n.toUpperCase()))
-  const words = termsIn(query).filter((t) => !folded.has(t.toUpperCase()))
-  if (names.length + words.length === 0) return undefined
+  const short = shortIn(query).filter((s) => !folded.has(s.toUpperCase()))
+  let words = termsIn(query).filter((t) => !folded.has(t.toUpperCase()))
+  // what is shorter than any of these is looked for as it stands
+  if (names.length + words.length + short.length === 0) words = [bare(query)].filter((said) => /[\p{L}\p{N}]/u.test(said))
+  if (names.length + words.length + short.length === 0) return undefined
 
   const whole = new Map(texts.map((t) => [t, narrow(`${t.headline}\n${t.content}`)]))
   const upper = new Map(texts.map((t) => [t, whole.get(t)!.toUpperCase()]))
-  const termOf = (text: string, isName: boolean) => {
-    const escaped = text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
-    const pattern = isName ? new RegExp(`(?<!${inWord})(?=${escaped}(?!${inWord}))`, 'gu') : new RegExp(`(?=${escaped})`, 'giu')
-    const holders = new Set(texts.filter((t) => (isName ? whole.get(t)!.search(pattern) >= 0 : upper.get(t)!.includes(text.toUpperCase()))))
+  const termOf = (text: string, as: 'name' | 'word' | 'piece') => {
+    const loose = new RegExp(`(?=${text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')})`, 'giu'), pattern = as === 'piece' ? loose : wholeWord(text, as === 'name')
+    const holders = new Set(texts.filter((t) => upper.get(t)!.includes(text.toUpperCase()) && (as === 'piece' || whole.get(t)!.search(pattern) >= 0)))
     const held = holders.size || texts.length
-    return { text, pattern, holders, weight: Math.log(1 + (texts.length - held + 0.5) / (held + 0.5)) }
+    return { text, pattern, loose, holders, weight: Math.log(1 + (texts.length - held + 0.5) / (held + 0.5)) }
   }
-  const terms = [...names.map((n) => termOf(n, true)), ...words.map((w) => termOf(w, false))]
+  const terms = [...names.map((n) => termOf(n, 'name')), ...words.map((w) => termOf(w, 'piece')), ...short.map((w) => termOf(w, 'word'))]
   const total = terms.reduce((sum, t) => sum + t.weight, 0)
 
   return {
@@ -54,7 +58,7 @@ function identifiersIn(query: string): string[] {
 /** The stretch of the content that holds the most of the query's weight, with what room is left spent around it. */
 function passageOf(content: string, terms: Term[], length: number): Passage | undefined {
   const searched = narrow(content)
-  const hits = terms.flatMap((term) => [...searched.matchAll(term.pattern)].slice(0, mostHitsPerTerm)
+  const hits = terms.flatMap((term) => [...searched.matchAll(term.loose && searched.search(term.pattern) < 0 ? term.loose : term.pattern)].slice(0, mostHitsPerTerm)
     .map(({ index }) => ({ start: index, end: index + term.text.length, term })))
     .sort((a, b) => a.start - b.start)
   if (hits.length === 0) return undefined

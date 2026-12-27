@@ -258,3 +258,14 @@ test('what dreams make can stand beside the items, or weigh less, where the appl
   assert.equal((await light.recall({ taskKey: 'me', query: 'lantern', detail: 'full', lens: 'lookup' })).items.at(-1)?.content, lesson)
   assert.deepEqual((await memory.dream({ taskKey: 'me', ask: dreamer(), direction: 'other' })).read.length, 3, 'and no dream reads another')
 })
+
+test('a kind that was put aside comes back by no subject it has', async (t) => {
+  const name = 'file:put-aside?mode=memory&cache=shared', before = openMemory(name, { ask: async ({ user }) => (user.includes('market') ? '{"subjects":["spring","market"]}' : '{"subjects":["spring"]}') }), { id } = await before.remember({ taskKey: 'me', scope: 'home', content: 'I miss the flower market.', kind: 'feeling' })
+  const asked: string[] = [], memory = openMemory(name, { beside: { feeling: 0 }, ask: async ({ user }) => { asked.push(user); return '{"subjects":["spring"]}' } })
+  t.after(() => { memory.close(); before.close() })
+  for (const lens of ['lookup', 'wander', undefined] as const) { const { items, beside } = await memory.recall({ taskKey: 'me', query: 'spring', lens }); assert.deepEqual([items, beside], [[], []]) }
+  const clocks = await memory.remember({ taskKey: 'me', scope: 'home', content: 'The clocks go forward.' })
+  assert.equal(/spring|market/.test(asked[0]!), false, 'nor is a model told of it')
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'spring' })).items.map((i) => i.id), [clocks.id])
+  assert.deepEqual((await memory.recall({ taskKey: 'me', kind: 'feeling', query: 'flower' })).items.map((i) => i.id), [id])
+})

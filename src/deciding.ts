@@ -1,6 +1,7 @@
 // A language model as one who says which of the best that were found answer a question.
 
 import { objectIn } from './dream.ts'
+import { headlineOf } from './items.ts'
 import { dayOf } from './notes.ts'
 import type { Ask, Decide } from './types.ts'
 
@@ -21,11 +22,19 @@ Rules:
 - The question and the notes may be in any language, and may be in different ones. Judge meaning,
   never spelling.`
 
-/** Each entry is told in one line, with who said it and when, so that nothing in it can pass for another. */
+/** The number of an entry in the list, which a model may put in quotes; none where it is anything else. */
+const numberIn = (said: unknown): number => (Number.isInteger(said) ? said as number : typeof said === 'string' && /^\s*\d+\s*$/.test(said) ? Number(said) : 0)
+
+/**
+ * Each entry is told in one line, with who said it and when, so that nothing in it can pass for another; and with its headline, where it is told in part and has
+ * one of its own.
+ */
 export const byModel = (ask: Ask): Decide => async ({ query, found }) => {
-  const notes = found.map(({ at, by, passage }, i) => [`${i + 1}.`, at && `(${dayOf(at)})`, by && `${by}:`, passage].filter(Boolean).join(' ').replace(/\s+/g, ' '))
-  const { relevant } = objectIn(await ask({ system: judging, user: `Question:\n${query}\n\nNotes:\n${notes.join('\n')}` }), ['relevant'])
-  const named = Array.isArray(relevant) ? relevant.flatMap((n) => found[Number(n) - 1]?.id ?? []) : []
+  const titled = found.map(({ headline, content, passage }) => passage !== content && headline !== headlineOf(content))
+  const notes = found.map(({ at, by, headline, passage }, i) => [`${i + 1}.`, at && `(${dayOf(at)})`, by && `${by}:`, titled[i] && `${headline} —`, passage].filter(Boolean).join(' ').replace(/\s+/g, ' '))
+  // one that says first in what form it is to answer does so by the example it was given
+  const { relevant } = objectIn(await ask({ system: judging, user: `Question:\n${query}\n\nNotes:\n${notes.join('\n')}` }), ['relevant'], true)
+  const named = Array.isArray(relevant) ? relevant.flatMap((n) => found[numberIn(n) - 1]?.id ?? []) : []
   // that nothing answers is an answer, and numbers that are not in the list are none
   if (!Array.isArray(relevant) || (relevant.length > 0 && named.length === 0)) throw new Error('the model did not say which of them answer')
   return named

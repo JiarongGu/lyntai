@@ -3,7 +3,8 @@
 // the .NET library's dreaming sample, by its defaults, and so is most of the wording.
 
 import { changedOf, wantedBy, whenOf } from './items.ts'
-import { dayOf, followUpIn, saidIn } from './notes.ts'
+import { dayOf, followUpIn, saidIn, sha256 } from './notes.ts'
+import { widened } from './ranking.ts'
 import { orderKinds, type Node, type Store } from './store.ts'
 import type { Ask, DreamFinding, DreamOptions } from './types.ts'
 
@@ -32,7 +33,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   for (const id of again.flat()) known.delete(id)
   const newest = (options.end ?? (before.length % 2 === 0 ? 'newest' : 'oldest')) === 'newest'
   const held = store.holding(taskKey, scope, now, where !== undefined).filter((e) => e.text.length + overhead <= characters && !e.metadata?.['dream.kept'])
-  const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where)).map((n) => n.id))
+  const wanted = where && new Set(store.some(held.map((e) => e.id)).filter(wantedBy(where, now)).map((n) => n.id))
   const order = held.filter((e) => !wanted || wanted.has(e.id))
     .map((e) => ({ id: e.id, at: whenOf(e).getTime() })).sort((a, b) => a.at - b.at || a.id - b.id).map((e) => e.id)
   const readable = new Set(order), unread = order.filter((id) => !known.has(id))
@@ -57,7 +58,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   }
   function around(id: number): number[] {
     const found = new Map<number, number>(), add = (other: number, weight: number) => found.set(other, (found.get(other) ?? 0) + weight)
-    for (const s of store.seed(taskKey, scope, rows.get(id)!.content, 50)) if (s.matched) add(s.id, s.relevance)
+    for (const s of widened(50, (few) => store.seed(taskKey, scope, rows.get(id)!.content, few), (n) => readable.has(n.id) && n.id !== id, nearestToEach * 4)) if (s.matched) add(s.id, s.relevance)
     for (const t of store.neighbours([id], taskKey, { without: ['resembles'], perKind: 10, total: 80 })) add(t.id, nearness[t.tie] ?? 1)
     return [...found].filter(([other]) => readable.has(other) && other !== id).sort((a, b) => b[1] - a[1]).map(([other]) => other)
   }
@@ -67,7 +68,7 @@ export function nextReading(store: Store, options: DreamOptions, now: Date): Rea
   function reopen(id: number): void {
     const beside = [id, ...near(id).filter((other) => known.has(other)).slice(0, nearestToEach)]
     const candidates = [...store.neighbours(beside, taskKey, { kinds: ['led-to'], perKind: 10, total: 10, of: 'dream' }),
-      ...store.seed(taskKey, scope, rows.get(id)!.content, 10, { kind: 'dream' }).filter((s) => s.matched)]
+      ...widened(10, (few) => store.seed(taskKey, scope, rows.get(id)!.content, few, { kind: 'dream' }), (n) => n.metadata?.['dream.direction'] === direction && !n.validity?.end, nearestToEach).filter((s) => s.matched)]
     for (const dream of new Map(candidates.map((d) => [d.id, d])).values()) {
       if (dreams.length >= Math.max(1, Math.floor(entries / entriesPerDream))) return
       const sources = store.sources([dream.id]).get(dream.id) ?? [], from = [...new Set(sources.map((s) => s.id))]
@@ -179,6 +180,12 @@ export function dreamPrompt({ rows }: Reading, wants: string | undefined, wordin
     : { source: i + 1, ...told(node), scope: scopes ? node.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
   const system = wording === 'full' ? full : brief
   return { system: wants?.trim() ? `${system}\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : system, user }
+}
+
+/** What a dream is told of an entry beside its words, which never change: of another version it may make something else. */
+export function versionOf(node: Node): string {
+  const { by, story, note } = saidIn(node.metadata)
+  return sha256(JSON.stringify([node.scope, node.kind, whenOf(node), by, story, note])).slice(0, 16)
 }
 
 const told = (node: Node) => {
@@ -344,15 +351,17 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamF
   })
 }
 
-/** The object in an answer that has one of these parts. It may stand among other words, with braces of their own. */
-export function objectIn(reply: string, parts: string[]): Raw {
-  for (let start = reply.indexOf('{'); start >= 0; start = reply.indexOf('{', start + 1)) {
+/** The object in an answer that has one of these parts, the first or the `last` there is. It may stand among other words, with braces of their own. */
+export function objectIn(reply: string, parts: string[], last = false): Raw {
+  let found: Raw | undefined
+  for (let start = reply.indexOf('{'); start >= 0 && (last || !found); start = reply.indexOf('{', start + 1)) {
     const end = endOf(reply, start)
     if (end < 0) continue
     try {
       const answer = JSON.parse(reply.slice(start, end)) as Raw
-      if (parts.some((part) => part in answer)) return answer
+      if (parts.some((part) => part in answer)) found = answer
     } catch { /* no JSON, or not from here */ }
   }
+  if (found) return found
   throw new Error(`the model did not answer with a JSON object: ${reply.slice(0, 80)}`)
 }

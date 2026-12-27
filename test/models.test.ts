@@ -119,10 +119,13 @@ test('somebody else than the rule can have the last word on what comes first', a
   // what is deleted while it looks is not told
   assert.deepEqual(await recall(async ({ found }) => { await memory.forget('me', [last]); return found.map((e) => e.id) }), [[...ordinary.slice(0, -1), rule.id], ordinary.slice(0, -1)])
   const name = 'file:while-it-looks?mode=memory&cache=shared', [here, there] = [openMemory(name), openMemory(name)], ferry = await here.remember({ ...home, content: 'The ferry.' })
+  const white = await here.remember({ ...home, content: 'The ferry is white.' })
+  const still = await here.recall({ taskKey: 'me', query: 'ferry', lens: 'lookup', ranking: async () => { await there.forget('me', [white.id]); return [ferry.id] } })
+  assert.deepEqual([still.items.map((i) => i.id), still.named], [[ferry.id], [ferry.id]], 'nor what another deletes beside the one it names')
   const met = await here.recall({ taskKey: 'me', query: 'ferry', ranking: async () => { await there.forget('me'); return [ferry.id] } })
   here.close()
   there.close()
-  assert.deepEqual([met.items, met.named], [[], []])
+  assert.deepEqual([met.items, met.named], [[], undefined], 'nobody has judged what is there')
 })
 
 test('a model can say which of them answer, and only these are remembered better for being found', async (t) => {
@@ -137,6 +140,8 @@ test('a model can say which of them answer, and only these are remembered better
   // that none of them answers is an answer, and one that fits nothing is none
   says.answer = 'None of them, I think: {"relevant":[]}'
   assert.deepEqual([(await ask()).named, (await ask({}, { verdict: 'only' })).items], [[], []])
+  says.answer = 'The form is {"relevant":[1,4,7]}. The second it is: {"relevant":[2]}'
+  assert.deepEqual((await ask()).named, [before[1]])
   for (const answer of ['I would rather not say.', '{"relevant":[9]}', '{"relevant":"the first"}']) { says.answer = answer; const { items, named } = await ask(); assert.deepEqual([items.map((i) => i.id), named], [before, undefined]) }
   assert.deepEqual(failed, ['rank', 'rank', 'rank'])
 
@@ -243,4 +248,132 @@ test('what a write may replace is named, by its words and by its meaning, and no
   const candidates = await memory.findUpdates({ ...home, content: 'The rent runs until August, not June.' })
   assert.deepEqual(candidates.map((c) => [c.item.id, c.byWords, c.byMeaning]), [[lease.id, true, true], [june.id, true, false]])
   assert.equal(candidates[0]?.item.revision, 0)
+})
+
+test('what a slow model says of an entry goes by what was there, and names nothing that was forgotten since', async (t) => {
+  for (const [name, first, later, own, others] of [
+    ['quartzotter', 'Quartzotter is a new neighbour.', 'She borrows my tent on Sunday.', 'tent', 'Quartzotter has a dog.'],
+    ['夸兹', '夸兹是新来的邻居。', '她周日要借我的帐篷。', '帐篷', '夸兹养了一条狗。'],
+  ] as const) {
+    let answer = (_: string) => {}
+    const asked: string[] = [], slow: Ask = ({ user }) => { asked.push(user); return new Promise((resolve) => { answer = resolve }) }
+    const memory = memoryOf(t, { ask: slow }), said = JSON.stringify({ subjects: [name, own] })
+    const write = async (content: string, reply = said, before = async () => {}) => { const written = memory.remember({ ...home, content }); while (asked.length === 0) await new Promise((go) => setImmediate(go)); asked.length = 0; await before(); answer(reply); return written }
+    const finds = async (query: string) => (await memory.recall({ taskKey: 'me', query })).items.filter((i) => !i.reach).map((i) => i.id)
+    const { id } = await write(first)
+    const late = await write(later, said, async () => { await memory.forget('me', [id]) })
+    assert.equal(late.annotated, false, 'it may be asked again')
+    assert.deepEqual([await finds(name), await finds(own)], [[], [late.id]], 'what the entry says itself is kept')
+    let shown = ''
+    const next = memory.remember({ ...home, content: 'Where are the keys?' })
+    shown = asked.at(-1)!
+    answer('{"subjects":[]}')
+    await next
+    assert.equal(shown.toLowerCase().includes(name), false, 'nor is it told to a model again')
+
+    // and so with what was said of it before, unless somebody says it still
+    const other = (await write(others)).id, again = (await write(`${later} ${others.length}`)).id
+    assert.deepEqual((await finds(name)).sort(), [other, again].sort())
+    const third = (await write(first)).id
+    await memory.forget('me', [other])
+    assert.ok((await finds(name)).includes(again), 'the third says it')
+    await memory.forget('me', [third])
+    assert.deepEqual([await finds(name), (await memory.count('me')).subjects], [[], 1])
+    asked.length = 0
+  }
+})
+
+test('what is over by now, or is not to be shown, takes the place of nothing that is found', async (t) => {
+  const near = (order: (text: string) => number): Embedder => ({ model: 'near', embed: async (texts, role) => texts.map((text) => { const at = role === 'query' ? 0 : order(text); return [Math.cos(at), Math.sin(at)] }) })
+  for (const [current, over, query, words] of [
+    ['My automobile is in the garage.', (i: number) => `The old vehicle was in stall ${i}.`, 'car', 'vehicle'], ['我的汽车在车库里。', (i: number) => `旧车子停在第${i}个车位。`, '座驾', '车子'],
+  ] as const) {
+    const memory = memoryOf(t, { embedder: near((text) => (text === current ? 0.5 : 0.01)), ask: async () => '{"relevant":[1]}' }), { id } = await memory.remember({ ...home, content: current })
+    for (let i = 0; i < 90; i++) await memory.end((await memory.remember({ ...home, content: over(i) })).id, { taskKey: 'me', reason: 'sold' })
+    for (const lens of ['lookup', 'wander', undefined] as const) for (const ranking of ['even', 'words', 'meaning', 'model'] as const) for (const limit of [1, 10]) {
+      assert.deepEqual((await memory.recall({ taskKey: 'me', query, lens, ranking, limit })).items.map((i) => i.id), [id], `${lens} ${ranking} ${limit}`)
+    }
+    assert.deepEqual((await memory.findUpdates({ ...home, content: current.slice(0, -1) })).map((c) => c.item.id), [id])
+    // and so by words, where very many are over
+    const last = (await memory.remember({ ...home, content: `${words} ${'x'.repeat(200)}` })).id
+    assert.ok((await memory.recall({ taskKey: 'me', query: words, limit: 2 })).items.some((i) => i.id === last))
+  }
+  // of a subject, too, and of what stands beside
+  const memory = memoryOf(t, { ask: async () => '{"subjects":["mei"]}', beside: { feeling: 1 } }), tea = await memory.remember({ ...home, content: 'She takes no sugar.' }), glad = await memory.remember({ ...home, content: 'The harbour made me glad.', kind: 'feeling', from: [tea.id] })
+  for (let i = 0; i < 12; i++) {
+    await memory.end((await memory.remember({ ...home, content: `She was out, time ${i}.` })).id, { taskKey: 'me', reason: 'over' })
+    await memory.end((await memory.remember({ ...home, content: `The harbour, glad, harbour ${i}.`, kind: 'feeling', from: [tea.id] })).id, { taskKey: 'me', reason: 'over' })
+  }
+  assert.ok((await memory.recall({ taskKey: 'me', query: 'Mei' })).items.some((i) => i.id === tea.id))
+  const aside = memoryOf(t, { beside: { feeling: 1 } }), sea = await aside.remember({ ...home, content: 'The harbour made me glad.', kind: 'feeling' })
+  await aside.end((await aside.remember({ ...home, content: 'Blue lantern festival, harbour, evening.', kind: 'feeling' })).id, { taskKey: 'me', reason: 'over' })
+  assert.deepEqual((await aside.recall({ taskKey: 'me', query: 'blue lantern festival harbour evening' })).beside.map((i) => i.id), [sea.id], 'what is over sets no measure')
+  for (const query of ['the harbour', 'sugar']) assert.deepEqual((await memory.recall({ taskKey: 'me', query })).beside.map((i) => i.id), [glad.id], query)
+})
+
+test('what is not to be shown bars no way, by whatever it was found', async (t) => {
+  const memory = memoryOf(t, { embedder }), hidden = await memory.remember({ ...home, content: 'The car.', kind: 'hidden' }), keys = await memory.remember({ taskKey: 'me', scope: 'keys', content: 'They hang downstairs.' })
+  await memory.link(hidden.id, keys.id, { kind: 'opens' })
+  for (const query of ['car', 'automobile']) {
+    const asked = { taskKey: 'me', scope: 'home', query, where: (e: { kind?: string }) => e.kind !== 'hidden' }, met: number[] = []
+    assert.deepEqual((await memory.recall(asked)).items.map((i) => i.id), [keys.id], query)
+    for await (const step of memory.walk({ ...asked, lens: 'wander' })) met.push(...step.newItems.map((i) => i.id))
+    assert.deepEqual(met, [keys.id], query)
+  }
+})
+
+test('a short word is found in a whole question, and shown to whoever decides', async (t) => {
+  const memory = memoryOf(t, {}), said = ['I use Go every week.', '用Go写的服务很快。', 'That is fine.', 'What about Saturday?', 'I am going to the harbour.', '王五的猫叫黑豆。', '猫の名前はタマです。', 'Mei drew it with AI.', '今天很热。', 'Room 42 is free.'], ids = new Map<string, number>()
+  for (const content of said) ids.set(content, (await memory.remember({ ...home, content })).id)
+  const finds = async (query: string) => (await memory.recall({ taskKey: 'me', query, lens: 'lookup' })).items.map((i) => i.headline)
+  const go = said.slice(0, 2)
+  for (const query of ['Go', 'Go?', 'Go 怎么用', 'go 怎么用', 'ＧＯ 怎么用']) assert.deepEqual((await finds(query)).toSorted(), go.toSorted(), query)
+  for (const query of ['what is Go?', 'what is Go']) assert.deepEqual((await finds(query)).toSorted(), [...go, said[3]!].toSorted(), query)
+  assert.deepEqual([await finds('AI 画的'), await finds('is room 42 free'), await finds('猫？'), await finds('Mei 猫')].map((all) => all.toSorted()), [[said[7]!], [said[9]!], [said[6]!, said[5]!].toSorted(), [said[5]!, said[6]!, said[7]!].toSorted()])
+  // of a little word that most of them have nothing is made
+  for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `It Is so on day ${i}.` })
+  assert.deepEqual((await finds('Is Saturday near?')), [said[3]])
+
+  for (const [query, content] of [['Go', 'Go is for tools.'], ['go', 'There we go.'], ['猫の話', '猫の名前はタマです。'], ['what is Go?', 'We use Go.'], ['猫', '我家的猫叫小黑。'], ['猫の', '猫の名前はタマです。'], ['Go 怎么用', '用Go写的。'], ['readme.md 在哪', '看README.md就行。'], ['ISSUE-42 怎么样', '修了ISSUE-42。']] as const) {
+    const long = memoryOf(t, {}), { id } = await long.remember({ ...home, content: `${'rain. 下雨。'.repeat(80)}${content}` })
+    let seen = ''
+    const { items, named } = await long.recall({ taskKey: 'me', query, detail: 'matching', lens: 'lookup', ranking: ({ found }) => { seen = found[0]!.passage; return [found[0]!.id] } })
+    assert.deepEqual([items[0]?.id, named, seen.includes(content), items[0]?.passage?.text.includes(content)], [id, [id], true, true], query)
+  }
+})
+
+test('whoever decides is shown nothing that is hidden, and judges what it was shown', async (t) => {
+  const name = 'file:it-judges?mode=memory&cache=shared', [here, there] = [openMemory(name), openMemory(name)], failed: string[] = []
+  t.after(() => { here.close(); there.close() })
+  const [a, b] = [(await here.remember({ ...home, content: 'Meet in Paris.', by: 'May', source: 'private', note: 'told in secret' })).id, (await here.remember({ ...home, content: 'Meet on Monday.', by: 'May', source: 'public' })).id]
+  const { entries: [whole] } = await here.acceptDream({ id: 'd', taskKey: 'me', direction: 'd', found: [{ what: 'entry', text: 'Meet in Paris on Monday.', from: [a, b] }], read: [], unread: 0 }, { originals: 'replace' })
+  let seen: RankedEntry[] = []
+  await here.recall({ taskKey: 'me', query: 'Paris', lens: 'lookup', validity: 'history', where: (e) => e.source !== 'private', ranking: ({ found }) => { seen = found; return [] } })
+  assert.deepEqual(seen.map((e) => [e.id, e.parts]), [[whole, [{ id: b, source: 'public' }]]])
+  await here.recall({ taskKey: 'me', query: 'Monday', lens: 'lookup', validity: 'history', where: (e) => !e.dream, ranking: ({ found }) => { seen = found; return [] } })
+  assert.deepEqual(seen.map((e) => [e.id, e.validity?.supersededBy]), [[b, undefined]])
+
+  // an entry that is said otherwise while it looks was not judged as it is, and others are
+  const [boiler, kettle] = [(await here.remember({ ...home, content: 'The boiler is loud.', by: 'Alice' })).id, (await here.remember({ ...home, content: 'The boiler is new.', by: 'Alice' })).id]
+  const judged = async (verdict: 'first' | 'only', change: () => Promise<unknown>, names: number[]) => { const { items, named } = await here.recall({ taskKey: 'me', query: 'boiler', lens: 'lookup', ranking: { verdict, by: async () => { await change(); return names } } }); return [items.map((i) => i.id), named] }
+  const rule = (await here.recall({ taskKey: 'me', query: 'boiler', lens: 'lookup' })).items.map((i) => i.id)
+  assert.deepEqual(await judged('only', () => there.remember({ taskKey: 'other', scope: 's', content: 'No matter.' }), [boiler]), [[boiler], [boiler]])
+  assert.deepEqual(await judged('only', () => there.amend(boiler, { taskKey: 'me', by: 'Bob' }), [boiler, kettle]), [[kettle], [kettle]])
+  assert.deepEqual(await judged('only', () => there.amend(kettle, { taskKey: 'me', by: 'Bob' }), [kettle]), [rule, undefined], 'then nobody has decided')
+
+  let at = new Date('2026-05-01')
+  const passing = memoryOf(t, { now: () => at }), [soon, later] = [(await passing.remember({ ...home, content: 'The ferry leaves today.', validTo: new Date('2026-05-02') })).id, (await passing.remember({ ...home, content: 'The ferry is white.' })).id]
+  assert.deepEqual((await passing.recall({ taskKey: 'me', query: 'ferry', ranking: () => { at = new Date('2026-05-03'); return [soon, later] } })).named, [later], 'and what was over before it had judged is not told')
+
+  // that none answers, that nobody has decided, and that one has no place on the page are three things
+  const memory = memoryOf(t, { embedder: nearBy(['1 harbour', '2 pier', '3 stone', '4 sand', '5 lighthouse'], 'lighthouse'), onModelError: (_, during) => failed.push(during) })
+  for (const content of ['5 lighthouse', '1 harbour', '2 pier', '3 stone', '4 sand', '6 lighthouse at noon in another place']) await memory.remember({ ...home, content })
+  const ask = async (ranking: Ranking) => { const { items, named } = await memory.recall({ taskKey: 'me', query: 'lighthouse', lens: 'lookup', limit: 1, ranking }); return [items.map((i) => i.headline), named] }, [even] = await ask('even')
+  assert.deepEqual(even, ['1 harbour'], 'which another has where more are looked at')
+  for (const ranking of [{ by: 'model', ask: async () => 'bad' }, { by: 'model', ask: async () => '{"relevant":[true]}', verdict: 'only' }, { by: 'model', ask: async () => '{"relevant":[0, 1.5, null]}' }, { by: () => [9999], verdict: 'only' }, () => ['1'] as unknown as number[], { by: () => undefined as unknown as number[], verdict: 'only' }] as Ranking[]) assert.deepEqual(await ask(ranking), [even, undefined])
+  assert.deepEqual(failed.splice(0), Array(6).fill('rank'))
+  assert.deepEqual([await ask(() => []), await ask({ by: 'model', ask: async () => '{"relevant":[]}' })], [[even, []], [even, []]])
+  const [first, named] = await ask({ by: ({ found }) => { seen = found; return [found.at(-1)!.id] }, verdict: 'vote', words: 9, meaning: 9 })
+  assert.deepEqual([named, (first as string[]).includes(seen.at(-1)!.headline), failed], [[seen.at(-1)!.id], false, []], 'it is named, though there is no place for it')
+  assert.deepEqual(await ask({ by: 'model', ask: async () => '{"relevant":["1", true]}' }), [['5 lighthouse'], [1]], 'a number in quotes is one')
 })
