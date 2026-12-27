@@ -12,6 +12,8 @@ when you know what matters to your readers.
 Use Node.js 24 or later with built-in SQLite. You can also run it in an Electron main process
 with that support (for example, Electron 45). There are no runtime dependencies, server or UI.
 You supply the agent and any model clients. Word search works offline.
+The nightly dreams and the model tools have [been through a few days with Claude Haiku,
+Sonnet and Opus](docs/measurements.md#nights-with-this-package).
 
 Run `npm install lyntai`. Save this as `demo.mjs` and run `node demo.mjs`.
 

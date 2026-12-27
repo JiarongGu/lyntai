@@ -30,11 +30,12 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - **No kind of entry is known to the core by name.** An entry has a kind, ties, what it came from and when it held; a feeling or a promise is one use of these.
 - **Its order is not bettered by the way of an exam.** Defaults are the .NET library's, wherever it measured them, but for one: `lookup` hands out originals, for that is what a library does. Another one comes with readings on more than one set of questions, and
   beside the old one, as a part to choose.
-- **What a dream asks a model** stands in `src/dreaming/words.ts` word for word as it was measured. Another wording comes beside it, with readings of its own.
+- **What a dream asks a model** stands in `src/dreaming/words.ts`: the recipe word for word as it was measured, and beside it what is our own, how the records are marked and how a text is to be written, which came of nights with real models (`docs/measurements.md`).
+  Another wording comes beside it, with readings of its own. A stand-in shows that an answer is read, and never what a model makes of the words: so they are changed only with a real one at hand, and a small one among them.
 
 ## What has to stay so
 
-- Nobody's words are changed or lost but by whoever wrote them, or by `forget`. What is made of others is `derived`: it says from which entries it is, puts none of them away, is told only while these are as they were, and goes when one of
+- Nobody's words are changed or lost but by whoever wrote them, or by `forget`. What is made of others is `derived`: it says from which entries it is, puts none of them away nor anything else that somebody said, is told only while these are as they were, and goes when one of
   them is forgotten. The core sees to that for all, whoever made it.
 - **A number is given once.** What names an entry that is gone, in history, in a note or in somebody's program, never comes to mean another. A dream that was taken back keeps its number as well.
 - **The same words are not the same entry** where one was derived and the other said, where two dreams wrote them, or where two matters ended in them: whoever takes one away leaves the other.
@@ -45,7 +46,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - Why something was replaced or ended stands with what gave way, and is told with it to whoever finds what holds now. It is somebody's word: nobody makes one up, and it says why and changes nothing else. A model that gives none has given none.
 - A language model proposes, and somebody else decides: by `src/tools.ts` it writes what it heard, and ends or replaces nothing unless `approve` says so, to the entry as it was read. The one way around that is `times`, which is off, as in the .NET library, and says what it lets through. Whose memory it is and what is noted of a write are never among what a model can give.
 - What is told in a prompt is one line for each entry, by `oneLine`, whatever is in it.
-- `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may. And nothing of what is hidden is told with another.
+- `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may, and how well one answers is not measured by it. And nothing of what is hidden is told with another, not so much as its number:
+  so whoever wants to pick entries and read what they are made of picks from the list.
 - Table and column names in `src/sqlite/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns; never rename one or give it another meaning. What is in the
   file and is no entry stands under the engine that `ownOf` names, or in a table of its own, so that a program that does not know it never sees it.
 - Files of every version there was open, and tell what they told: `test/files/` has one of each, written by that version. What has to be turned into today's form is in `src/sqlite/upgrade.ts`
