@@ -144,7 +144,7 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#does-it-answer-better) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
 | what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` for an entry; for a question [`ranking`](#what-comes-first): how much each counts, or who decides, which may be a model or a function of yours |
-| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier`, `from` or `parts` of another, nor shown to whoever [decides what comes first](#what-comes-first); but it takes no place from others and bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
+| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier`, `from` or `parts` of another, nor shown to whoever [decides what comes first](#what-comes-first). That goes for one that was deleted for what a dream put in its place, by all that is still known of it: its words are not, so one that a condition asks the words of is taken for hidden. But it takes no place from others and bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
 
 A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.
@@ -284,11 +284,12 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **Whose source and whose note it is stays plain.** It has a `source` or a `note` of its own only where all of them give the same. Else `parts` tells what each had
   said beside its words, with its `id`, also once that one is deleted: that a book says how much flour is no word of the book about the hour.
 - **What has to go on counting, does**: a key of your `metadata`, such as a pin, where one of them has it and no other has it otherwise, with `parts` to tell whose
-  it was; every tie you stated; and every wording to be found by.
+  it was; every tie you stated; and every wording to be found by. Where `where` hides the only one that had such a key, the whole is told without it.
 - **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
 - **Once an entry it was made of is over**, such as one it could not take the place of, it is told no longer, and the others are back.
 - **The others can be deleted**, all that were `replaced` in one `forget`, at once or whenever you like. Their words are gone from the file then. The wordings
-  they were found by, and what each had beside its words, the new entry has from the start, and keeps, with what you say of one of them later by `amend`. What stays of themselves is their place: what you wrote
+  they were found by, and what each had beside its words, the new entry has from the start, and as it is now: what you say of one of them later by `amend`, or take away, is said of its part there and of all that follows from the parts, while what you said of the new entry
+  itself stands. What stays of themselves is their place: what you wrote
   `from` them or tied to them is told of the new entry, a conversation goes on from it, and it answers for a day on which they held. An entry you name alone is
   another matter if it is told by itself again by then: its words will be nowhere. So where a dream had `replaced` one only, delete that at once or look first.
 - **The number of one that was deleted so leads to the new entry**, in `expand`, `around`, `retrace`, `from` and `links`. To replace or end something, name the
@@ -296,11 +297,12 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **From then on it alone tells what they said, and is told whatever becomes of what else it was made of**, or of a dream it was built on. `dream.kept` says
   so, `changed` names what is over, and no further dream is made of it.
 - **To have somebody's words gone**, `forget` the entry, and with it the one that stands in its place, if there is one. Then nothing is left that a dream made of
-  them, before or after, in the same dream or another, nor one that took no more than a name from them, though it did not say so, if nobody else says that name. But an entry that
+  them, before or after, in the same dream or another, nor one that took no more than a name from them, though it did not say so: it goes with the last entry that says the name, in whatever order you forget
+  them, and with the next thing you forget if that last one was `replaced` and is deleted as such. A name is a word of its own there, for Lin is not in deadline, and may be a single character such as 云. But an entry that
   alone tells what you had deleted for it stays with such a name: `forget` it as well. What was merged with them is told by itself again, unless you had deleted that: what nothing else tells
   goes along. So does the whole of a merged entry when any of what it was made of is to be forgotten.
-- **Whose words they are counts.** Say by `amend` that another had said one of them, at another time or in another story, and the new entry is told no longer, having been written
-  from what was not so: they are themselves again, and are read again. Delete them all the same, and `parts` tells who said which.
+- **Whose words they are counts.** Say by `amend` that another had said one of them, at another time, in another story or with another note, and the new entry is told no longer, having been written
+  from what was not so: they are themselves again, and are read again. Delete them all the same, and `parts` tells who said which. Where nothing had been said of that before, nothing was wrong, and it stands.
 - **What you say of it you say of them**: replaced or ended, it takes them with it, also when the dream is taken back.
 - **Said again, one of them is itself again.** Whoever writes the words of an entry that a dream has put away, by a merge or a correction, has the last word: it
   is the same entry as before, and holds. A message that is only told again with the day it had changes nothing. Once its words are deleted nothing is left to
@@ -312,10 +314,12 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   `found` only notes what was read.
 - **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it, and with `hunch` where it is a guess: show that
   wherever you show the entry. `form` is what the model called it, a `rule` for the next time, a `topic` that sums up or a `merge` of what was said twice,
-  `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. It is no longer told once one of those has changed, or is said to be by another person. An accepted correction ends the older entry, as
+  `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. An accepted correction ends the older entry, as
   `supersedes` would, but none that is authoritative or still to be followed up.
-- **What was read may change before you accept.** What rests on an entry that was corrected, ended or said to be another's meanwhile is not written, and that entry is read again. So is, if any it read
-  was deleted, what says a word that nobody else does.
+- **It stands on what it was told.** Once an entry it was made of has ended, or you say otherwise who said it, when, in what story or with what note, all that dreams made of it counts no more: a summary is not told, what a
+  correction had ended holds again, a link is not followed, and the next dream reads all of it anew. It stays so if you say it once more as it was.
+- **What was read may change before you accept.** What rests on an entry that was corrected, ended or said otherwise meanwhile is not written, and that entry is read again. Neither is what says a name
+  that it had only read in an entry it does not name, if nobody says that any more.
 - **Taken back, it is as if it had not been accepted**, but for what people said since, which stands. It is all one in which order dreams are taken back
   that were built on one another, and whether whole or entry by entry: what an entry is follows from what people said and from the dreams that still stand,
   and nothing is counted back. `undoDream` says whether that was the `whole` of it: what you deleted meanwhile is `missing`, and an entry that alone
@@ -344,7 +348,7 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   metadata key that names a conversation, it follows one as far as its messages still hold, or a dream's entry stands in their place, and from end to end with
   `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
-  rather than with both at once. What was said a moment ago is found as well. A word of two letters is looked for where it is written as a name, with a capital or a digit, such as Go, UK or 5G,
+  rather than with both at once. What was said a moment ago is found as well. A word of two letters is looked for where it is written as a name, with a capital or a digit, such as Go, UK or 5G, though not for a little word that a sentence begins with, such as Oh or We,
   or stands beside Chinese or another script without spaces, and so is a character that stands alone; other little words are not.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters. To an entry that is there
   already `memory.amend(id, { taskKey: 'home', foundBy: ['…'] })` gives them, or a note, a source, a story, who said it and when: what is stated so
@@ -355,7 +359,8 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   what held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
   a date, or everything. Nothing is guessed from the text. What is over takes no place from what holds, however much of it there is.
-- **`metadata` is yours**, under whatever names, and comes back as it was given; `{}` takes it away. What the memory notes for itself is never read from it.
+- **`metadata` is yours**, under whatever names, and comes back as it was given; `{}` takes it away. What the memory notes for itself is never read from it. Only in a file that an earlier version wrote, or a sample of the .NET library,
+  are keys such as `said.by` or `moment.by` read as what these versions wrote there, for nothing tells them apart.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second
   for ten thousand entries. A `where` that few entries fit is held against all that match, once each: that took 0.15 of a second
   in all among five thousand with vectors of 768 numbers, and 0.3 among fifteen thousand without; choosing
@@ -376,7 +381,7 @@ but it does not read a `-wal` that a process left behind when it was killed, and
 
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused until a later version of that library has opened it: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
-dreams stay where they were and are not read. Such a file goes back and forth between the two. What this package keeps in it for itself, such as the record of a
+dreams stay where they were and are not read. Such a file goes back and forth between the two. If another program gives an entry a new `headline`, the Chinese in it is found here once `amend` states it again; what is in words with spaces is at once. What this package keeps in it for itself, such as the record of a
 dream, other wordings to find an entry by and the places of what was deleted, stands apart under an `engine` of its own. That library neither sees it nor deletes
 it, so have what is to be gone forgotten here. **One that this package made is of no use to that
 library**: it lacks columns the library needs, so that it finds nothing there, and may do so without an error, and cannot write. The file takes no harm by it.
@@ -387,7 +392,7 @@ What you `forget` is overwritten, but SQLite leaves a copy behind where it had m
 index. So `close()` has SQLite write the whole file anew once something was forgotten in it. A file in which nothing was is not touched.
 
 With an entry goes what a model had made of it: a name that it gave to others for what they are about, "she" being Mei, is taken from them unless somebody still says it.
-One that the model had made up, and that never stood in the words you forget, stays.
+One that the model had made up, and that never stood in the words you forget, stays. And a model that answers late, of an entry that was said otherwise or written again since it was asked, is not heard: `annotated` is false then.
 
 - **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
   second that `close()` waits, whoever next opens and closes the file does it.
@@ -431,7 +436,7 @@ By the rule, with `lookup`:
 
 | | `'even'` | `'words'` | `'meaning'` |
 |---|---|---|---|
-| ten long conversations, 1,531 questions, embeddinggemma | 43.2, 73.3, 82.3 | 39.5, 63.1, 74.7 | 46.1, 76.7, 84.3 |
+| ten long conversations, 1,531 questions, embeddinggemma | 43.2, 73.3, 82.4 | 39.5, 63.1, 74.7 | 46.1, 76.7, 84.3 |
 | the same, Qwen3-Embedding-0.6B | 39.0, 65.7, 74.3 | 37.1, 59.6, 70.5 | 37.8, 65.8, 75.4 |
 | 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 30.2, 68.1, 78.7 | 31.7, 66.6, 77.2 | 28.5, 66.4, 79.1 |
 | the same, Qwen3-Embedding-0.6B | 36.8, 74.7, 80.9 | 34.3, 70.4, 78.9 | 37.4, 72.6, 81.7 |
@@ -458,7 +463,8 @@ two seconds for each, four at a time:
 - **Shown the first 120 characters of long entries**, the same model made 9 of 59 questions better and 20 worse.
 - **A small `k` keeps in front what is first by either.** With 60, as is usual, what both had somewhere in the middle came before it: 62 of those 1,390 were not among the first three, and without a
   lens 29.8 of a hundred had an answer first where it is 42.5 now. A larger `nearest` was no way to better answers.
-- **Short names in a question** were not looked for until these were read again: that changed the page for 37 of the 2,231 questions, and moved no number by more than 0.3 where the rule decides.
+- **Short names in a question** were not looked for until these were read again: that changed the page for 35 of the 2,231 questions, and moved no number by more than 0.3 where the rule decides. Little words such as Oh were
+  taken for names at first: put before 766 of the questions, that word gave 14 of them a better place and 79 a worse one.
 
 ### Where wander starts
 

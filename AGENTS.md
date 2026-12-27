@@ -15,12 +15,14 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - Nothing an application writes is taken for something the memory noted, in new files and in old: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`,
   and read through `metadataIn`; and which entries a dream wrote stands in a table of its own, by the record of that dream. What a dream takes back or a deletion takes along is of its own task.
 - An entry goes on changing after something was made of it. So whoever answers later than it asked says which version it saw, and what it says of another counts for nothing: a model that names
-  what a write is about, one that decides what comes first, a dream before it is accepted. What was made of an entry before it was said to be another's, or of another time, rests; and
-  what was taken up from others goes when nobody says it any more.
+  what a write is about, one that decides what comes first, a dream before it is accepted. Which version that is tells `versionOf`, and `isOtherwise` whether what was told is not so any more.
+- What becomes of all that dreams made of an entry once more is said of it, or something else, is worked out in `#saidAnew` alone, whatever they made: a summary, a correction, a link, a merged entry, a name. Whoever changes
+  what an entry says calls that. What stands in the place of others says what follows from its `parts`, each of them whole, by `wholeOf`, and is never patched.
+- Whether anybody says a word still is asked of `#unsaid` alone. It is asked when an entry goes and when one is said otherwise, of all that had a name from elsewhere: so it is all one who goes first.
 - What may not be told takes no place from what may, wherever so many are counted: it is read further until there are as many that may (`#byWords`, `#first`, `widened`),
   by number and by what `glance` tells: whole is read only what is found so. SQL that asks for entries by their numbers goes by `byIds`, or it goes through all there are. Whoever is shown an entry, be it the one who
   decides, is told of others by `withoutHidden` alone.
-- What was worked out when a file was opened is worked out again once somebody else has written to it, whichever version that was.
+- What was worked out when a file was opened is worked out again once somebody else has written to it, whichever version that was: by who writes with the file in hand, and by who reads for the very state that is read.
 - It is a library: it gives the means, and the application decides what they are for. There is one thing in it, an entry with its kind,
   its ties, what it came from and when it held; a feeling or a promise is one use of that, and no code knows such a kind by name but
   the two a dream writes. Where a rule is a matter of taste, it is a default with its reason beside it, and a value
@@ -45,8 +47,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   files, and a table is empty, and `makeUp` in `src/schema.ts` gives them these in memory. What cannot be read so says what to do.
 - Whatever is in the file and is no entry stands under the engine that `ownOf` names, so that a program that does not know it never sees it.
 - People write in Chinese as much as in English, and the index of pairs that finds it is another part of SQLite: what is tried in the one is tried in the other.
-- Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later. So is noted from whom it has a
-  word though it does not name them, `dream.heard`: with these it goes only where nobody else says that word, for words are few and alike.
+- Whose words an entry of a dream holds is noted when it is written, and never changed. Forgetting goes by that, and by nothing that is worked out later. So are noted the names it
+  has that nobody says whom it cites: those it had read elsewhere, `dream.heard`, with which it goes once nobody says them, and in what stands in the place of others its own, `dream.own`, for it is a witness to neither.
 - Without a dream anywhere, none of this may change what a write or a reading does.
 - The prompt that was measured stands in `src/dream.ts` word for word. Another wording comes beside it, with readings of its own: over parts not
   read for it before, settled beforehand, once.
