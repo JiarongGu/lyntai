@@ -77,7 +77,7 @@ export interface NewTie {
   kind: string
   position: number
   weight?: number
-  /** Whether it counts among the ties that keep an entry remembered. True when left out. */
+  /** Whether it counts among the ties that keep an entry remembered. When left out it does, unless it was made before and does not. */
   connects?: boolean
   /** Whether making it again adds to its weight. False when left out. */
   adds?: boolean

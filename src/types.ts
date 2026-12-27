@@ -133,6 +133,8 @@ export interface ExpandOptions {
   kinds?: string[]
   /** Find nothing when the entry belongs to another task. */
   taskKey?: string
+  /** The way that led you to it, the item's `reach`: with `learning.walked` the last tie of it weighs more for that. */
+  via?: Reach
 }
 
 /** What is known of an entry, however it was found. */

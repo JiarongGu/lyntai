@@ -16,6 +16,7 @@ export function openMemory(kept: string | MemoryStore, options: MemoryOptions = 
   }
 }
 
+export { dayOf, inTime, whenOf } from './entries.ts'
 export type { Changes, Memory, MemoryOptions } from './memory.ts'
 export * from './policies/index.ts'
 export { SqliteStore } from './sqlite/store.ts'

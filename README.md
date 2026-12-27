@@ -126,13 +126,14 @@ is there. Those of the package take options, so mostly it is enough to call one 
 | `channels` | in which ways entries are found | `usualChannels()`: `words()`, `meaning()`, `subjects()` | `identifiers()` for D123 or README.md |
 | `ranking`, `rankings` | what comes first; others, for a recall to name | `usualRanking()`: `derivedFirst(fusion())` | `product()`, `blend(one, other)` |
 | `linking` | which ties a write makes by itself | `usualLinking(threadKey)`: `bySequence()`, `byThread(key)`, `bySimilarity()`, `bySubject()` | |
-| `traversal` | which ties a reading follows, and which first | `associations()` | `everything()`, `byKind(weights)` |
+| `traversal` | which ties a reading follows, which first, and to which entries | `associations()` | `everything()`, `byKind(weights)`; each takes `remembered`, to pass by what is hardly remembered |
 | `aging` | what counts as time passing | `inBursts(perWrite())` | `perLength()`, `byCalendar()`, `together(…)` |
 | `forgetting` | how what is not used fades | `powerLaw()` | `paced(curve, (entry) => …)` |
 | `salience` | what is unusual enough to be held longer | `novelty()` | `false` |
-| `annotate` | what an entry is about | nobody | `subjectsBy(ask)` |
+| `annotate` | what an entry is about, and whether it is one that must not be forgotten | nobody | `subjectsBy(ask)`; with `grades: true` it says the second as well |
 | `verify` | who looks at what was found before it is told | nobody | |
-| `learning` | what reading does to the memory | all of it | |
+| `reserve` | how many places of a page what is authoritative takes | all it needs, but never the half that others can fill | a number, or `Infinity` |
+| `learning` | what reading does to the memory | all that a recall returned is fresh again, and the first five are tied | less of it (`recall`, `expand`, `most`, `together`); or more: with `walked` a way you chose grows wider |
 | `lenses` | ways of reading, each of these parts chosen anew | `lookup()`, `wander()` | any of yours, by its name |
 | the store | where it is kept | `new SqliteStore(path)`, which a path stands for | whatever is a `MemoryStore` |
 
@@ -171,7 +172,7 @@ Dreams, stories and the rest use nothing that you do not have. What they stand o
 - **`derived: true`** on a write says that it was made out of the entries it is `from`, by a model, say, and is nobody's word. The memory sees to the rest: it is told before these where both are
   found; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of.
 - **`note` and `notes`** keep what your part has to know, such as how far it has read, in the same file.
-- **`entries`, `ties`, `recall` with `channels: ['words']`** read without asking a model.
+- **`entries`, `ties`, `recall` with `channels: ['words']`** read without asking a model. `whenOf(entry)` is when it was said, `dayOf` the day of that as it stands in `days`, and `inTime` puts entries in that order.
 
 So what is said can be sorted into kinds as it is written, for instance, without a change to the memory:
 
@@ -329,7 +330,7 @@ differently now:
 |---|---|
 | `memory.retrace(…)`, `memory.stories(…)` | `retrace(memory, …)`, `stories(memory, …)` of `lyntai/retrace` |
 | `memory.dream`, `acceptDream`, `undoDream` | `dreaming(memory, { ask })` of `lyntai/dreaming`: `dream`, `accept`, `undo`, and `judge` for one entry alone; `item.dream` is `dreamOf(item)` |
-| `remember({ …, followUp })`, `followUps`, `raised` | `openMatters(memory)` of `lyntai/matters`: `open(write, { from })`, `due` with `quietDays`, `raised(matter)`; `item.followUp` is `matterOf(item)` |
+| `remember({ …, followUp })`, `followUps`, `raised` | `openMatters(memory)` of `lyntai/matters`: `open(write, { from })`, `due` with `quietDays`, `raised(matter)`; `item.followUp` is `matterOf(item)`. It was quiet for 3 days when you did not say |
 | `beside: { feeling: 3, log: 0 }` | `apart: { feeling: true, log: true }`; for what goes beside the items ask by `kind`, or `feelings(memory).beside(…)` |
 | `ask` of `openMemory` | `annotate: subjectsBy(ask)` |
 | `fades`, `weight` | `forgetting: paced(powerLaw(), …)`, a `ranking` of yours |
@@ -340,8 +341,10 @@ differently now:
 ## Beside the .NET library
 
 This is the memory of [Lyntai for .NET](https://github.com/JiarongGu/Lyntai.Net) and of the samples that stood on it. What is there and not here: other places to keep it than SQLite (write a `MemoryStore`); several engines behind one; receipts that settle a write whose answer was lost (an `occurrence` does for a write); somebody
-who has to approve an end or a correction (`findUpdates` and `revision` are what you need for that); a view of a task that another program owns (open the file for reading alone); the log of what was used and how well it had been remembered; tools for a language model and the rendering of a prompt; moving a task between two stores as text; a correction for entries that are near to
-everything. Ready judges for `verify` are not here either.
+who has to approve an end or a correction (`findUpdates` and `revision` are what you need for that); a view of a task that another program owns (open the file for reading alone); the log of what was used and how well it had been remembered, for whoever wants to fit the curve to it; tools for a language model and the rendering of a prompt; moving a task between two stores as text; a correction for entries that are near to
+everything; cutting a long text into entries, and a bound on how long one may be. Ready judges for `verify` are not here either.
+
+Of its dreams this is the seventh, with the ways to check it. Not here: the earlier recipes; several whole dreams side by side of which one is read (give each a `direction`, and choose by `where`); a page of `wander` that opens with what `lookup` finds first (a `ranking` of yours).
 
 What was measured there, in December 2026, each against the originals of its own run. Dreams helped most where a reader was handed one page or one reading, and little where it could search on by itself; in one memory in daily use they broke even or fell a little short. More was right, and more was made up. None of it was read
 with this package, so ask your own questions both ways before you rely on it.

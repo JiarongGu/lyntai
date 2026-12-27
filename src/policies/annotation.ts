@@ -1,16 +1,19 @@
 // What an entry is about, as short names. Two entries under one name are tied, and a query that says the name finds both, whatever words they are in.
 
 import { narrow, startsSpaceless } from '../search-terms.ts'
-import type { Ask } from '../types.ts'
+import type { Ask, Grade } from '../types.ts'
 
-/** Says what a new entry is about, in at most a few names, or that it is about nothing. Asked once for every write, when the entry is in the file already. */
+/**
+ * Says what a new entry is about, in at most a few names, or that it is about nothing. Asked once for every write, when the entry is in the file already. It may say as well which grade
+ * the entry is of: that counts where it is new and its writer says none.
+ */
 export type Annotate = (asked: {
   content: string
   /** The names in use, the most used first: one of these where it fits, or nothing connects. */
   known: string[]
   /** What was written before it, for whom "she" is. */
   recent: string[]
-}) => Promise<string[]>
+}) => Promise<string[] | { subjects: string[]; grade?: Grade }>
 
 const system = `You label a fact with the entities or topics it is about, so that later facts about the same thing
 can be connected.
@@ -30,11 +33,21 @@ Rules:
 - Resolve pronouns using the earlier facts when they are given.
 - Return an empty list if the fact is about nothing worth connecting.`
 
-/** Has a language model say it, in the words of the .NET library. A small model invents a new name for most facts, so take a good one. */
-export const subjectsBy = (ask: Ask, { most = 4 } = {}): Annotate => async ({ content, known, recent }) => {
+const grading = `
+Also judge whether the fact is an EXACT, durable fact that should always be available verbatim —
+a definition, an identifier, a rule, a stable preference — as opposed to an ordinary observation
+that may fade. Add one more field to the JSON object: {"subjects":["..."],"grade":"authoritative"}
+Use the value "authoritative" for such a fact, and omit the field entirely otherwise. Be sparing:
+an authoritative fact is kept and returned in full for the rest of the memory's life.`
+
+/**
+ * Has a language model say it, in the words of the .NET library. A small model invents a new name for most facts, so take a good one. With `grades` it may say of an entry that it is
+ * `authoritative`: that is for good, so it is not asked for unless you want it.
+ */
+export const subjectsBy = (ask: Ask, { most = 4, grades = false } = {}): Annotate => async ({ content, known, recent }) => {
   const list = (title: string, lines: string[]) => (lines.length > 0 ? [`${title}\n${lines.map((l) => `- ${l}`).join('\n')}`] : [])
   const reply = await ask({
-    system,
+    system: grades ? system + grading : system,
     user: [
       ...list('Existing subjects — reuse one of these when it fits, copied exactly:', known),
       ...list('Earlier facts, oldest last:', recent),
@@ -42,10 +55,10 @@ export const subjectsBy = (ask: Ask, { most = 4 } = {}): Annotate => async ({ co
     ].join('\n\n'),
   })
   // the answer may stand among other words
-  const { subjects } = JSON.parse(reply.match(/\{[^{}]*\}/)?.[0] ?? '{}') as { subjects?: unknown[] }
+  const { subjects, grade } = JSON.parse(reply.match(/\{[^{}]*\}/)?.[0] ?? '{}') as { subjects?: unknown[]; grade?: unknown }
   const told = Array.isArray(subjects) ? subjects.filter((s) => typeof s === 'string') : []
   if (told.length === 0 && subjects?.length !== 0) throw new Error('the reply holds no list of subjects')
-  return named(told).slice(0, most)
+  return { subjects: named(told).slice(0, most), ...(grades && grade === 'authoritative' ? { grade } : {}) }
 }
 
 /** One name for however it is written. */

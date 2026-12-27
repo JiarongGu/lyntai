@@ -244,11 +244,11 @@ export class SqliteStore implements MemoryStore {
     return this.#compared.hits.slice(0, limit)
   }
 
-  tie({ from, to, kind, position, weight = 1, connects = true, adds = false, note, seen }: NewTie): void {
-    this.#run(`INSERT INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects, note, seen) VALUES (@from, @to, @kind, @weight, @position, @connects, @note, @seen)
-      ON CONFLICT (from_id, to_id, kind) DO UPDATE SET weight = weight + @weight * @adds, strengthened_position = excluded.strengthened_position, connects = excluded.connects,
+  tie({ from, to, kind, position, weight = 1, connects, adds = false, note, seen }: NewTie): void {
+    this.#run(`INSERT INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects, note, seen) VALUES (@from, @to, @kind, @weight, @position, COALESCE(@connects, 1), @note, @seen)
+      ON CONFLICT (from_id, to_id, kind) DO UPDATE SET weight = weight + @weight * @adds, strengthened_position = excluded.strengthened_position, connects = COALESCE(@connects, connects),
         note = COALESCE(excluded.note, note), seen = COALESCE(excluded.seen, seen)`,
-    { from, to, kind, weight, position, connects: Number(connects), adds: Number(adds), note, seen })
+    { from, to, kind, weight, position, connects: connects === undefined ? undefined : Number(connects), adds: Number(adds), note, seen })
   }
 
   untie(from: number, to: number, kinds: string[]): void {

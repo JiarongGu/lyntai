@@ -20,8 +20,12 @@ export interface Learning {
   /** Whether what a recall returns, and what an expansion opens, is remembered better for having been used. */
   recall: boolean
   expand: boolean
+  /** How many of what a recall returned are, the first ones: what comes last is hardly more than a guess. */
+  most: number
   /** How many of what a recall returned are tied to one another for having been found together. */
   together: number
+  /** Whether opening an entry that you chose makes the tie weigh more that led there: of a walk what you `choose`, else what you say in `via`. */
+  walked: boolean
 }
 
 /** The library: what matches, as much of it as you ask for, in the order of the match. Nothing else comes with it, and nothing changes by it. Find nothing, and try another word. */

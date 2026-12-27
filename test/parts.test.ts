@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  associations, blend, byCalendar, byKind, bySequence, derivedFirst, fusion, identifiers, inBursts, lookup, openMemory, paced, perLength, perWrite, powerLaw, product, SqliteStore, subjectsBy, together, usualChannels, usualLinking, usualRanking, words,
+  associations, blend, byCalendar, byKind, everything, wander, bySequence, derivedFirst, fusion, identifiers, inBursts, lookup, openMemory, paced, perLength, perWrite, powerLaw, product, SqliteStore, subjectsBy, together, usualChannels, usualLinking, usualRanking, words,
   type Channel, type Linking, type MemoryOptions, type Ranking,
 } from '../src/index.ts'
 import { day, embedder, home, ids, memoryOf } from './help.ts'
@@ -61,6 +61,16 @@ test('a ranking may drop what it holds too weak, but never what must not be forg
   const { id } = await memory.remember({ ...home, content: 'Never open the red valve.', grade: 'authoritative' })
   const { items, candidates } = await memory.recall({ taskKey: 'me', query: 'loud boiler', explain: true })
   assert.deepEqual([ids(items), candidates?.map((c) => c.outcome).sort()], [[1, id], ['dropped', 'returned', 'returned']])
+})
+
+test('how much of a page is kept for what must not be forgotten is for you to say', async (t) => {
+  const page = async (reserve?: number) => {
+    const memory = memoryOf(t, { reserve })
+    for (let i = 0; i < 5; i++) await memory.remember({ ...home, content: `Boiler rule ${i}.`, grade: 'authoritative' }), await memory.remember({ ...home, content: `The boiler, day ${i}.` })
+    return (await memory.recall({ taskKey: 'me', query: 'boiler', limit: 4 })).items.filter((i) => i.grade === 'authoritative').length
+  }
+  assert.deepEqual([await page(), await page(1), await page(0), await page(Infinity)], [2, 1, 0, 4])
+  assert.throws(() => openMemory(':memory:', { reserve: -1 }), /how many places/)
 })
 
 test('time is what the memory is told it is: writes, their length, or days', async (t) => {
@@ -123,6 +133,20 @@ test('which ties a write makes can be chosen, and one of yours stands beside the
   assert.throws(() => openMemory(':memory:', { channels: [words(), words()] }), /two named 'words'/)
 })
 
+test('a way of following ties can pass by what is hardly remembered, or whatever a rule of yours says', async (t) => {
+  const reached = async (options: MemoryOptions) => {
+    const memory = memoryOf(t, options), old = await memory.remember({ ...home, content: 'The fee was nine.' }), log = { taskKey: 'me', scope: 'log' }
+    for (let i = 0; i < 60; i++) await memory.remember({ ...log, content: `Line ${i}.` })
+    const now = await memory.remember({ ...home, content: 'Otto pays by card.', links: [{ to: old.id, kind: 'about' }] }), near = await memory.remember({ ...home, content: 'He has two.', links: [{ to: now.id, kind: 'about' }] })
+    await memory.link(now.id, near.id, { kind: 'about' })
+    return [(await memory.expand(now.id, { lens: 'wander' })).items, (await memory.recall({ taskKey: 'me', query: 'Otto card' })).items].map((items) => [old.id, near.id].map((id) => ids(items).includes(id)))
+  }
+  assert.deepEqual(await reached({}), [[true, true], [true, true]])
+  assert.deepEqual(await reached({ traversal: associations({ remembered: 0.8 }), lenses: { wander: { ...wander(), traversal: everything({ remembered: 0.8 }) } } }), [[false, true], [false, true]])
+  assert.deepEqual(await reached({ traversal: { ...associations(), follows: (to) => !to.content.includes('two') } }), [[true, true], [true, false]])
+  assert.throws(() => everything({ remembered: 2 }), /between 0 and 1/)
+})
+
 test('once the linking is another, what is there already can be tied by it as well, and what somebody stated stays', async (t) => {
   const annotate = subjectsBy(async ({ user }) => `{"subjects": [${/Mei/.test(user.slice(user.lastIndexOf('Fact:'))) ? '"Mei"' : ''}]}`), options: MemoryOptions = { annotate, embedder, linking: [] }
   const memory = memoryOf(t, options), said: number[] = []
@@ -163,6 +187,27 @@ test('lookup changes nothing, and a memory can be told to learn from no reading 
   }
 })
 
+test('how much a recall leaves behind can be less, and a way that was chosen can grow wider', async (t) => {
+  const fresh = async (options: MemoryOptions) => {
+    const memory = memoryOf(t, options)
+    for (let i = 0; i < 3; i++) await memory.remember({ ...home, content: `The boiler hums, day ${i}.` })
+    for (let i = 0; i < 10; i++) await memory.remember({ taskKey: 'me', scope: 'log', content: `Line ${i}.` })
+    await memory.recall({ taskKey: 'me', query: 'boiler hums', limit: 3 })
+    return (await memory.recall({ taskKey: 'me', query: 'boiler hums', lens: 'lookup' })).items.filter((i) => i.retrievability === 1).length
+  }
+  assert.deepEqual([await fresh({}), await fresh({ learning: { most: 1 } }), await fresh({ learning: { most: 1 }, lenses: { lookup: lookup() } })], [3, 1, 1])
+
+  const weight = async (learning: MemoryOptions['learning'], choose: boolean) => {
+    const memory = memoryOf(t, { learning }), play = await memory.remember({ ...home, content: 'I fear I forget my lines.' }), trip = await memory.remember({ ...home, content: 'We missed the ferry.' })
+    await memory.link(play.id, trip.id, { kind: 'reminds-of' })
+    for await (const _ of memory.walk({ taskKey: 'me', query: 'forget my lines', lens: 'wander' }, { maxItems: 5, choose: choose ? (step) => step.newItems : undefined })) { /* to its end */ }
+    if (!choose) await memory.expand(trip.id, { via: { steps: 1, origin: play.id, from: play.id, kind: 'unheard-of', weight: 1 } })
+    const ties = await memory.ties([play.id, trip.id])
+    return [ties.filter((l) => l.weight > 1).map((l) => [l.from, l.to]).slice(0, 1), ties.some((l) => l.kind === 'unheard-of')]
+  }
+  assert.deepEqual([await weight({ walked: true }, true), await weight({}, true), await weight({ walked: true }, false)], [[[[1, 2]], false], [[], false], [[], false]])
+})
+
 test('somebody may look at what was found before it is told, and nobody does unless they are put there', async (t) => {
   const seen: string[] = [], judge = (answer: number[] | undefined) => async ({ found }: { found: { headline: string }[] }) => { seen.push(found.map((f) => f.headline).join('|')); return answer }
   const fill = async (options: MemoryOptions) => {
@@ -179,6 +224,18 @@ test('somebody may look at what was found before it is told, and nobody does unl
   const told: string[] = []
   assert.equal((await fill({ verify: { judge: async () => { throw new Error('down') } }, onModelError: (_, during) => told.push(during) })).items.length, 2)
   assert.deepEqual(told, ['verify'])
+})
+
+test('who says what an entry is about may say that it must not be forgotten, where nobody says anything of that', async (t) => {
+  const asked: string[] = [], ask = async ({ system, user }: { system: string; user: string }) => { asked.push(system); return `{"subjects": ["valve"]${user.endsWith('valve.') ? ', "grade": "authoritative"' : ''}}` }
+  const grades = async (options: MemoryOptions) => {
+    const memory = memoryOf(t, options)
+    await memory.remember({ ...home, content: 'Never open the red valve.' }), await memory.remember({ ...home, content: 'The valve is loud.' }), await memory.remember({ ...home, content: 'Otto painted the valve.', grade: 'associative' })
+    return (await memory.entries({ taskKey: 'me' })).map((i) => i.grade)
+  }
+  assert.deepEqual(await grades({ annotate: subjectsBy(ask, { grades: true }) }), ['authoritative', 'associative', 'associative'])
+  assert.deepEqual([await grades({ annotate: subjectsBy(ask) }), asked.filter((s) => s.includes('"grade"')).length], [['associative', 'associative', 'associative'], 3], 'it is not asked for unless you want it')
+  assert.deepEqual(await grades({ annotate: async ({ content }) => ({ subjects: [], grade: content.includes('red') ? 'authoritative' : undefined }) }), ['authoritative', 'associative', 'associative'])
 })
 
 test('derived entries stand where the ranking puts them, if you leave out what puts them first', async (t) => {

@@ -3,7 +3,7 @@ import type { MemoryItem, MemoryRecall, WalkOptions, WalkStep } from './types.ts
 /** A recall, then step after step what is tied to the last one's finds, until nothing new comes or the reader stops. */
 export async function* walk(
   recall: () => Promise<MemoryRecall>,
-  open: (id: number) => MemoryRecall,
+  open: (seed: MemoryItem) => MemoryRecall,
   { seedsPerStep = 3, maxItems, choose = (step) => step.newItems.slice(0, seedsPerStep) }: WalkOptions,
 ): AsyncGenerator<WalkStep, void> {
   const { items } = await recall()
@@ -16,7 +16,7 @@ export async function* walk(
     const newItems: MemoryItem[] = []
     let opened = 0
     for (const seed of choose(step)) {
-      for (const item of open(seed.id).items) {
+      for (const item of open(seed).items) {
         const had = held.get(item.id)
         if (had) {
           if (had.content !== undefined || item.content === undefined) continue

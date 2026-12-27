@@ -14,7 +14,7 @@ import { associations, byKind, type Traversal } from './policies/traversal.ts'
 import type { Verify } from './policies/verification.ts'
 import type { MemoryStore, Neighbour, Node } from './store.ts'
 import type {
-  Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
+  Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
   MemoryTie, MemoryWrite, Reach, RecallCandidate, UpdateCandidate, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
@@ -66,6 +66,10 @@ export interface MemoryOptions {
   forgetting?: Forgetting
   /** What makes an entry unusual enough to be held longer: `novelty()`. `false` for nothing. */
   salience?: Salience | false
+  /**
+   * The most places on a page that what is authoritative takes, whatever else was found. When left out all that it needs, but never the half that others can fill. `Infinity` for all it needs.
+   */
+  reserve?: number
   /** What reading does to the memory. */
   learning?: Partial<Learning>
   /** Ways of reading, by name, beside `lookup` and `wander`; one of these names takes the place of that one. */
@@ -110,10 +114,11 @@ export class Memory {
     if (twice !== undefined) throw new RangeError(`linking: ties of kind '${twice}' are written by more than one`)
     const names = channels.map((channel) => channel.name), same = names.find((name, i) => names.indexOf(name) !== i)
     if (same !== undefined) throw new RangeError(`channels: there are two named '${same}'`)
+    if (!(options.reserve === undefined || options.reserve >= 0)) throw new RangeError('reserve says how many places, 0 or more')
     this.#store = store
     this.#options = options
     this.#reserved = new Set([...claimed, ...orderKinds, 'resembles', 'shares-subject'])
-    this.#parts = { channels, ranking, traversal, linking, aging, forgetting, salience: salience || undefined, learning: { recall: true, expand: true, together: 5, ...learning }, lenses: { lookup: lookup(), wander: wander(), ...lenses } }
+    this.#parts = { channels, ranking, traversal, linking, aging, forgetting, salience: salience || undefined, learning: { recall: true, expand: true, most: Infinity, together: 5, walked: false, ...learning }, lenses: { lookup: lookup(), wander: wander(), ...lenses } }
     for (const [kind, apart] of Object.entries(options.apart ?? {})) store.arrange(kind, apart)
   }
 
@@ -192,7 +197,8 @@ export class Memory {
     const verdict = this.#options.verify && said !== undefined ? await this.#judged(query, lens, asked) : undefined
     const { recall, used } = this.#store.reading(() => this.#read(query, lens, asked, verdict))
     // what was found is worth having, though another process should keep the file from learning that it was used
-    if (this.#learns(lens).recall) this.#store.attempt(() => this.#learn(used), 100)
+    const { recall: isLearnt, most } = this.#learns(lens)
+    if (isLearnt) this.#store.attempt(() => this.#learn(used, most, this.#learns(lens).together), 100)
     return recall
   }
 
@@ -206,7 +212,7 @@ export class Memory {
     // what the walk opens of itself is not remembered better for it; what you choose is
     const learns = options.choose !== undefined && this.#learns(this.#lens(query.lens)).expand, { taskKey, validity, lens, detail, kind } = query
     const where = kind === undefined ? query.where : (entry: MemoryEntry) => entry.kind === kind && (query.where?.(entry) ?? true)
-    return walk(() => this.recall(query), (id) => this.#expand(id, { taskKey, validity, lens, where, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns), options)
+    return walk(() => this.recall(query), ({ id, reach }) => this.#expand(id, { taskKey, validity, lens, where, via: reach, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns), options)
   }
 
   /** All entries that fit, in the order they were said and each whole, those kept apart as well: to go through a story, a source or a kind, where nothing is searched for. */
@@ -418,7 +424,7 @@ export class Memory {
     }
     for (const link of write.links ?? []) this.#link(id, link)
     if (!isQuiet) for (const policy of this.#parts.linking) if (!policy.waits) this.#linkBy(policy, { entry: this.#entry(id)!, nearest: [], subjects: [] }, here)
-    fresh.push({ id, content, isQuiet, context, wordings: write.foundBy ? this.#store.keepWordings(id, wordingsOf(write.foundBy), now) : [] })
+    fresh.push({ id, content, isQuiet, context, headline, isUngraded: !held && grade === undefined, wordings: write.foundBy ? this.#store.keepWordings(id, wordingsOf(write.foundBy), now) : [] })
     return id
   }
 
@@ -512,23 +518,28 @@ export class Memory {
         for (const [i, vector] of (await this.#vectors(batch.map((t) => t.content), 'document') ?? []).entries()) vectors.set(batch[i]!.id, vector)
       }
     })()
-    const [subjects] = await Promise.all([Promise.all(fresh.map(({ content, context }) => (context && this.#without('annotate', async () => named(await this.#options.annotate!({ content: content!, ...context }))))), ), embedding])
-    const isAnything = vectors.size > 0 || subjects.some((s) => s !== undefined)
+    const [annotations] = await Promise.all([Promise.all(fresh.map(({ content, context }) => (context && this.#without('annotate', async () => {
+      const said = await this.#options.annotate!({ content: content!, ...context }), { subjects, grade }: { subjects: string[]; grade?: Grade } = Array.isArray(said) ? { subjects: said } : said
+      return { subjects: named(subjects), grade }
+    })))), embedding])
+    const isAnything = vectors.size > 0 || annotations.some((s) => s !== undefined)
     const added = isAnything ? this.#store.attempt(() => {
       const here = this.#here(this.#now())
       for (const { wordings } of fresh) for (const { id } of wordings) if (vectors.has(id)) this.#store.keepVector(id, this.#options.embedder!.model, vectors.get(id)!)
-      return fresh.map(({ id, isQuiet }, i) => this.#understood(id, isQuiet, vectors.get(id), subjects[i], here))
+      return fresh.map((entry, i) => this.#understood(entry, vectors.get(entry.id), annotations[i], here))
     }) : undefined
-    return fresh.map(({ id }, i) => ({ embedded: added?.[i] === true && vectors.has(id), annotated: added?.[i] === true && subjects[i] !== undefined }))
+    return fresh.map(({ id }, i) => ({ embedded: added?.[i] === true && vectors.has(id), annotated: added?.[i] === true && annotations[i] !== undefined }))
   }
 
-  #understood(id: number, isQuiet: boolean, vector: Float32Array | undefined, subjects: string[] | undefined, here: number): boolean {
+  #understood({ id, isQuiet, content, headline, isUngraded }: Fresh, vector: Float32Array | undefined, { subjects = [], grade }: { subjects?: string[]; grade?: Grade } = {}, here: number): boolean {
     const entry = this.#entry(id)
     if (!entry) return false
+    // a model may say what must not be forgotten where nobody has said anything of that, and never otherwise
+    if (grade === 'authoritative' && isUngraded && entry.revision === 0) this.#store.state(id, { grade, headline: headline ?? content }, { now: this.#now() })
     const nearest = isQuiet ? [] : this.#nearest(entry, vector)
     if (vector) this.#store.keepVector(id, this.#options.embedder!.model, vector, isQuiet ? undefined : this.#parts.salience?.({ entry, nearest: nearest.map((n) => n.score) }))
-    if (subjects?.length) this.#store.keepSubjects(id, subjects)
-    if (!isQuiet) for (const policy of this.#parts.linking) if (policy.waits) this.#linkBy(policy, { entry, nearest, subjects: subjects ?? [] }, here)
+    if (subjects.length > 0) this.#store.keepSubjects(id, subjects)
+    if (!isQuiet) for (const policy of this.#parts.linking) if (policy.waits) this.#linkBy(policy, { entry, nearest, subjects }, here)
     return true
   }
 
@@ -582,11 +593,11 @@ export class Memory {
 
     let frontier = [...found.keys()]
     for (let hop = 1; hop <= (lens.recallHops ?? maxHops) && frontier.length > 0; hop++) {
-      const reached = this.#step(frontier, taskKey, lens.traversal ?? this.#parts.traversal, wanted, here).filter((n) => !found.has(n.id))
+      const traversal = lens.traversal ?? this.#parts.traversal, reached = this.#step(frontier, taskKey, traversal, wanted, here).filter((n) => !found.has(n.id))
       load(reached.map((n) => n.id))
       frontier = []
       for (const next of reached) {
-        if (found.has(next.id) || !known.has(next.id)) continue
+        if (found.has(next.id) || !known.has(next.id) || !this.#follows(traversal, known.get(next.id)!, here)) continue
         add(known.get(next.id)!, hop, 0, reachOf(next, hop, found.get(next.from)!.reach?.origin ?? next.from))
         frontier.push(next.id)
       }
@@ -620,8 +631,9 @@ export class Memory {
     const { detail, passageLength = defaultPassage, charBudget, where } = query, now = this.#now(), ordered = this.#ordered(query, lens, asked, now), { stands, all, limit, here, authoritative } = ordered
     const { verdict: worth = 'first' } = this.#options.verify ?? {}, chosen = (verdict ?? []).flatMap((id) => ordered.others.find((c) => c.entry.id === id) ?? [])
     const others = !verdict ? ordered.others : worth === 'only' ? chosen : worth === 'first' ? [...new Set([...chosen, ...ordered.others])] : voted(ordered.others, chosen)
-    // authoritative entries have places kept for them, after the others, and leave room for what else was found
-    const reserved = placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, authoritative.some((c) => Object.keys(c.places).length > 0))
+    // authoritative entries have places kept for them, after the others, and leave room for what else was found unless they are told otherwise
+    const { reserve } = this.#options, found = authoritative.some((c) => Object.keys(c.places).length > 0)
+    const reserved = reserve === undefined ? placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, found) : Math.min(authoritative.length, limit, reserve)
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)], matcher = asked.said === undefined ? undefined : matcherOf(asked.said, stands.map((c) => c.entry))
     const rows = page.map((c) => ({ node: c.entry as Node, relevance: c.relevance, reach: c.reach, score: matcher?.score(c.entry), passage: detail === 'matching' ? matcher?.passage(c.entry.content, passageLength) : undefined }))
     const items = within(charBudget, this.#items(rows, { full: detail === 'full', where, now, here })), told = new Set(items.map((i) => i.id)), kept = new Set([...others, ...authoritative])
@@ -651,7 +663,8 @@ export class Memory {
       }
       let frontier = [id]
       for (let steps = 1; steps <= Math.min(hops, lens.expandHops ?? maxHops) && frontier.length > 0; steps++) {
-        const reached = this.#step(frontier, node.taskKey, traversal, defaultLimit, here, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id)), nodes = new Map(this.#store.get(reached.map((n) => n.id)).map((n) => [n.id, n]))
+        const found = this.#step(frontier, node.taskKey, traversal, defaultLimit, here, kinds).filter((n) => !seen.has(n.id) && seen.add(n.id)), nodes = new Map(this.#store.get(found.map((n) => n.id)).map((n) => [n.id, n]))
+        const reached = found.filter((n) => this.#follows(traversal, nodes.get(n.id)!, here))
         const sources = this.#store.sources([...nodes.values()].filter((n) => n.derived).map((n) => n.id))
         for (const next of reached) {
           const other = nodes.get(next.id)!
@@ -661,7 +674,14 @@ export class Memory {
       }
       return { items: within(options.charBudget, this.#items(rows, { full: detail === 'full', where, now, here })), opened: [node] }
     })
-    if (learns && opened.length > 0) this.#store.attempt(() => this.#learn(opened), 100)
+    const { via } = options, isWalked = this.#learns(lens).walked && via !== undefined
+    if (learns && opened.length > 0) {
+      this.#store.attempt(() => {
+        this.#learn(opened, 1, 0)
+        // a tie that is there, and none is made by this
+        if (isWalked && this.#store.ties([id], [via.kind]).some((t) => t.from === via.from && t.to === id)) this.#store.tie({ from: via.from, to: id, kind: via.kind, adds: true, position: this.#here(this.#now()) })
+      }, 100)
+    }
     return { items }
   }
 
@@ -670,6 +690,10 @@ export class Memory {
     const reads = traversal.reads(limit), weighed = this.#store.neighbours(from, taskKey, kinds ? { kinds, perKind: reads.perKind, total: reads.total } : reads)
       .map((n) => ({ n, weight: traversal.weigh({ from: n.from, to: n.id, kind: n.kind, weight: n.weight, age: Math.max(0, here - n.position) }) }))
     return weighed.filter(({ weight }) => weight > 0).sort((a, b) => b.weight - a.weight || b.n.id - a.n.id).map(({ n }) => n)
+  }
+
+  #follows(traversal: Traversal, node: Node, here: number): boolean {
+    return traversal.follows?.(node, this.#remembered(node, here)) ?? true
   }
 
   /** Whether what an entry was made of is no longer as it was. */
@@ -694,10 +718,10 @@ export class Memory {
     })
   }
 
-  /** What was used is fresh again, and what was found together is tied. History is read without being brought back. */
-  #learn(nodes: Node[]): void {
-    const living = nodes.filter((n) => !n.validity?.end), here = this.#here(this.#now()), together = living.slice(0, this.#parts.learning.together)
-    for (const node of living) if (node.grade === 'associative') this.#store.touch(node.id, here, this.#parts.forgetting.reinforce?.(this.#state(node, here), node))
+  /** The first `most` that were used are fresh again, and so many of what was found `tied` to one another. History is read without being brought back. */
+  #learn(nodes: Node[], most: number, tied: number): void {
+    const living = nodes.filter((n) => !n.validity?.end), here = this.#here(this.#now()), together = living.slice(0, tied)
+    for (const node of living.slice(0, most)) if (node.grade === 'associative') this.#store.touch(node.id, here, this.#parts.forgetting.reinforce?.(this.#state(node, here), node))
     for (const [i, a] of together.entries()) {
       for (const b of together.slice(i + 1)) for (const [from, to] of [[a.id, b.id], [b.id, a.id]] as const) this.#store.tie({ from, to, kind: 'recalled-with', adds: true, position: here })
     }
@@ -736,8 +760,8 @@ export class Memory {
 
   /** A lens may leave behind less than the memory is told to, and never more. */
   #learns({ learns }: Lens): Learning {
-    const { recall, expand, together } = this.#parts.learning
-    return { recall: recall && (learns?.recall ?? true), expand: expand && (learns?.expand ?? true), together }
+    const { recall, expand, most, together, walked } = this.#parts.learning
+    return { recall: recall && (learns?.recall ?? true), expand: expand && (learns?.expand ?? true), most: Math.min(most, learns?.most ?? most), together: Math.min(together, learns?.together ?? together), walked: walked && (learns?.walked ?? true) }
   }
 
   // ——— models ———
@@ -781,7 +805,10 @@ type During = 'embed' | 'annotate' | 'verify' | 'link' | 'find'
 interface Fresh {
   id: number
   content?: string
+  headline?: string
   isQuiet: boolean
+  /** It is new, and its writer says of no grade that it has it. */
+  isUngraded?: boolean
   context?: { known: string[]; recent: string[] }
   wordings: { id: number; content: string }[]
 }
