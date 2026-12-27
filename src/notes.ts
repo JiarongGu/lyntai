@@ -89,7 +89,7 @@ export const keptOf = ({ id, metadata }: { id: number; metadata?: Metadata }, da
 export const partsIn = (metadata: Metadata = {}): Kept[] =>
   (metadata['dream.parts'] ? JSON.parse(metadata['dream.parts']) as Kept[] : []).map((p) => ({ ...(p.days ? {} : { ...saidIn(metadata), days: [], foundBy: [] }), ...p, ...(p.at ? { at: new Date(p.at) } : {}) }))
 
-const statements = ['by', 'at', 'source', 'story', 'note'] as const
+export const statements = ['by', 'at', 'source', 'story', 'note'] as const
 /** Keys of the application's that tell where something stands and when it was said, if only the application goes by them. */
 const readAsSaid = ['source', 'at', 'story', 'thread']
 

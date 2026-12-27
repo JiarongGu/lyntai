@@ -933,6 +933,12 @@ export class Store {
       WHERE m.key IN ('dream.holds', 'dream.through') AND ${known} AND h.value IN (SELECT value FROM json_each(@ids)) ORDER BY n.id`, { ids: JSON.stringify(ids) }).map((row) => row.id)
   }
 
+  /** What dreams wrote that tells what an entry had said beside its words, as a part of what it says itself; the first written first. */
+  tellingPart(id: number): number[] {
+    return this.#all(`SELECT DISTINCT w.id FROM lyntai_memory_dreamt w CROSS JOIN lyntai_memory_node_meta m ON m.node_id = w.id AND m.key = 'dream.parts' JOIN json_each(m.value) p
+      WHERE p.value ->> '$.id' = @id ORDER BY w.id`, { id }).map((row) => row.id)
+  }
+
   /** What dreams of a task wrote with a name they had read in an entry they do not cite, and these names. That was noted when it was written as well. */
   hearers(taskKey: string): { id: number; names: string[] }[] {
     return this.#all(`SELECT n.id, m.value FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id
