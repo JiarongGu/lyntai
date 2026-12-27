@@ -672,9 +672,9 @@ export class Memory {
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
       /**
-       * Of what a channel found, the best first, that which is looked at: as much as leads to `most` that may be told, and what is passed by on the way there. However far had to be read for
-       * these, no more than that comes to be ranked, or one entry that is over would bring in others that nobody had asked for. A channel that gives more than it was asked for counts what is
-       * authoritative by itself.
+       * Take matches, best first, until they lead to `most` visible entries. Keep the ended and hidden ones passed on the way, since ties are followed through them. The pool has this size
+       * however far the channel had to read. Otherwise a single ended entry would let in extra candidates and change the ranking of the others. The store returns up to the limit for each grade,
+       * so when a channel returns more than it was asked for, each grade is counted by itself.
        */
       const poolOf = (ids: number[]) => {
         const nodes = load(ids), told = new Set<number>(), room = new Map<string, number>(), looked: { by: Node; all: Told[]; left: Told[] }[] = [], gradeOf = (n: Node) => (isByGrade ? n.grade : 'any')
@@ -735,7 +735,7 @@ export class Memory {
       // a channel that finds all of them alike has no opinion of their order
       if (new Set(matched.map((row) => row.by)).size === 1 || new Set(byMatch).size > 1) for (const [i, { node }] of matched.entries()) found.get(node.id)!.places[channel.name] = places[i]!
     }
-    // what must not be forgotten comes to be looked at whether or not it matches, and what is over of that takes no place from what holds
+    // authoritative entries are candidates whether or not they match. Read further when ended ones take up the places
     for (let many = wanted; ; many *= 4) {
       const all = load(this.#store.authoritative(among, many)), [holding, others] = [true, false].map((is) => all.filter((n) => tellsItself(n) === is)) as [Node[], Node[]]
       if (all.length === many && holding.length < wanted) continue

@@ -58,7 +58,7 @@ export const words = (): Channel => ({
   find({ query, among, limit, told, store }) {
     const hits = query === undefined ? store.latest(among, limit) : store.search(query, among, limit), may = told?.(hits.map((h) => h.id)), counted = may ? hits.filter((h) => may.has(h.id)) : hits
     const least = query !== undefined && pairsIn(query).length > 0 ? leastShare * counted.reduce((most, h) => Math.max(most, h.score), 0) : -Infinity
-    // by its place among those that may be told: one that is over, and how far had to be read for it, say nothing of the others
+    // score by place among the visible matches, so that ended or hidden ones and the size of the window don't affect the others
     const places = new Map(counted.map((h, i) => [h.id, i]))
     return hits.map(({ id, score }) => ({ id, relevance: score < least || !places.has(id) ? undefined : 1 - places.get(id)! / counted.length }))
   },
@@ -83,8 +83,8 @@ export const meaning = ({ most = 20 } = {}): Channel => ({
 export const subjects = ({ each = 5, among: many = 256 } = {}): Channel => ({
   name: 'subjects',
   find({ query, among, limit, told, store }) {
-    const about = query === undefined ? [] : store.subjects(among, many).filter((subject) => names(query, subject)), most = Math.min(each, limit)
-    /** The latest of a subject, read on for as long as those that are over fill the places of those that hold. */
+    const most = Math.min(each, limit), about = query === undefined || most <= 0 ? [] : store.subjects(among, many).filter((subject) => names(query, subject))
+    /** The latest entries about a subject. Reads further when ended or hidden ones take up the places. */
     const latest = (subject: string): number[] => {
       for (let window = most; ; window *= 4) {
         const ids = store.about(subject, among, window), may = told?.(ids), last = may && [...may][most - 1]

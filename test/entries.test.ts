@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { inPieces, paced, powerLaw, product, type Changes, type MemoryEntry } from '../src/index.ts'
+import { inPieces, paced, powerLaw, product, subjects, type Changes, type MemoryEntry } from '../src/index.ts'
 import { day, embedder, folder, home, ids, memoryOf } from './help.ts'
 
 test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
@@ -605,14 +605,14 @@ test('how well an entry answers is measured by the best that may be told, and no
   }
 })
 
-test('one that is over, or hidden, moves nothing among those that may be told, by words, by meaning, or by both', async (t) => {
-  // how near two texts are is said by the numbers in them, and how well one matches by how little else there is in it
+test('an ended or hidden match does not change how the others rank, by words, by meaning or by both', async (t) => {
+  // the number in a text sets its distance in meaning, and the amount of filler how well its words match
   const angles = { model: 'angles', embed: async (texts: string[]) => texts.map((text) => { const at = Number(/~(\d+)/.exec(text)?.[1] ?? 0) / 200; return [Math.cos(at), Math.sin(at)] }) }
   for (const [word, none, filler, query] of [['boiler', 'Nothing of that', ' and so on', 'boiler'], ['锅炉', '别的事情', '，还有很多别的话', '锅炉']] as const) {
     const fill = async (extra: 'none' | 'over' | 'hidden') => {
-      // nothing fades here, for one more that is written makes all others a little older
+      // no fading, since one more write makes all other entries a little older
       const memory = memoryOf(t, { embedder: angles, linking: [], salience: false, learning: { recall: false }, forgetting: paced(powerLaw(), () => 0), rankings: { product: product() } }), write = async (content: string, more: object = {}) => (await memory.remember({ ...home, content, ...more })).id
-      // the very words, far off in meaning; twenty that are near and share no word; and ninety that are a little of both
+      // one with the exact words and a distant meaning, 20 near in meaning without the word, and 90 that match a little in both ways
       const exact = await write(`${word} ~250`)
       for (let i = 0; i < 20; i++) await write(`${none} ~${i + 5}`)
       for (let i = 0; i < 90; i++) await write(`${word}${filler.repeat(1 + i)} ~${30 + i}`)
@@ -630,19 +630,23 @@ test('one that is over, or hidden, moves nothing among those that may be told, b
       const how = { lens, channels, ranking, limit }, is = await plain.read(how)
       for (const [name, other] of [['over', over], ['hidden', hidden]] as const) assert.deepEqual(await other.read(how), is, `${name} ${JSON.stringify(how)}`)
     }
-    assert.ok((await over.read({ lens: 'lookup' })).items.slice(0, 2).some(([id]) => id === over.exact), 'and who asks by the very words finds them')
-    assert.equal((await over.read({ lens: 'lookup' })).pool.length, 40 + 20, 'as many are looked at as were asked for, and no more')
+    assert.ok((await over.read({ lens: 'lookup' })).items.slice(0, 2).some(([id]) => id === over.exact), 'the exact words stay near the top')
+    assert.equal((await over.read({ lens: 'lookup' })).pool.length, 40 + 20, 'the pool keeps its size')
   }
 })
 
-test('rules and subjects that are over take no place from those that hold', async (t) => {
-  const memory = memoryOf(t, { annotate: async ({ content }) => (content.includes('Mei') ? ['Mei'] : []) }), rule = await memory.remember({ ...home, content: 'Never open the red valve.', grade: 'authoritative' }), old = await memory.remember({ ...home, content: 'Mei keeps bees.' })
+test('ended rules and ended entries about a subject do not crowd out current ones', async (t) => {
+  const annotate = async ({ content }: { content: string }) => (content.includes('Mei') ? ['Mei'] : []), memory = memoryOf(t, { annotate }), rule = await memory.remember({ ...home, content: 'Never open the red valve.', grade: 'authoritative' }), old = await memory.remember({ ...home, content: 'Mei keeps bees.' })
   for (let i = 0; i < 60; i++) {
     const { id } = await memory.remember({ ...home, content: `The gate shuts at ${i}.`, grade: 'authoritative' }), said = await memory.remember({ ...home, content: `Mei was away, day ${i}.` })
     for (const one of [id, said.id]) await memory.end(one, { taskKey: 'me', reason: 'That is over.' })
   }
   assert.ok(ids((await memory.recall({ taskKey: 'me', query: 'something else' })).items).includes(rule.id))
   assert.deepEqual(ids((await memory.recall({ taskKey: 'me', query: 'Mei', channels: ['subjects'] })).items).filter((id) => id !== rule.id), [old.id])
+  // zero entries per subject turns the channel off
+  const none = memoryOf(t, { annotate, channels: [subjects({ each: 0 })] })
+  await none.remember({ ...home, content: 'Mei keeps bees.' })
+  assert.deepEqual((await none.recall({ taskKey: 'me', query: 'Mei' })).items, [])
 })
 
 test('what was derived from something derived is told by no way of reading once the words at the bottom hold no longer', async (t) => {
