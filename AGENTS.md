@@ -19,7 +19,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 ## What follows from that
 
 - The .NET library's behaviour is the design. It was gone through by the list of its public API (`tests/Lyntai.Tests/Api/Baselines/Lyntai.Core.txt` there), parameter by parameter, for a name that is there says nothing of what it takes. Nothing is left out for being written in Node, or because no use for it comes to mind: what is not here
-  is named in the README, and to whoever asked for the work, with what cannot be done without it.
+  is listed in `docs/migration.md` and reported to whoever asked for the work, with what cannot be done without it.
 - The writing is Node's: functions, options and plain data where the library has containers, builders and an interface for each policy.
 - **Every part of the core can be exchanged without a change to it.** `src/policies/` has one file for each: what the part is, and those that come with the package.
   `src/memory.ts` knows these by what they are alone, never by which one it has. A rule that is a matter of taste belongs there, as a default with its reason beside it. An option that the .NET
@@ -58,5 +58,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - No runtime dependencies. A model is a function the application passes in.
 - `npm test` checks the types and runs the tests from source; Node strips the types, so only erasable syntax. `npm run build` writes `dist/`.
 - Tests say what the memory does. Files they need go under `.tmp/`, which git ignores, never the system's temporary folder.
-- The README is the only documentation, and `test/readme.test.ts` runs every example in it.
+- Keep `README.md` short. Explain who the package helps, give one runnable start, and link to the guides in `docs/`. Ship both in the npm package. Use relative links that work in a checkout and in `node_modules`.
+- Put task guides, API reference, migration notes and measurements in `docs/`. Write plain technical English in the guides and public JSDoc. Lead with the action, use the exact API names, and give defaults, return values, costs and limits. Identify the implementation measured, the models, sample size, token costs and negative results.
+- Write standalone examples in fenced `js` blocks. `test/readme.test.ts` must run every example in the README and under `docs/` and check the results. Keep each example independent of the others.
 - The repository is public: no machine paths, names of private projects or accounts, in files or in commit messages.

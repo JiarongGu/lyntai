@@ -1,34 +1,33 @@
-// What counts as time passing. The memory stands at a position that moves on as it is written to, and the age of an entry, or of a tie, is how far it
-// has moved since that was last used. What moves it, and how far, is said here.
+// Age measures how far memory has advanced since an entry or tie was last used.
 
 export interface Tick {
-  /** How far a write moves the memory on: how much it crowds what was there before. */
+  /** Age units added by this write. */
   advance: number
-  /** How firmly the entry is held beside an ordinary one: 1, or less for what is taken in in a rush. */
+  /** Multiplier for initial stability. Use 1 for an ordinary write. */
   firmness: number
 }
 
 export interface Aging {
-  /** What a write does. `last` is when the memory was written to before. */
+  /** Compute the advance and firmness for a write. `last` is the previous write time. */
   tick(write: { content: string }, now: Date, last: Date | undefined): Tick
-  /** How far the memory moves on between the last write and now, though nobody writes. Not at all when left out. */
+  /** Age units since the last write. Defaults to 0 while idle. */
   idle?(last: Date, now: Date): number
 }
 
-/** Every write counts the same: what is seldom used in a quiet memory is long remembered. */
+/** Advance one age unit per write. */
 export const perWrite = (): Aging => ({ tick: () => ({ advance: 1, firmness: 1 }) })
 
-/** A long text crowds more than a note: so many characters count as one write. */
+/** Advance one age unit per 200 characters by default. */
 export const perLength = (characters = 200): Aging => ({ tick: ({ content }) => ({ advance: content.length / characters, firmness: 1 }) })
 
 const days = (from: Date, to: Date): number => Math.max(0, to.getTime() - from.getTime()) / 86_400_000
 
-/** A day is a day, also where nobody writes. For a memory in which "untouched for three months" means something. */
+/** Measure age in elapsed days, including idle time. */
 export const byCalendar = (): Aging => ({ tick: (_, now, last) => ({ advance: last ? days(last, now) : 0, firmness: 1 }), idle: days })
 
 /**
- * Of writes that follow within `window` milliseconds of each other each counts for less, and is held less firmly: reading in a document neither buries
- * what was known before it, nor stays as long as a note written by itself. It remembers the last write, so give each memory one of its own.
+ * Discount rapid writes to avoid aging the whole memory during a bulk load. Defaults to `perWrite()` over a
+ * rolling 5,000 ms window. Create a separate instance per memory.
  */
 export function inBursts(aging: Aging = perWrite(), window = 5000): Aging {
   let at = -Infinity, writes = 0
@@ -43,7 +42,7 @@ export function inBursts(aging: Aging = perWrite(), window = 5000): Aging {
   }
 }
 
-/** Several at once: what each of them moves is added up. */
+/** Add the advances and multiply the firmness values of multiple aging policies. */
 export const together = (...all: Aging[]): Aging => ({
   tick(write, now, last) {
     const ticks = all.map((aging) => aging.tick(write, now, last))

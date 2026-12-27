@@ -1,4 +1,4 @@
-// The ways in which a recall finds entries. Each looks in its own way and puts what it finds in an order of its own; `ranking` makes one order of all of these.
+// Search channels produce candidates. A ranking combines their signals.
 
 import { identifiersIn, occurrencesOf } from '../matching.ts'
 import { pairsIn } from '../search-terms.ts'
@@ -6,28 +6,28 @@ import type { Among, MemoryStore } from '../store.ts'
 import { names } from './annotation.ts'
 
 export interface Channel {
-  /** By which a lens chooses among the channels, and a ranking tells them apart. */
+  /** Unique channel name used in queries, lenses and ranking diagnostics. */
   name: string
-  /** The entries it finds, the best first, `limit` of them at most. It is asked again for more where many of these are not to be told. */
+  /** Return matching IDs in order, up to `limit`. Recall can retry with a wider window after filtering. */
   find(asked: Asked): Found[]
-  /** The most it is to bring, where that is less than a recall would take. */
+  /** Cap this channel's initial candidate window. */
   most?: number
-  /** What it finds comes before all else, whatever the ranking makes of the rest: for what is sure to be meant. */
+  /** Promote this channel's ranked matches ahead of the rest. */
   leads?: boolean
-  /** It goes by what the embedder makes of the question, which is asked for that only where a channel wants it. */
+  /** Request an embedding of the query before search. */
   embeds?: boolean
-  /** Asked before the memory is read, for what cannot be had at once: `find` is given the answer as `prepared`. */
+  /** Run asynchronous preparation before the read. The result is available as `prepared`. */
   prepare?(query: string): Promise<unknown>
 }
 
 export interface Asked {
-  /** What was asked. Missing where nothing was, and then a channel that goes by a question has nothing to say. */
+  /** Trimmed search text. Absent for a blank or missing query. */
   query?: string
-  /** What the embedder made of it, and by which model. */
+  /** Query vector from the configured embedder, when available. */
   vector?: Float32Array
   model?: string
   among: Among
-  /** `Infinity` for all it finds: where it has to be told which of a few answers best, however far down they are. */
+  /** Maximum candidates requested. Support `Infinity` for unrestricted comparisons. */
   limit: number
   prepared?: unknown
   store: MemoryStore
@@ -35,7 +35,7 @@ export interface Asked {
 
 export interface Found {
   id: number
-  /** The higher the better, among what this channel found. Left out where it has no opinion of how well an entry answers. */
+  /** Higher values indicate better matches within this channel. Omit if the channel has no ranking signal. */
   relevance?: number
 }
 
@@ -45,7 +45,7 @@ export interface Found {
  */
 const leastShare = 0.25
 
-/** By the words of the question, those of three characters and more and all of a script without spaces. Without a question, what was used last. */
+/** Search words and overlapping character pairs. Without a query, select recent activity. */
 export const words = (): Channel => ({
   name: 'words',
   find({ query, among, limit, store }) {
@@ -55,7 +55,10 @@ export const words = (): Channel => ({
   },
 })
 
-/** By meaning, where there is an embedder: the nearest there are. Something is always nearest, so few of them are taken. */
+/**
+ * Find the nearest vectors for the configured model. Defaults to 20 candidates. Even a weak match can be the
+ * nearest.
+ */
 export const meaning = ({ most = 20 } = {}): Channel => ({
   name: 'meaning',
   most,
@@ -64,7 +67,10 @@ export const meaning = ({ most = 20 } = {}): Channel => ({
     (vector && model !== undefined ? store.nearest(vector, model, among, limit) : []).map(({ id, score }) => ({ id, relevance: Math.min(Math.max(score, 0), 1) })),
 })
 
-/** By what an entry is about, where the question says the name of that: the latest of each. That it is about the same says nothing of how well it answers. */
+/**
+ * Match subject names in the query. Scan up to 256 names and take 5 recent entries per matching subject by
+ * default.
+ */
 export const subjects = ({ each = 5, among: many = 256 } = {}): Channel => ({
   name: 'subjects',
   find({ query, among, limit, store }) {
@@ -74,8 +80,8 @@ export const subjects = ({ each = 5, among: many = 256 } = {}): Channel => ({
 })
 
 /**
- * By an identifier the question names, such as D123, ABC1d or README.md, where an entry holds it whole and in the same case: the one that is about it first, then
- * those that mention it. For an archive that is asked for by such names. Not among the usual ones, for it looks once for each.
+ * Search whole, case-sensitive identifiers such as D123 or README.md. Defaults to `most: 8`, `probe: 200` and
+ * `leads: true`. Each identifier adds a search.
  */
 export const identifiers = ({ most = 8, probe = 200, leads = true } = {}): Channel => ({
   name: 'identifiers',
@@ -92,5 +98,5 @@ export const identifiers = ({ most = 8, probe = 200, leads = true } = {}): Chann
   },
 })
 
-/** What a memory finds by when it is told nothing else. */
+/** Create the default word, meaning and subject channels. */
 export const usualChannels = (): Channel[] => [words(), meaning(), subjects()]

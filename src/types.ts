@@ -1,173 +1,186 @@
-// What an application writes and reads. What it can put in the place of a part of the memory is in `policies/`.
+// Public write, query and result types. Configurable policies live in policies/.
 
-/** `associative` competes and fades; `authoritative` never fades, and is always returned whole. */
+/**
+ * Associative entries can fade. Authoritative entries never fade and always include their full text when
+ * returned.
+ */
 export type Grade = 'associative' | 'authoritative'
 
+/** Input for `remember`. Supply at least `taskKey`, `scope` and `content`. */
 export interface MemoryWrite {
-  /** Whose memory this is. Nothing is ever read, linked or superseded across two of them. */
+  /** The task that owns this entry. Links and replacements stay within the task. */
   taskKey: string
-  /** A division inside the task, such as a topic or a conversation. */
+  /** A group within the task, such as a conversation or topic. */
   scope: string
   /**
-   * The words. The same words in the same scope are one entry, and writing them again refreshes it. Once it has ended, or when
-   * the write speaks of another time than it held, they are a new entry, which holds from now unless it says otherwise.
+   * Original, nonblank text. Repeating the same entry during an overlapping validity period refreshes it. A new
+   * period can create a new ID.
    */
   content: string
   /**
-   * Which happening these words are, such as the id of a message. Words with one stand beside the same words without it. Words with
-   * `by`, `at` or `story` are a happening without it: said by another, at another time or in another story they are another entry.
+   * Stable event ID, such as a message ID. Without one, `by`, `at` or `story` triggers an event identity that also
+   * includes `source`.
    */
   occurrence?: string
-  /** What sort of entry it is, in a word of your own: `promise`, `feeling`, `recipe`. The same words of another kind are another entry. */
+  /** Application-defined category such as `'promise'`. Identical text in a different kind gets its own ID. */
   kind?: string
-  /** Who said it. */
+  /** Speaker or author. */
   by?: string
-  /** When it was said or happened. */
+  /** When the event happened. Use `validFrom` to set when a fact became true. */
   at?: Date
-  /** Where the words can be read again: a file, a conversation, the id of a message. A line in it, or a page, is yours to keep in `metadata`. */
+  /** Reference to the original message, file or document. Store line or page numbers in `metadata`. */
   source?: string
-  /** The name of the one thing going on that it belongs to. */
+  /** Story name for chronological retrieval with `retrace`. */
   story?: string
-  /** What you want to say beside the words, such as how it seemed to you. Told with them, and never searched. */
+  /** Comment returned with the entry. Search ignores this field. */
   note?: string
-  /** The entries it came from: what was said, for a summary; what caused it, for a feeling. */
+  /** Source entry IDs. Use these for evidence, context or the event that prompted a reaction. */
   from?: number[]
   /**
-   * It is made out of the entries it is `from`, by a model, say, and is nobody's word. So it is told only for as long as all of these hold and are
-   * said as they were then, it comes before them where both are found, or `lookup` tells them in its place, and it goes when one of them is forgotten.
+   * Mark generated content. Requires `from`. Current recall hides stale derivations. Forgetting a source deletes
+   * dependent entries. Lookup normally returns the originals.
    */
   derived?: true
-  /** Other wordings it is found by, such as how somebody may ask for it. Replaced whole when given again. */
+  /** Additional search phrases. Replaces the list. Pass `[]` to clear it. */
   foundBy?: string[]
-  /** Something to look at again later, in a text of your own that the memory never reads. `due` finds what has one, and `confirm` says that you looked. */
+  /** Review instruction for your application. Use `due` to list entries and `confirm` to record a review. */
   recheck?: string
-  /** What a recall shows of the entry. The start of the content when left out. */
+  /** Display text. Defaults to a short opening excerpt or the full content for a new authoritative entry. */
   headline?: string
-  /** `associative` when left out. */
+  /** Retention and display policy. Defaults to `'associative'` unless an enabled annotator grades a new entry. */
   grade?: Grade
-  /** Yours to read back, whatever else you know of it. Replaced whole when given again, and taken away by `{}`. */
+  /** Application data. Replaces all prior application metadata. Pass `{}` to clear it. */
   metadata?: Record<string, string>
   /**
-   * What is said of it only where these words are new. Where they are held already, what was said of them stays. For whoever puts the same on all that it writes, such as a tool that a model calls: said once more,
-   * nothing that you had noted of an entry is written over, and one that must not be forgotten stays one.
+   * Defaults applied only on insertion. Explicit top-level values take precedence. Use this to avoid overwriting
+   * prior annotations on a repeat write.
    */
   ifNew?: Pick<MemoryWrite, 'grade' | 'metadata' | 'headline' | 'note' | 'recheck'>
-  /** When it began to hold in the world, which need not be when it was written. What replaces another holds from `at`, else from now. */
+  /** First valid instant, inclusive. A new replacement normally starts at a usable event time or the current time. */
   validFrom?: Date
-  /** When it stopped holding. */
+  /** First invalid instant, exclusive. */
   validTo?: Date
-  /** The entries this one replaces. They end where it starts, and stay readable as history. */
+  /** IDs this entry replaces. Predecessors remain readable with `validity: 'history'`. */
   supersedes?: number[]
   /**
-   * Why it replaces them, where somebody said so. It is told with them, to whoever finds this one, in `earlier`; and never searched. Left out when they are replaced once more by it, what was
-   * said before stays.
+   * Why this entry replaces those in `supersedes`. Readers see it in `earlier`. Search ignores it. Omission
+   * preserves an existing reason.
    */
   reason?: string
-  /** What this entry has to do with others, as the writer knows it. */
+  /** Explicit links to entries in this task. Links don't end entries. */
   links?: MemoryLink[]
 }
 
-/** What can be said of an entry later, by its id and without its words. What is stated replaces what was, and the rest stays. */
+/** Fields that `amend` can change by ID. Only `taskKey` is required. Omitted fields stay unchanged. */
 export type Amendment = Pick<MemoryWrite, 'taskKey' | 'by' | 'at' | 'source' | 'story' | 'note' | 'foundBy' | 'headline' | 'grade' | 'metadata'>
 
+/** An explicit relationship to another entry in the same task. */
 export interface MemoryLink {
   to: number
-  /** Reads from the entry to its target, such as `reminds-of`, `disputes` or `amends`. It ends neither of them. */
+  /** Relationship from this entry to the target, for example `'disputes'` or `'amends'`. */
   kind: string
+  /** Create a reverse link too. Defaults to false. */
   symmetric?: boolean
-  /** A program saw it, such as a dream, and it is nobody's word. Once somebody states the same tie it is theirs, with what they say of it and no longer what the program did. */
+  /** Mark an inferred link. A later explicit link of the same kind takes precedence. */
   derived?: true
-  /** What the two have to do with one another, in words. */
+  /** Optional explanation shown with the link. */
   note?: string
 }
 
-/** What the writer of another entry said that one has to do with this. It is the word of that writer, and no finding. */
+/** A one-way incoming link from another result. */
 export interface MemoryLinkedBy {
   from: number
   kind: string
   note?: string
 }
 
+/** Entry ID and results of optional post-commit model work. */
 export interface WriteResult {
   id: number
-  /** Whether it can be found by meaning. False without an `embedder`, or when it failed: `reindex` makes up for it. */
+  /** Whether this write stored a vector for the entry. Run `reindex` with an embedder to fill gaps. */
   embedded: boolean
-  /** Whether it was said what the entry is about, be it nothing. False without `annotate`, or when that failed: writing it again asks again. */
+  /** Whether this write saved an annotation, even one with no subjects. Repeat the write to retry. */
   annotated: boolean
 }
 
 /**
- * What a recall tells where it finds an entry that was `derived` from others: the entry `itself`; or its `sources` in its place, the words it was made of in the end; or `nothing`: then it comes
- * to nothing by what was derived either, be it an entry or a tie, and a walk goes along none of these. It stands for its sources itself where none of them can be told here: they are gone, in another scope, or of a kind that is kept apart or was not asked for. One
- * that `where` hides is there all the same, and is not told in other words.
+ * `'itself'` returns derived matches. `'sources'` substitutes their originals when available in this scope and
+ * kind. Hidden originals suppress the derived text. `'nothing'` excludes derived matches and traversal paths.
  */
 export type DerivedAs = 'itself' | 'sources' | 'nothing'
 
-/** `current` reads what holds now, a date what held then, `history` everything. */
+/** Select entries valid now, valid at a given instant or from the entire history. */
 export type Reading = 'current' | 'history' | Date
 
-/** How much of an entry to return beside its headline: nothing, the passage that matched, or all of it. */
+/** Return headlines, matching passages when available, or full content. */
 export type Detail = 'headline' | 'matching' | 'full'
 
-/** Which entries you want to see: one it is not true of is not told. It bars no way: what lies behind such a one, by a tie, is still reached. */
+/** Synchronous display filter. Traversal can still pass through a hidden entry. */
 export type Where = (entry: MemoryEntry) => boolean
 
+/** Search options for `recall` and the initial step of `walk`. */
 export interface MemoryQuery {
   taskKey: string
-  /**
-   * Where to look: every scope of the task when left out. What is found may be tied to an entry of another scope, which then
-   * comes as well; only `lens: 'lookup'` stays inside.
-   */
+  /** Limit initial matches to one scope. Defaults to the entire task. Following ties can cross scopes. */
   scope?: string
-  /** What was used or written last when left out. */
+  /** Search terms. Omit or leave blank to start from recent activity. */
   query?: string
-  /** These entries alone, also where they are kept `apart`. Read as `lookup` does, unless you name a lens. */
+  /** Restrict results to one kind, including isolated entries. Defaults the lens to `'lookup'`. */
   kind?: string
   where?: Where
-  /** `sizes.page` when left out, which is 10. `Infinity` for all there are. */
+  /** Maximum page size. Defaults to `sizes.page` (10). `Infinity` removes the page limit. */
   limit?: number
-  /** `headline` when left out: a recall is a cheap index, and `expand` opens an entry. */
+  /** Text to include. Defaults to `'headline'`. Open a result with `expand` to read it in full. */
   detail?: Detail
-  /** The longest passage `matching` returns: `sizes.passage` when left out, which is 400 characters. */
+  /** Maximum matching passage length. Defaults to `sizes.passage` (400 characters). */
   passageLength?: number
-  /** Leaves out what does not fit in so many characters, though never the first entry or an authoritative one. */
+  /**
+   * Skip results that exceed this text budget. The first and all authoritative results can exceed it. Unlimited by
+   * default.
+   */
   charBudget?: number
-  /** `current` when left out. */
+  /** Defaults to `'current'`. Supply a Date for a historical snapshot or `'history'` for all periods. */
   validity?: Reading
   /**
-   * How the memory is read. `lookup` finds and changes nothing, and hands out what was said in the place of what was `derived` from it. `wander` finds, then `expand` and `walk` follow every tie from there. Without a
-   * lens a recall also brings what is tied to what it found, and what it returns is remembered better for having been used. Or one of your own.
+   * `'lookup'` ranks matches without learning. `'wander'` starts a walk from a few matches. With no lens or kind,
+   * recall also follows ties and learns from results.
    */
   lens?: string
-  /** Finds by these channels alone, by their names, such as `['words']`: then no model is asked for what the question means. */
+  /** Names of configured search channels. Overrides the lens filter. `['words']` skips query embedding. */
   channels?: string[]
-  /** One of the `rankings` you gave to `openMemory`, by its name, for this recall alone. */
+  /** Name from `MemoryOptions.rankings`. Overrides the lens and memory rankings for this call. */
   ranking?: string
-  /** What to tell where something `derived` is found, for this recall alone. `sources` for `lookup` when left out, else `itself`. */
+  /**
+   * Override how this recall handles generated entries. Defaults to `'sources'` for lookup and `'itself'` for
+   * ordinary recall.
+   */
   derived?: DerivedAs
-  /** Tells in `candidates` what else was found, and why it is not among the items; and how near in meaning each of them is. */
+  /** Include candidate ranks, measures and outcomes. Defaults to false. */
   explain?: boolean
 }
 
+/** Options for opening a single entry and following its ties. */
 export interface ExpandOptions {
-  /** How many ties away to go: 1 when left out, and `sizes.hops` at most, which is 2. */
+  /** Distance to follow ties. Defaults to 1. The lens or `sizes.hops` (2) caps normal traversal. */
   hops?: number
+  /** Neighbor detail. Defaults to `'headline'`. The target always includes full content. */
   detail?: 'headline' | 'full'
+  /** Defaults to `sizes.expand` (unlimited). */
   charBudget?: number
   validity?: Reading
   where?: Where
   lens?: string
-  /** Follow these kinds of tie only. */
+  /** Follow only the listed tie kinds. */
   kinds?: string[]
-  /** Find nothing when the entry belongs to another task. */
+  /** Return an empty page if the ID belongs to another task. */
   taskKey?: string
-  /** False where a program opens it by itself, and nobody chose it: then it is not remembered better for that. */
+  /** Set false for automatic opens to prevent learning. Defaults to true. */
   chosen?: boolean
-  /** The way that led you to it, the item's `reach`: with `learning.walked` the last tie of it weighs more for that. */
+  /** Pass the result's `reach` to strengthen the last tie when `learning.walked` is enabled. */
   via?: Reach
 }
 
-/** What is known of an entry, however it was found. */
+/** Full stored entry passed to filters and available through `Changes.entry`. */
 export interface MemoryEntry {
   id: number
   taskKey: string
@@ -178,9 +191,9 @@ export interface MemoryEntry {
   kind?: string
   metadata?: Record<string, string>
   occurrence?: string
-  /** When it was first written here, which need not be when it was said. */
+  /** Time of first insertion, independent of the event time. */
   written: Date
-  /** The days it was said, or showed in the entries it came from, such as `2026-03-02`: on how many it came up, and since when. */
+  /** Local dates in `YYYY-MM-DD` format from events and their sources, sorted and deduplicated. */
   days: string[]
   by?: string
   at?: Date
@@ -188,197 +201,211 @@ export interface MemoryEntry {
   story?: string
   note?: string
   derived?: true
-  /** It is of a kind that a recall tells only when it is asked for that kind. */
+  /** Isolated kind. Normal recall skips it unless the query names this kind. */
   apart?: true
   recheck?: string
-  /** When you last looked at it, by `confirm`. */
+  /** Last review time recorded by `confirm`. */
   confirmed?: Date
   validity?: Validity
-  /** Goes up when the entry itself changes, never because it was read or said again. */
+  /** Version for conditional writes. Compare it inside `change` after waiting. Reads alone don't advance it. */
   revision: number
 }
 
-/** When a fact held. An entry whose writer stated none of this has no validity, and always holds. */
+/** Validity interval and replacement history. Missing bounds are open. */
 export interface Validity {
+  /** First valid instant, inclusive. */
   from?: Date
-  /** The first instant it no longer held. */
+  /** First instant when this entry is no longer valid. */
   end?: Date
   supersededBy?: number
-  /** Why it was ended or replaced, where somebody said so. */
+  /** Reason recorded on the ended or replaced entry, if supplied. */
   endedReason?: string
 }
 
-/** The way that led to an entry nothing in the query named: from another that was found, or from the derived one in whose place it stands. */
+/** Path to a result reached by following ties or substituting an original. */
 export interface Reach {
+  /** Number of ties from the starting entry. */
   steps: number
-  /** The entry the way began at. */
+  /** Starting entry ID. */
   origin: number
-  /** The entry before this one, and the tie between them. */
+  /** Previous entry ID on the path. */
   from: number
   kind: string
   weight: number
-  /** What was said of that tie. */
+  /** Explanation attached to the last tie, if any. */
   note?: string
 }
 
 export interface Passage {
   text: string
-  /** Where it begins in the content, and how long the whole content is. */
+  /** Zero-based offset in the full content. */
   start: number
+  /** Full text length in UTF-16 code units. */
   contentLength: number
 }
 
+/** A result with display text, match signals, history and references. */
 export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
-  /** There when asked for with `detail: 'full'`, when authoritative, and on the entry an `expand` opened. */
+  /** Full text for `detail: 'full'`, authoritative items and the entry opened by `expand`. */
   content?: string
-  /** What matched, with `detail: 'matching'`. Missing when the words of the query are not in the content. */
+  /** Matching excerpt for `detail: 'matching'`. A match outside the content can have no passage. */
   passage?: Passage
-  /** 0 to 1: how much of the query's words the entry holds, a rare word counting for more. It says nothing of meaning. */
+  /** Weighted coverage of query words from 0 to 1. Rare words count more. This excludes semantic similarity. */
   score?: number
-  /** 0 to 1, by place among what the words matched, or by nearness in meaning. 0 for what a tie or a subject brought; that of the derived entry for a source that stands in its place. */
+  /**
+   * Match signal from a channel. Results reached only by ties or subjects start at 0. Substituted originals can
+   * inherit a derived match's value.
+   */
   relevance: number
-  /** 0 to 1: how well it is still remembered. */
+  /** Current retention, from 0 to 1. Authoritative entries have 1. */
   retrievability: number
-  /** How many ties it has. */
+  /** Number of ties. */
   degree: number
-  /** The entries it came from, and which of them ended or are said otherwise since: it may be worth another look then. */
+  /** Direct source IDs. */
   from?: number[]
+  /** Source IDs whose validity, attribution, day, story or note changed. */
   changed?: number[]
-  /** What it took the place of, and what that had, the latest first. */
+  /** Replaced entries, starting with direct predecessors. SQLite follows up to 100 levels. */
   earlier?: Earlier[]
-  /** The other wordings it is found by. There where the item has its content. */
+  /** Additional search phrases, included with full text when present. */
   foundBy?: string[]
-  /** What a writer said this entry has to do with others of the same answer. */
+  /** Outgoing links to other items on the page. */
   links?: MemoryLink[]
-  /** And what the writers of these said that theirs have to do with this one, such as that one `disputes` it. A tie that was stated both ways is among the `links`. */
+  /** Incoming links from other results. Reciprocal links appear in `links`. */
   linkedBy?: MemoryLinkedBy[]
   reach?: Reach
 }
 
-/** An entry that another took the place of. */
+/** One earlier version of a result. */
 export interface Earlier {
   id: number
   headline: string
-  /** There where the item itself has its content. */
+  /** Earlier text, included when the result itself has full content. */
   content?: string
-  /** When it was said, or written where nobody says, and when it stopped holding. */
+  /** Event time, falling back to the first write time. */
   at: Date
   end: Date
-  /** Why it gave way, as whoever replaced or ended it put it. Missing where nobody said. */
+  /** Why this version ended. Absent if no reason was recorded. */
   reason?: string
 }
 
+/** A result page. Only `recall` provides search diagnostics. */
 export interface MemoryRecall {
   items: MemoryItem[]
   /**
-   * Of a recall, by which channels it was looked for. One that is missing was not asked, failed, or had nothing to go by: without `meaning` nobody looked for the meaning of the question, and that
-   * nothing was found by it says nothing.
+   * Active channels for a recall. A missing `meaning` channel indicates that semantic search was unavailable or
+   * skipped.
    */
   channels?: string[]
-  /** With `verify`, whether any of what was found answers. Missing where nobody judged that. */
+  /** Whether the judge selected any candidates. Absent without a verdict. */
   answered?: boolean
-  /** With `explain`, all that was found, in the order it was put in. */
+  /** Diagnostics for the candidate pool when `explain` is true. */
   candidates?: RecallCandidate[]
 }
 
 export interface RecallCandidate {
   id: number
   headline: string
-  /** Its place in each channel that has an opinion of it. */
+  /** Rank within each channel that ordered this result, starting at 1. */
   places: Record<string, number>
-  /** What each of these made of it in a measure of its own, 0 to 1. Of `meaning` that is how near it is: where that is low for all of them, nothing close is known. How low is low, your embedder says. */
+  /** Channel-specific values. `meaning` is similarity from 0 to 1. Calibrate cutoffs with your embedder. */
   measures: Record<string, number>
   hop: number
   /**
-   * `cut` by the limit, and `budget` by the characters; `unanswering` where whoever looked at it did not name it, and only what is named is told; `sources` where what it was made of stands in its
-   * place; `outside` what does not hold in this reading; `dropped` by the ranking. What `where` hides is not named at all, nor what was derived from that where its sources would stand in its place.
+   * `cut` missed the page limit. `budget` exceeded the text budget. `unanswering` failed verification in only mode.
+   * `sources` indicates substitution. `outside` covers ineligible entries. `dropped` means the ranking omitted it.
    */
   outcome: 'returned' | 'cut' | 'budget' | 'unanswering' | 'sources' | 'outside' | 'dropped'
-  /** With `verify`, whether it was said to answer. Missing where nobody was shown it. */
+  /** Whether the judge selected this candidate. Absent if the judge didn't evaluate it. */
   verified?: boolean
 }
 
 export interface WalkOptions {
-  /** How many of what the last step found to open next: 3 when left out. */
+  /** Number of new items to open per step. Defaults to 3. */
   seedsPerStep?: number
-  /** How many ties away each of them is opened: 1 when left out. */
+  /** Expansion distance per item. Defaults to 1. */
   hops?: number
-  /** The most entries to hold: twice what the recall returned when left out. */
+  /** Maximum distinct items. Defaults to twice the initial result count. */
   maxItems?: number
-  /** Chooses what to open next in place of the first few found. What you choose is remembered better for it. */
+  /**
+   * Choose the next items to open. Explicit choices can refresh entries. Defaults to automatic expansion of the
+   * first new items.
+   */
   choose?: (step: WalkStep) => Iterable<MemoryItem>
 }
 
 export interface WalkStep {
-  /** 1 is the recall itself. */
+  /** Step number starting at 1 for the initial recall. */
   number: number
-  /** All that is held so far, and what this step added. */
+  /** All items collected so far. */
   items: MemoryItem[]
+  /** Items added in this step. */
   newItems: MemoryItem[]
-  /** How many entries held as headlines this step opened. */
+  /** Count of headlines upgraded to full content in this step. */
   opened: number
 }
 
-/** Which entries `entries` goes through. All that is stated has to be so. */
+/** Exact filters for `entries`. All supplied conditions must match. */
 export interface EntriesQuery {
   taskKey: string
   ids?: number[]
   scope?: string
-  /** In these very words: whether you have told it already. */
+  /** Match the original text exactly. */
   content?: string
   kind?: string
-  /** The happening its writer named: whether it is held already, ended or not. */
+  /** Match the stored event ID, including on ended entries. */
   occurrence?: string
   story?: string
   source?: string
-  /** Under each of these keys the value given. */
+  /** Require every supplied key and value to match. */
   metadata?: Record<string, string>
   where?: Where
-  /** `history` when left out. */
+  /** Defaults to `'history'`, including ended and future entries. */
   validity?: Reading
 }
 
 export interface AroundOptions {
-  /** How many before it and how many after it: 3 when left out. */
+  /** Number of visible entries before the target. Defaults to 3. */
   before?: number
+  /** Number of visible entries after the target. Defaults to 3. */
   after?: number
-  /** Shows only the entries of which this is true, and counts no others. */
+  /** Only visible entries count toward the requested context. */
   where?: Where
-  /** Find nothing when the entry belongs to another task. */
+  /** Return an empty array if the target belongs to another task. */
   taskKey?: string
 }
 
 export interface DueQuery {
   taskKey: string
   scope?: string
-  /** What was looked at since then is left out. All that has a `recheck` when left out. */
+  /** Skip entries confirmed at or after this date. Omit to include all review times. */
   since?: Date
   where?: Where
-  /** The most to tell: all when left out. */
+  /** Maximum items to return. Defaults to all. */
   limit?: number
 }
 
-/** A tie as somebody stated it, or the memory made it. */
+/** A directed connection between entries, explicit or automatic. */
 export interface MemoryTie {
   from: number
   to: number
   kind: string
   weight: number
   note?: string
-  /** Nobody has stated it, but a program saw it. */
+  /** True for a generated tie that no writer has claimed. */
   derived?: true
 }
 
 export interface MemorySource {
   scope: string
-  /** Missing for the entries that name none. */
+  /** Source reference, absent for entries without one. */
   source?: string
   entries: number
-  /** When the latest of them was said, or written where it does not say. */
+  /** Latest event time in this group, falling back to insertion time. */
   latest: Date
 }
 
-/** An entry a write may be a new version of, for the writer to confirm. */
+/** A possible predecessor for the proposed write. Inspect it before replacing anything. */
 export interface UpdateCandidate {
   item: MemoryItem
   byWords: boolean
@@ -388,32 +415,39 @@ export interface UpdateCandidate {
 export interface MemoryCounts {
   entries: number
   authoritative: number
-  /** Faded so far that `prune` is about them. */
+  /** Number below the retention threshold. Some are protected from pruning. */
   faded: number
   links: number
   subjects: number
 }
 
+/** Vector provider used for semantic search and similarity links. */
 export interface Embedder {
-  /**
-   * The name of the model. Vectors of two models cannot be compared, so change it whenever the model changes; then `reindex`
-   * embeds again what is stored.
-   */
+  /** Vector model identifier. Change this when the vector space changes, then run `reindex`. */
   model: string
-  /** Turns each text into a vector. Some models take what is stored and what is asked differently. */
+  /**
+   * Return one finite, nonempty vector per text in input order. The role distinguishes stored documents from
+   * queries.
+   */
   embed: (texts: string[], role: 'document' | 'query') => Promise<ArrayLike<number>[]>
 }
 
-/** Has a language model answer, in words. */
+/** Send both messages to your model and return its reply as a string. */
 export type Ask = (prompt: { system: string; user: string }) => Promise<string>
 
-/** Something that a language model can be given to call: plain data and a function, for whatever runs your model. */
+/**
+ * Provider-independent tool definition and local handler. Only send the name, description and schema to the
+ * model.
+ */
 export interface Tool {
   name: string
-  /** What the model is told of it. */
+  /** Instructions for the model. */
   description: string
-  /** What it takes, as a JSON schema. */
+  /** JSON Schema for the arguments object. */
   parameters: { type: 'object'; properties: Record<string, unknown>; required?: string[] }
-  /** Takes what the model gave, as an object or as the text of one, and gives the text the model is told. What cannot be done is said there, as an `error` it can act on. */
+  /**
+   * Accept an object or its JSON text. Return text for the model. Invalid arguments typically produce JSON with an
+   * `error` field.
+   */
   run(given: unknown): Promise<string>
 }

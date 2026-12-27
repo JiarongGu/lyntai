@@ -1,7 +1,4 @@
-// Tools for a language model that goes through a memory by itself, over the memory and from outside of it. They are plain data and a function each: it is for the program that runs your model to hand them to it.
-//
-// Whose memory it is, and what is noted of each write, is for the application to say and never for the model. And what a model says is wrong is no more than a proposal: it writes what it heard, and
-// somebody else decides whether that takes the place of anything. Where nobody is there to decide, nothing is ended.
+// The application owns the task, write attribution and approval decisions. The model supplies arguments.
 
 import { dayOf, whenOf } from './entries.ts'
 import { answered, Given, Mistake } from './given.ts'
@@ -9,56 +6,57 @@ import type { Changes, Memory } from './memory.ts'
 import type { Detail, MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 
 export interface ReadingSettings {
-  /** Whose memory it is. A conversation has one, so make its tools when it begins. */
+  /** Task fixed by the application. Create new tools for each conversation. */
   taskKey: string
-  /** Where to look: all of the task when left out. A tie may still lead out of it. */
+  /** Starting scope for searches. Defaults to all scopes. Opening IDs and following ties can cross scopes. */
   scope?: string
-  /** What the names of the tools begin with: `memory` when left out. Whoever has several memories tells them apart by this, for a wrong memory is worse than none. */
+  /** Tool name prefix. Defaults to `'memory'`. Choose distinct prefixes for multiple memories. */
   prefix?: string
-  /** Which keys of the metadata a model is told. None when left out: they are yours, and may be nothing for a model to read. */
+  /** Metadata keys to expose. Defaults to none. */
   show?: string[]
-  /** Which entries it may be told of. */
+  /** Synchronous display filter. It doesn't restrict traversal. */
   where?: Where
-  /** How much of each find it is told. The `headline` when left out, and it opens what it wants to read. */
+  /** Lookup detail level. Defaults to `'headline'`. */
   detail?: Detail
-  /** Whether it may name another scope than that, to look in or to write to. Not when left out. */
+  /** Allow the model to specify a scope for searches or writes. Defaults to false. */
   scopes?: boolean
 }
 
 export interface WritingSettings extends ReadingSettings {
-  /** Where it writes. */
+  /** Destination scope for writes. */
   scope: string
-  /** What is noted of all it writes, so that one can tell later who said so. Said once more in the same words, an entry keeps what had been noted of it before. */
+  /** Application-supplied attribution and labels. Metadata and note apply only on insertion. */
   stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'kind' | 'note' | 'metadata'>
   /**
-   * Decides whether an entry comes to its end: a person, a rule of yours, or a model that you have measured. True, and it is done, to the entries as they were read; a text says why not, and the model is told that. Nobody when
-   * left out, and then nothing is ended.
+   * Review end and replacement proposals. Only true approves. Return a message to explain a refusal. Without
+   * approval, new entries remain alongside their predecessors.
    */
   approve?: (proposal: Proposal) => boolean | string | Promise<boolean | string>
   /**
-   * Whether it may say since when and until when something held. Not when left out, for of that nobody is asked: said once more in its own words with an end, an entry that holds comes to that end, or holds again, and `approve` hears
-   * nothing of it, be it one that must not be forgotten.
+   * Allow `validFrom` and `validTo` on writes without approval. A repeat can change an authoritative entry's
+   * validity. Defaults to false.
    */
   times?: boolean
-  /** The longest text it may give, 2000 characters when left out, and the most entries it may name at once, 20. */
+  /** Maximum length of each content, headline, reason or evidence string. Defaults to 2,000 characters. */
   longest?: number
+  /** Maximum IDs per list. Defaults to 20. */
   most?: number
-  /** How many entries that hold now, and may be what it wrote is a new version of, it is shown after a write: 10 when left out, and with 0 none. */
+  /** Number of possible predecessors to suggest after a write. Defaults to 10. Set 0 to disable. */
   candidates?: number
-  /** What time it is, for tests. */
+  /** Clock for validating proposed end dates. Defaults to the system clock. */
   now?: () => Date
 }
 
-/** What a model says should come to its end. */
+/** A request to end or replace existing entries. */
 export interface Proposal {
-  /** As they are now. */
+  /** Targets as read for review. */
   entries: MemoryItem[]
   reason: string
-  /** What it says for it. */
+  /** Optional evidence supplied with the proposal. */
   evidence?: string
-  /** What would take their place. It is there already, and holds beside them until somebody approves. */
+  /** Existing successor item, if any. A newly written successor is already stored. */
   by?: MemoryItem
-  /** When they stopped holding, where it said so. */
+  /** Proposed end time, when supplied. */
   at?: Date
 }
 
@@ -80,8 +78,8 @@ function told(item: MemoryItem, { show = [] }: Pick<ReadingSettings, 'show'>, { 
 }
 
 /**
- * Three tools that read: `lookup`, which digs and changes nothing; `wander`, for what the model did not think of looking for; and `open`, which reads one entry whole, with what it is tied to. What it opens is
- * remembered better for that.
+ * Create lookup, wander and open tools for one task. The application dispatches calls by name. Opening an entry
+ * can refresh it.
  */
 export function readingTools(memory: Memory, settings: ReadingSettings): Tool[] {
   const { taskKey, scope, prefix = 'memory', where, detail, scopes = false } = settings
@@ -130,8 +128,8 @@ export function readingTools(memory: Memory, settings: ReadingSettings): Tool[] 
 class OnlyTried extends Error {}
 
 /**
- * Two tools that write: `remember`, and `end`. What a model writes is an ordinary entry, and holds from then on. That it takes the place of another, or that one holds no longer, is proposed to `approve`, and done
- * only to the entry as the model had read it: where that is another by then, it is told so and has to read again.
+ * Create remember and end tools. A valid write commits before approval of any replacement. Ending requires
+ * approval and matching revisions.
  */
 export function writingTools(memory: Memory, settings: WritingSettings): Tool[] {
   const { taskKey, scope, prefix = 'memory', stamp: { metadata, note, ...stated } = {}, approve, scopes = false, times = false, longest = 2000, most = 20, candidates = 10, where, now = () => new Date() } = settings

@@ -1,8 +1,4 @@
-// A task of one memory as text, and into another: a companion that moves into a file where others live already, or a memory that is to be kept somewhere else than in SQLite. It goes by what a
-// `MemoryStore` gives and by nothing else. A whole file is moved by copying it.
-//
-// An entry comes with all that is known of it, and as well remembered as it was: ages are told by how far it lay behind, so it lies as far behind where it comes to, and nothing there ages for it. What is not
-// carried are vectors, for they are made by a model from the words, and `reindex` makes them again.
+// Transfer one task or scope between stores. Preserve history, retention and references across ID changes.
 
 import { overlaps } from './entries.ts'
 import type { Aging } from './policies/aging.ts'
@@ -52,30 +48,36 @@ interface TieLine extends Omit<NewTie, 'position' | 'adds'> { age: number }
 /** What they come from: where that memory stood, and since when, and the highest number that an entry had had there. */
 interface FromLine { at: number; moved?: string; numbered: number }
 
-/** The number an entry has now, of the number it had. Nothing for one that was not carried. */
+/** Map an exported entry ID to its destination ID. Returns `undefined` for a missing reference. */
 export type NumberOf = (id: number) => number | undefined
 
-/** Something built on the memory that names entries by their numbers, in its notes or in what it says of an entry. Where entries got other numbers, it says there the ones they have now. */
+/** Adapter for updating references in task notes and entry fields when IDs change. */
 export interface Renumbering {
-  /** Nothing where this is no note of its own. */
+  /** Return the rewritten JSON string or `undefined` for a note this adapter doesn't own. */
   note?(name: string, value: string, numberOf: NumberOf): string | undefined
   entry?(entry: Node, numberOf: NumberOf): Pick<Stated, 'metadata' | 'recheck'> | undefined
 }
 
+/** Counts, skipped notes and the ID map for a completed task import. */
 export interface Carried {
+  /** New entries inserted. */
   entries: number
-  /** Entries that were there already, in the same words and of the same time: they are left as they were. */
+  /** Matching entries already present and left unchanged. */
   there: number
+  /** New ties inserted. */
   ties: number
-  /** Ties whose other end was not carried, as it is in another scope. */
+  /** Skipped ties with an endpoint outside the import. */
   loose: number
-  /** Notes that were left behind, by their names: one of that name is there, or entries have other numbers now and nobody said what that means for it. */
+  /** Names of notes skipped due to a name conflict or a missing renumbering adapter. */
   left: string[]
-  /** Which number each entry has now, of the one it had. It is the same up to the first that was taken. */
+  /** Map from exported IDs to destination IDs. */
   numbers: Map<number, number>
 }
 
-/** A task as text, or one scope of it, a line for each entry, tie and note. The notes of what is built on the memory are the task's, and do not go with a scope. */
+/**
+ * Export a task as JSON lines containing entries, outgoing ties and task notes. A scope export omits task notes.
+ * Vectors are excluded.
+ */
 export function exportTask(store: MemoryStore, { taskKey, scope }: { taskKey: string; scope?: string }): string[] {
   const line = (record: string, body: object) => JSON.stringify({ v: version, record, ...body })
   return store.reading(() => {
@@ -96,12 +98,9 @@ export function exportTask(store: MemoryStore, { taskKey, scope }: { taskKey: st
 }
 
 /**
- * Takes such a text in, under the task you name, whole or not at all; into one scope where you name one, else each entry into its own. An entry that is there already is left as it is, so the same text twice adds
- * nothing. No memory knows what was forgotten in it: a text that is older than that brings it back.
- *
- * Entries keep their numbers where none there has ever had one as high: in a new file, the first task that comes. Else what names entries by number has to be told: `renumbering` has `dreamNumbers` of `lyntai/dreaming` and
- * `companionNumbers` of `lyntai/companions`, and yours. `numbers` are those of a task that was carried before, where entries of this one name some of that. `aging` is what you give to `openMemory`, where that has time pass
- * though nobody writes, as `byCalendar()` does.
+ * Import JSON lines atomically. Existing matching entries keep their data. Inspect `numbers` for changed IDs and
+ * pass `renumbering` adapters for references. Use `aging` for calendar time. Old exports can restore forgotten
+ * entries.
  */
 export function importTask(store: MemoryStore, lines: Iterable<string>, { taskKey, scope, renumbering = [], numbers: before, aging }: { taskKey: string; scope?: string; renumbering?: Renumbering[]; numbers?: Map<number, number>; aging?: Aging }): Carried {
   if (!taskKey.trim()) throw new TypeError('taskKey is blank')

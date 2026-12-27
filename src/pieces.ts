@@ -1,8 +1,8 @@
 // A long text in parts that can each be an entry of its own. A long entry is found less well, and costs its whole length wherever it is read.
 
 /**
- * The text in pieces of `most` characters at the most, in order: put together again they are the text, and nothing of it is left out or changed. Each ends where a reader would stop: after an empty
- * line, else after a line, a sentence or a word, and only then between two characters. What each is called, and how they are tied, is yours to say, for you know what the text is.
+ * Split text into ordered chunks, preferring paragraph, line, sentence and word boundaries. Joining with an empty
+ * string restores the original. A surrogate pair stays intact even if `most` is 1.
  */
 export function inPieces(text: string, most: number): string[] {
   if (!(most >= 1)) throw new RangeError('a piece has one character at least')

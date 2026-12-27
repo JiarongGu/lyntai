@@ -37,7 +37,7 @@ const copiedInMemory = 100 * 2 ** 20
 const isRefusal = (error: unknown): boolean => (error as { code?: string }).code === 'ERR_SQLITE_ERROR'
 const isReadOnly = (error: unknown): boolean => isRefusal(error) && ((error as { errcode?: number }).errcode ?? 0) % 256 === 8
 
-/** Keeps a memory in a SQLite file, which may be your application's own. Several can share one file, each under the name of its engine, and none sees another's entries. */
+/** Synchronous SQLite storage for one engine in a file. Engines default to `'memory'` and can share a database. */
 export class SqliteStore implements MemoryStore {
   readonly #db: DatabaseSync
   /** Sees to what others have written to a file that lacks something and is opened for reading alone. */
@@ -60,8 +60,8 @@ export class SqliteStore implements MemoryStore {
   }
 
   /**
-   * SQLite overwrites what is deleted, but not the copy that a row leaves on its page when it is moved to another. A file written anew has none. It numbers the rows of a table
-   * without an `INTEGER PRIMARY KEY` anew as well, so it is refused where an application has such a one beside the memory.
+   * Rebuild the database and truncate its write-ahead log. Refuses to renumber application tables without stable
+   * integer primary keys. Returns false if cleanup cannot finish.
    */
   scrub(): boolean {
     const others = "name NOT GLOB 'lyntai_memory_*' AND name NOT GLOB 'sqlite_*'"

@@ -1,8 +1,4 @@
-// What is still unsettled, over a memory and from outside of it: a promise, a question that was left, something to ask after. It comes back by itself when its day has come, until somebody
-// says how it ended.
-//
-// A matter is an entry like any other, whose words say that something is not settled yet. It is open because somebody said so. How strongly it was felt, how often it was found and how old it is
-// neither open one, nor order them, nor settle one: read off the words, that told no better than chance what would be asked after.
+// Explicit reminders for unresolved questions and promises. Only the application decides when to raise or settle them.
 
 import { randomUUID } from 'node:crypto'
 import { oneLine } from './entries.ts'
@@ -14,22 +10,23 @@ import type { MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 const mark = 'open-matter'
 
 export interface Matter extends MemoryItem {
-  /** From when on it is to be brought up. */
+  /** Earliest time to bring up this matter. */
   opens?: Date
-  /** When it was brought up last. */
+  /** Last time someone actually raised it. */
   raised?: Date
 }
 
-/** The matter an entry is, while it is open; nothing where it is none, or is over. */
+/** Read the reminder and last mention from an open matter. Returns `undefined` for an ended or unmarked entry. */
 export function matterOf(item: MemoryItem, now = new Date()): Matter | undefined {
   const { recheck, confirmed, validity } = item, from = recheck?.startsWith(`${mark};from=`) ? new Date(recheck.slice(mark.length + 6)) : undefined
   if ((recheck !== mark && (!from || Number.isNaN(from.getTime()))) || (validity?.end && validity.end <= now)) return undefined
   return { ...item, ...(from ? { opens: from } : {}), ...(confirmed ? { raised: confirmed } : {}) }
 }
 
-/** A matter as it was read, or an entry by its number. Where it says a `revision`, nothing is done if the entry is another by now. */
+/** Pass the matter you read to check its revision before modifying it. */
 export type Read = Pick<MemoryItem, 'id' | 'taskKey'> & { revision?: number }
 
+/** Track explicitly open questions and promises in this memory. The clock defaults to system time. */
 export function openMatters(memory: Memory, { now = () => new Date() }: { now?: () => Date } = {}) {
   const all = async (which: { taskKey: string; scope?: string; where?: Where }): Promise<Matter[]> => (await memory.due(which)).flatMap((item) => matterOf(item, now()) ?? [])
 
@@ -46,9 +43,8 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
 
   return {
     /**
-     * Writes that something is not settled, to be brought up from a day on, such as `2026-03-02` by the clock of this computer, from a `Date`, or at any time. Write what happened as an entry of its own
-     * and name it in `from`: that stays true when the matter is over. Told again while it is open it is the same one, and keeps its day unless another is said. One that is over is opened again as
-     * often as it returns, but not under the `occurrence` it had.
+     * Open a matter or refresh a matching open one. Set `from` to a Date or local YYYY-MM-DD string. Reuse the
+     * existing reminder by omitting `from`. Choose a new occurrence after resolution.
      */
     async open(write: MemoryWrite, { from }: { from?: string | Date } = {}): Promise<{ id: number }> {
       const { taskKey, scope, content, occurrence } = write, held = sameAs(write, await all({ taskKey, scope }))
@@ -60,12 +56,12 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
       return { id }
     },
 
-    /** Every matter that is open, also one that waits for its day. */
+    /** List all open matters, including those scheduled for later. */
     all,
 
     /**
-     * What to bring up now: the day has come, and it was not brought up within `quietDays`. What was never brought up comes first, by its day, then what was left alone for longest; a day agreed on
-     * after it was brought up counts before the quiet. How soon a second mention is one too many is yours to say, so this has no default. Changes nothing.
+     * Return up to 10 due matters by default, never raised first. Supply `quietDays` as a number or function. An
+     * agreed later reminder overrides the quiet period. This read makes no changes.
      */
     async due({ quietDays, limit = 10, ...which }: { taskKey: string; scope?: string; quietDays: number | ((matter: Matter) => number); limit?: number; where?: Where }): Promise<Matter[]> {
       const at = now().getTime(), quiet = (m: Matter) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000
@@ -74,7 +70,7 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
       return due.sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined) || turn(a) - turn(b) || a.id - b.id).slice(0, limit)
     },
 
-    /** Says that one was really brought up, not only put before somebody, so that it is left alone for a while. False when it is over, or was said otherwise since it was read. */
+    /** Record an actual mention. Returns false for a closed, missing or stale matter. */
     raised: ({ id, taskKey, revision }: Read): Promise<boolean> => memory.change((change) => {
       const entry = change.entry(id)
       if (!entry?.recheck?.startsWith(mark) || entry.taskKey !== taskKey || (revision !== undefined && entry.revision !== revision) || (entry.validity?.end && entry.validity.end <= now())) return false
@@ -82,14 +78,17 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
       return true
     }),
 
-    /** Writes how it ended, which ends it, in one change: an entry of its own, for two matters may end in the same words. Gives the number of the outcome; nothing when the matter was over by then, or said otherwise. */
+    /**
+     * End the matter and write a separate outcome atomically. Returns the outcome ID or `undefined` for a stale or
+     * ended matter.
+     */
     settle: ({ id, taskKey, revision }: Read, outcome: Omit<MemoryWrite, 'taskKey'>): Promise<number | undefined> => memory.change((change) => {
       const entry = change.entry(id)
       if (entry?.taskKey !== taskKey || entry.validity?.end || (revision !== undefined && entry.revision !== revision)) return undefined
       return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id] })
     }),
 
-    /** Lets one go, with a reason and nothing that came of it. */
+    /** End the matter with a reason and no outcome entry. Returns whether it changed. */
     drop: ({ id, taskKey, revision }: Read, reason: string): Promise<boolean> => memory.change((change) =>
       (revision === undefined || change.entry(id)?.revision === revision) && change.end(id, { taskKey, reason })),
   }
@@ -98,8 +97,8 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
 export type Matters = ReturnType<typeof openMatters>
 
 /**
- * A tool with which a language model notes that something is not settled yet. It opens and never settles one: a model that thinks one is over proposes that by the `end` of `lyntai/tools`, for a matter is an entry like
- * any other, and somebody else decides. `stamp` is what you want noted of each, such as whose word it is.
+ * Create the `note_unsettled` tool. It can open matters. Use the separate end tool for reviewed closure
+ * proposals.
  */
 export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name = 'note_unsettled', stamp }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'> }): Tool => ({
   name,
@@ -117,7 +116,7 @@ export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name =
   }),
 })
 
-/** Matters as a block for the beginning of a conversation, a line for each; nothing where there are none. */
+/** Format one line per matter for a conversation prompt. Returns an empty string for no matters. */
 export const tellMatters = (matters: Pick<Matter, 'headline' | 'content'>[], heading = '## Still unsettled, as they were told to you. Bring one up only where it fits'): string =>
   (matters.length === 0 ? '' : `${heading}\n${matters.map((m) => `- ${oneLine(m.content ?? m.headline)}`).join('\n')}`)
 

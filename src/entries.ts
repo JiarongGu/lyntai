@@ -5,13 +5,13 @@ import type { MemoryEntry, MemoryItem, MemoryWrite, Reading, Validity } from './
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-/** The day by the clock of the computer, which is the day of whoever sits at it. */
+/** Format a date as YYYY-MM-DD in local time, as used by `MemoryEntry.days`. */
 export const dayOf = (at: Date): string => [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
 
-/** When it was said, or written where nobody says. */
+/** Return the event time or fall back to the original insertion time. */
 export const whenOf = ({ at, written }: Pick<MemoryEntry, 'at' | 'written'>): Date => at ?? written
 
-/** In the order they were said. */
+/** Return a copy sorted by event time, then by ID. */
 export const inTime = <T extends Pick<MemoryEntry, 'id' | 'at' | 'written'>>(entries: T[]): T[] => [...entries].sort((a, b) => whenOf(a).getTime() - whenOf(b).getTime() || a.id - b.id)
 
 /**

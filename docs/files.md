@@ -1,0 +1,101 @@
+# Manage a SQLite file
+
+[Quick start](../README.md) · [Open an older database read-only](migration.md) · [Maintenance API](api.md#maintenance)
+
+## Share or back up a file
+
+`openMemory(path)` can use your application's own SQLite file. The default engine
+is `'memory'`. Separate engines can share the file. Use the same engine name to
+read what another process wrote.
+
+- SQLite runs on the calling thread. A write waits up to 5 seconds for a lock.
+  A read can still return results if the attempt to record learning times out
+  (100 ms) or the file is read-only.
+- Vector search scans the eligible vectors on that thread. One observed search over
+  36,000 vectors of 1,024 numbers took about half a second. Measure with your own data.
+- To move the whole database, close all connections and copy the file. While it is
+  open the adjacent `-wal` file may hold the newest writes. Use `backup` from
+  `node:sqlite` on an open SQLite connection for a live backup.
+- `openMemory('file:memory.db?mode=ro')` opens an existing database without recording
+  learning. Writes fail. Use [a file URL](migration.md#open-a-net-database-read-only)
+  for paths with special characters.
+
+## Move one task
+
+Use `lyntai/carry` with **stores**. These two functions run synchronously.
+
+```js
+import { openMemory, SqliteStore } from 'lyntai'
+import { exportTask, importTask } from 'lyntai/carry'
+import { dreamNumbers } from 'lyntai/dreaming'
+import { companionNumbers } from 'lyntai/companions'
+
+const from = new SqliteStore('source.db')
+const memory = openMemory(from)
+const here = { taskKey: 'home', scope: 'people' }
+const old = await memory.remember({ ...here, content: 'Mei lives in Paris.' })
+await memory.remember({ ...here, content: 'She asked us to water the plants.' })
+await memory.remember({
+  ...here, content: 'Mei lives in Berlin.',
+  supersedes: [old.id], reason: 'She found work there.',
+})
+
+const lines = exportTask(from, { taskKey: 'home' })
+const to = new SqliteStore('others.db')
+const options = { taskKey: 'mei', renumbering: [dreamNumbers, companionNumbers] }
+const moved = importTask(to, lines, options)
+const repeated = importTask(to, lines, options)
+console.log(moved.entries, repeated.there) // 3 3
+memory.close()
+to.close()
+```
+
+`exportTask(store, { taskKey, scope? })` returns an array of JSON lines. It includes
+an origin record, entries, outgoing ties and task notes. Exporting one scope omits
+task notes. Treat the export like a backup. It can restore data you later forgot.
+
+`importTask(store, lines, options)` takes an iterable of lines. It commits all changes
+together. Identical entries with overlapping validity stay as they were. Import preserves
+attribution, history, reasons, search wordings, subjects and retention without aging
+other entries. Vectors are omitted. Run `memory.reindex()` with an embedder afterward.
+
+| Option | Use |
+| --- | --- |
+| `taskKey` | Required destination task. |
+| `scope` | Force all entries into this scope. Omit it to preserve scopes. |
+| `aging` | Pass the same policy as `openMemory` if age also advances while idle, for example `byCalendar()`. |
+| `numbers` | Map from an earlier import, for example the shared words a companion refers to. |
+| `renumbering` | Array of adapters, default `[]`. Supply `dreamNumbers`, `companionNumbers` or your own `note(name, value, numberOf)` and `entry(entry, numberOf)` functions. |
+
+A new file can preserve the first task's IDs. Later imports can preserve IDs above
+the highest previously assigned number. Always check the result's `numbers` map
+from old IDs to new ones. The other fields count new `entries`, entries already `there`,
+new `ties` and `loose` ties missing an endpoint. `left` lists skipped note names.
+A note can conflict with an existing name or lack a renumbering adapter.
+
+## Delete data
+
+Fading alone never deletes content. These operations do.
+
+- `await memory.forget(taskKey, [id])` deletes those entries, their associated
+  history records, ties, wordings, vectors and recursively derived content.
+  A string selects a scope. **Omit the second argument to erase the entire task,
+  including its task notes.** An entry ID is never assigned to another entry.
+- Independent entries that referred to a deleted source survive. So can subject
+  labels on other entries, previous versions and application notes. A reason supplied
+  with a replacement goes away with that replacement. Deleting a derived replacement
+  releases its predecessor. [Legacy dream replacements](migration.md#upgrade-from-01)
+  have special handling.
+- `await memory.prune(taskKey, { below: 0.05, before })` removes eligible entries
+  below the retention threshold **or** last written before an optional Date.
+  It protects authoritative, isolated, ended and reviewable entries and sources
+  of other entries. Add `scope` to narrow the operation.
+- SQLite overwrites deleted rows and the library cleans the search indexes.
+  Fragments of moved rows may remain. `await memory.scrub()` rebuilds the file
+  and attempts to truncate the write-ahead log. Check the boolean result and retry
+  later on `false`. It can block other writers and takes roughly a second per 100 MB
+  on the caller's thread. For files over 100 MiB SQLite can use temporary disk space.
+  The store refuses to rebuild if an application's rowid table lacks an
+  `INTEGER PRIMARY KEY`, since row numbers could change.
+
+Backups and exported text remain unchanged.

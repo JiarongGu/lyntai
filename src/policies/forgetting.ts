@@ -1,68 +1,73 @@
-// How well an entry is still remembered at its age, what being used does to that, and what makes one unusual enough to be held longer.
+// Retention depends on age, past use, connections and novelty.
 
 import type { MemoryEntry } from '../types.ts'
 
 export interface DecayState {
   age: number
-  /** The age at which it is half forgotten. */
+  /** Base age at which retention falls to one half. */
   stability: number
-  /** 1, the easiest to keep, to 10. */
+  /** Difficulty from 1 (easiest) to 10. */
   difficulty: number
-  /** 1 for an ordinary entry; more for one unlike everything around it. */
+  /** Novelty multiplier. Ordinary entries have 1. */
   salience: number
-  /** The weight of its ties, and how long ago the last was made. */
+  /** Combined weight of contributing ties. */
   strength: number
+  /** Age since the last contributing tie. */
   strengthAge: number
 }
 
 export interface Forgetting {
-  /** The stability an entry begins with. */
+  /** Base stability assigned to a new entry. */
   initialStability: number
-  /** 0 to 1. Asked with the entry itself, for a rule of yours that goes by its kind, say. */
+  /** Return current retention from 0 to 1. */
   retrievability(state: DecayState, entry: MemoryEntry): number
-  /** What being used does beside making it fresh again. Nothing when left out. */
+  /** Optionally update stability and difficulty when an entry is used. */
   reinforce?(state: DecayState, entry: MemoryEntry): Pick<DecayState, 'stability' | 'difficulty'>
-  /** The age, counted in stabilities, past which an entry may be below `floor`. Younger ones are not looked at when it comes to deleting. */
+  /** Age in stability units below which pruning can skip the entry. */
   past(floor: number): number
 }
 
 export interface PowerLawOptions {
+  /** Base stability for new entries. Defaults to 20. */
   initialStability?: number
-  /** How long the tail is: nearer to 0 is longer. */
+  /** Tail exponent. Defaults to -0.5. Values closer to 0 give longer tails. */
   decay?: number
-  /** How much good ties lengthen the time an entry is held, and the most they do. */
+  /** Strength of the retention boost from ties. Defaults to 0.5. */
   tiesBoost?: number
+  /** Maximum tie multiplier. Defaults to 4. */
   mostBoost?: number
-  /** After how long without another tie those it has count for half. */
+  /** Half-life of the tie contribution. Defaults to 100 age units. */
   tiesHalfLife?: number
-  /** The most that being unusual lengthens it. */
+  /** Maximum novelty multiplier. Defaults to 4. */
   mostSalience?: number
-  /** Above 0, being used lengthens it for good. 0 when left out: measured in the .NET library, that deepens whatever the ranking got wrong. */
+  /** Permanent stability growth per use. Defaults to 0 because growth reinforced ranking errors in .NET trials. */
   gain?: number
+  /** Cap on stability growth. Defaults to 2,000. */
   mostStability?: number
-  /** What the laws of FSRS count for once there is a `gain`, for whoever has fitted them to what was used: `onUsed` tells that. */
+  /** FSRS coefficients for positive gain. Collect `onUsed` records before fitting them to your workload. */
   laws?: Partial<Laws>
 }
 
-/** Less is gained by what is hard, by what is held long already, and by what had hardly been forgotten. The numbers are those FSRS-6 publishes, and none was fitted to a memory such as this. */
+/** FSRS-6 coefficients. These defaults were not fitted to this memory. */
 export interface Laws {
-  /** How much less for each step of difficulty. */
+  /** Difficulty penalty. Defaults to 0.08. */
   hard: number
-  /** How much less the longer it is held already. */
+  /** Penalty for existing stability. Defaults to 0.4. */
   held: number
-  /** How much more the more of it had been forgotten. */
+  /** Growth from spaced use. Defaults to 1.5. */
   spacing: number
-  /** How far one use moves the difficulty: up where much had been forgotten, else down. */
+  /** Difficulty adjustment per use. Defaults to 3.0194. */
   change: number
-  /** Which share of the way it goes back each time, and to where: or what is hardest would stay so for good. */
+  /** Fraction of the distance toward `backTo` on each update. Defaults to 0.001. */
   back: number
+  /** Target of the difficulty adjustment. Defaults to -4.77. */
   backTo: number
 }
 const usualLaws: Laws = { hard: 0.08, held: 0.4, spacing: 1.5, change: 3.0194, back: 0.001, backTo: -4.77 }
 
 /**
- * The curve of FSRS, a power law: a memory of many sorts of things fades so, though each by itself fades faster. Half is left at the age of its stability,
- * whatever the tail.
+ * Create the default power-law retention curve. Without boosts, retention reaches one half at the entry's
+ * stability.
  */
 export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5, mostBoost = 4, tiesHalfLife = 100, mostSalience = 4, gain = 0, mostStability = 2000, laws }: PowerLawOptions = {}): Forgetting {
   const { hard, held, spacing, change, back, backTo } = { ...usualLaws, ...laws }
@@ -92,7 +97,7 @@ export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5,
   }
 }
 
-/** The same curve, at a speed for each entry: 1 as it is, 0.5 half as fast, 0 never. */
+/** Scale age per entry. Return 1 for normal fading, 0.5 for half speed or 0 to prevent fading. */
 export const paced = (forgetting: Forgetting, pace: (entry: MemoryEntry) => number): Forgetting => {
   const at = (state: DecayState, entry: MemoryEntry) => ({ ...state, age: state.age * pace(entry) })
   return {
@@ -105,10 +110,10 @@ export const paced = (forgetting: Forgetting, pace: (entry: MemoryEntry) => numb
 /** What is left of a weight that halves with every `halfLife`. */
 export const halved = (weight: number, age: number, halfLife: number): number => (age <= 0 ? weight : weight * 2 ** (-age / halfLife))
 
-/** How unusual a new entry is, by how near the nearest of the others are to it, the nearest first. Nothing where that cannot be told. */
+/** Compute a novelty multiplier from the entry and its nearest similarity scores, or return `undefined`. */
 export type Salience = (written: { entry: MemoryEntry; nearest: number[] }) => number | undefined
 
-/** What is unlike all that is there is held longer. Says nothing until there are `least` to compare it with. */
+/** Slow fading for unusual entries. Defaults to `weight: 1.5` and at least 3 neighbors. */
 export const novelty = ({ weight = 1.5, least = 3 } = {}): Salience => ({ nearest }) => {
   const novel = Math.min(1 - (nearest[0] ?? 1), 1)
   return nearest.length >= least && novel > 0 ? 1 + weight * novel : undefined

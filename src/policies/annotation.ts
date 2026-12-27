@@ -1,17 +1,17 @@
-// What an entry is about, as short names. Two entries under one name are tied, and a query that says the name finds both, whatever words they are in.
+// Subject labels connect entries even when their words differ.
 
 import { narrow, startsSpaceless } from '../search-terms.ts'
 import type { Ask, Grade } from '../types.ts'
 
 /**
- * Says what a new entry is about, in at most a few names, or that it is about nothing. Asked once for every write, when the entry is in the file already. It may say as well which grade
- * the entry is of: that counts where it is new and its writer says none.
+ * Label an entry after commit. Return subject names and optionally a grade for a new entry whose writer supplied
+ * none.
  */
 export type Annotate = (asked: {
   content: string
-  /** The names in use, the most used first: one of these where it fits, or nothing connects. */
+  /** Existing subject names, most frequent first. Reuse names exactly to connect entries. */
   known: string[]
-  /** What was written before it, for whom "she" is. */
+  /** Recent text for resolving references such as pronouns. */
   recent: string[]
 }) => Promise<string[] | { subjects: string[]; grade?: Grade }>
 
@@ -41,8 +41,8 @@ Use the value "authoritative" for such a fact, and omit the field entirely other
 an authoritative fact is kept and returned in full for the rest of the memory's life.`
 
 /**
- * Has a language model say it, in the words of the .NET library. A small model invents a new name for most facts, so take a good one. With `grades` it may say of an entry that it is
- * `authoritative`: that is for good, so it is not asked for unless you want it.
+ * Ask a model for up to 4 subject labels by default. Smaller models can invent inconsistent names. Set `grades:
+ * true` to allow authoritative grading on new ungraded entries.
  */
 export const subjectsBy = (ask: Ask, { most = 4, grades = false } = {}): Annotate => async ({ content, known, recent }) => {
   const list = (title: string, lines: string[]) => (lines.length > 0 ? [`${title}\n${lines.map((l) => `- ${l}`).join('\n')}`] : [])

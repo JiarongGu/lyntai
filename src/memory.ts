@@ -24,81 +24,90 @@ import { walk } from './walk.ts'
 /** Ties the memory makes for what it is told: what an entry came from, and what was found together. */
 const statedKinds = ['comes-from', 'led-to', 'recalled-with']
 
-/** What each part of the memory is, where the usual one does not suit you. */
+/** Optional settings for `openMemory`. Omit individual policies to use the built-in defaults. */
 export interface MemoryOptions {
-  /** Which memory of the file to use: several can share one file, and none sees another's entries. `memory` when left out. */
+  /** SQLite engine name. Defaults to `'memory'`. Each engine has its own entries in the file. */
   engine?: string
-  /** Finds entries by meaning, and ties those that resemble one another. */
+  /** Enable vector search and similarity ties. No embedding model runs by default. */
   embedder?: Embedder
-  /** Says what each entry is about, and so ties those about the same thing: `subjectsBy` has a language model do it. */
+  /** Label entries with subjects and optionally a grade. Use `subjectsBy(ask)` for a model-backed annotator. */
   annotate?: Annotate
-  /** The metadata key that names a conversation, so that `wander` can follow one and `around` finds what was said there. */
+  /** Metadata key identifying a conversation for `around` and thread links. Unset by default. */
   threadKey?: string
-  /** Kinds of entry that a recall tells only when it is asked for that `kind`, such as a log. `false` brings one back among the others. The file keeps it, for a program that does not say. */
+  /**
+   * Set `true` to isolate a kind from ordinary search and automatic linking. Set `false` to restore it. Existing
+   * file settings persist when omitted.
+   */
   apart?: Record<string, boolean>
-  /** The ways of finding: `usualChannels()`, by words, by meaning and by subject. */
+  /** Candidate sources. Replaces `usualChannels()` (words, meaning and subjects). */
   channels?: Channel[]
-  /** What makes one order of what was found: `usualRanking()`. */
+  /** Default candidate order. Defaults to `usualRanking()`. Built-in lookup supplies its own ranking. */
   ranking?: Ranking
-  /** Other rankings, for a recall to name. */
+  /** Named alternatives for `MemoryQuery.ranking`. A named ranking overrides the lens ranking. */
   rankings?: Record<string, Ranking>
-  /** Which ties a reading follows: `associations()`. */
+  /** Select and order ties to follow. Defaults to `associations()`. */
   traversal?: Traversal
-  /** The ties a write makes by itself: `usualLinking(threadKey)`. */
+  /** Automatic link policies for writes. Replaces `usualLinking(threadKey)`. Use `relink` for existing entries. */
   linking?: Linking[]
-  /** What counts as time passing: `inBursts()`, by what is written. */
+  /** Define elapsed age. Defaults to `inBursts(perWrite())`. */
   aging?: Aging
-  /** How what is not used fades: `powerLaw()`. */
+  /** Convert age and retention state to retrievability. Defaults to `powerLaw()`. */
   forgetting?: Forgetting
-  /** What makes an entry unusual enough to be held longer: `novelty()`. `false` for nothing. */
+  /** Slow fading for unusual entries. Defaults to `novelty()`. Set `false` to disable. */
   salience?: Salience | false
   /**
-   * The most places on a page that what is authoritative takes, whatever else was found. When left out all that it needs, but never the half that others can fill. `Infinity` for all it needs.
+   * Maximum authoritative slots. By default direct ordinary matches can keep half the page. Use 0 to exclude
+   * authoritative results or `Infinity` to let them fill the page.
    */
   reserve?: number
-  /** What reading does to the memory. */
+  /**
+   * Configure refresh and tie strengthening. By default recall refreshes eligible results and links the first five.
+   * Chosen opens refresh their target.
+   */
   learning?: Partial<Learning>
-  /** Ways of reading, by name, beside `lookup` and `wander`; one of these names takes the place of that one. */
+  /** Add a named lens or replace `lookup` or `wander` by using that name. */
   lenses?: Record<string, Lens>
-  /** Somebody who looks at what was found before it is returned. Nobody, unless you say so. */
+  /** Optional judge for ranked results. A text query waits for the verdict. */
   verify?: Verify
-  /** How much of each: entries on a page, characters of a headline, the longest content that is taken. */
+  /** Override individual limits in `usualSizes`. Default page size is 10. */
   sizes?: Partial<Sizes>
   /**
-   * Told what was used each time that reading teaches the memory something, and how well it had been remembered until then: for whoever wants to see how it does with what you keep, or to fit the curve to it. The memory
-   * keeps nothing of this, and nobody can tell it afterwards. What was only looked at, as by `lookup`, was not used.
+   * Observe reads that trigger learning. Record these externally to fit a retention curve. The memory keeps no
+   * usage log. Built-in lookup skips learning.
    */
   onUsed?: (used: Used[], by: 'recall' | 'expand') => void
-  /** Told when a model failed, or a part of yours, and the memory went on without it. A warning of the process when left out. */
+  /** Report recoverable failures in optional steps. Defaults to a process warning. */
   onModelError?: (error: unknown, during: During) => void
-  /** What time it is, for tests. */
+  /** Clock used by the memory. Defaults to the system clock. */
   now?: () => Date
 }
 
-/** An entry that was used. */
+/** Usage observation passed to `onUsed`. */
 export interface Used {
   id: number
-  /** How well it was remembered until then, 0 to 1, and what that went by. */
+  /** Retention immediately before use, from 0 to 1. */
   retrievability: number
   before: DecayState
-  /** What came of it beside that it is fresh again. Missing where nothing did: it came too far down for that, or whoever looked did not name it. */
+  /** State after a refresh. Absent when the entry was skipped or the judge passed it over. */
   after?: Pick<DecayState, 'stability' | 'difficulty'>
-  /** With `verify`, whether it was said to answer. */
+  /** Whether the judge selected this entry. */
   verified?: boolean
 }
 
-/** How an entry comes to its end. */
+/** End an entry with a reason and an optional existing replacement. */
 export interface Ending {
   taskKey: string
+  /** Nonblank explanation stored with the ended entry. */
   reason: string
-  /** Now, or when the one that takes its place began, when left out. One to come is noted at once, and until then the entry holds. */
+  /** First invalid instant. Defaults to now or the replacement's start. A future end is recorded immediately. */
   at?: Date
-  /** The entry that took its place, where that is there already: it is told with that one from then on, in `earlier`, with the reason. */
+  /** ID of an existing replacement. Its `earlier` list will include this entry and reason. */
   by?: number
 }
 
-/** Several changes that are made whole or not at all. All of it is done at once: nothing in it is waited for. */
+/** Synchronous operations available only inside a `change` callback. Throw to roll back the transaction. */
 export interface Changes {
+  /** Insert or refresh an entry and return its numeric ID immediately. */
   remember(write: MemoryWrite): number
   amend(id: number, stated: Amendment): void
   link(from: number, to: number, how: Omit<MemoryLink, 'to'> & { weight?: number }): void
@@ -108,11 +117,11 @@ export interface Changes {
   confirm(id: number, how: { taskKey: string; at?: Date }): void
   forget(taskKey: string, what?: string | number[]): number
   note(taskKey: string, name: string, value: unknown): void
-  /** How things stand by now, with what was changed here already. */
+  /** Read the entry including changes already made in this transaction. Missing IDs return `undefined`. */
   entry(id: number): MemoryEntry | undefined
   ties(ids: number[], kinds?: string[]): MemoryTie[]
   notes<T = unknown>(taskKey: string, prefix?: string): { name: string; value: T }[]
-  /** What was derived from these entries. */
+  /** IDs of entries derived directly from the supplied IDs. */
   derivedFrom(ids: number[]): number[]
 }
 
@@ -141,14 +150,14 @@ export class Memory {
     for (const [kind, apart] of Object.entries(options.apart ?? {})) store.arrange(kind, apart)
   }
 
+  /** Close the underlying store. Wait for pending operations before closing. */
   close(): void {
     this.#store.close()
   }
 
   /**
-   * Stores an entry, or refreshes the one already in these words. What is refused is refused whole: nothing is written.
-   *
-   * The entry is in the file before a model is asked. This resolves when the models have answered, and what they say was added.
+   * Insert or refresh an entry and return its ID and model status. Validation is atomic. The write commits before
+   * model calls, and the promise waits for their results.
    */
   async remember(write: MemoryWrite): Promise<WriteResult> {
     const fresh: Fresh[] = [], id = this.#store.transaction(() => this.#remember(write, fresh)), [understood] = await this.#understand(fresh)
@@ -156,19 +165,16 @@ export class Memory {
   }
 
   /**
-   * Says more of an entry, by its id and without its words: a note, a source, other wordings it is found by. What is stated replaces what was said of it before, and the rest
-   * stays. It has not come up again for that, nor is it fresher; and what has ended stays so.
-   *
-   * `by`, `at`, `story` and `source` tell one happening from another in the same words, unless the write named an `occurrence`. So it is refused to say what makes of the entry one
-   * that is there already.
+   * Update supplied fields without changing the content, refreshing the entry or reopening it. Rejects changes that
+   * would duplicate an event identity.
    */
   async amend(id: number, stated: Amendment): Promise<void> {
     await this.change((change) => change.amend(id, stated))
   }
 
   /**
-   * Makes several changes whole or not at all: where `work` throws, none of them is made. Another program sees all of them or none. This is what everything that stands on the memory from
-   * outside is built with. It resolves when the models have answered for what was written.
+   * Commit synchronous operations together. Throwing or returning a promise rolls them back. The callback's result
+   * resolves after post-commit model work.
    */
   async change<T>(work: (change: Changes) => T): Promise<T> {
     const fresh: Fresh[] = []
@@ -215,7 +221,10 @@ export class Memory {
     }
   }
 
-  /** Finds what the query matches and what is tied to it, best first, as headlines unless asked for more. */
+  /**
+   * Return a ranked page of current entries. Defaults to 10 headlines. Use `lens: 'lookup'` to search without
+   * learning.
+   */
   async recall(query: MemoryQuery): Promise<MemoryRecall> {
     const lens = this.#lens(query.lens ?? (query.kind === undefined ? undefined : 'lookup')), said = query.query?.trim() || undefined
     if (query.ranking !== undefined && !Object.hasOwn(this.#options.rankings ?? {}, query.ranking)) throw new RangeError(`there is no ranking '${query.ranking}'`)
@@ -235,12 +244,15 @@ export class Memory {
     return recall
   }
 
-  /** Opens one entry in full, whether or not it still holds, followed by what it is tied to. Nothing when there is no such entry. */
+  /**
+   * Open an entry in full, even if it ended, plus one hop of related headlines by default. Unknown IDs return an
+   * empty page.
+   */
   async expand(id: number, options: ExpandOptions = {}): Promise<MemoryRecall> {
     return this.#expand(id, options, options.chosen !== false && this.#learns(this.#lens(options.lens)).expand)
   }
 
-  /** Recalls, then opens what each step found and goes on from what that brings, until nothing new comes or you stop. */
+  /** Yield the initial recall, then expand selected entries until no new information appears or you stop iterating. */
   walk(query: MemoryQuery, options: WalkOptions = {}): AsyncGenerator<WalkStep, void> {
     // what the walk opens of itself is not remembered better for it; what you choose is
     const learns = options.choose !== undefined && this.#learns(this.#lens(query.lens)).expand, { taskKey, validity, lens, detail, kind } = query
@@ -248,7 +260,7 @@ export class Memory {
     return walk(() => this.recall(query), ({ id, reach }) => this.#expand(id, { taskKey, validity, lens, where, via: reach, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns, query.derived === 'nothing'), options)
   }
 
-  /** All entries that fit, in the order they were said and each whole, those kept apart as well: to go through a story, a source or a kind, where nothing is searched for. */
+  /** List full entries in event order without searching. Includes history and isolated kinds by default. */
   async entries({ where, validity = 'history', ...which }: EntriesQuery): Promise<MemoryItem[]> {
     return this.#store.reading(() => {
       const now = this.#now(), here = this.#here(now)
@@ -256,7 +268,10 @@ export class Memory {
     })
   }
 
-  /** What was said around an entry, in its order and whole, with the entry itself among it: in the conversation `threadKey` names, else in its `source`, else in its scope. */
+  /**
+   * Return the entry and up to three visible neighbors on each side. Prefer a shared thread, then source, then
+   * scope.
+   */
   async around(id: number, { before = 3, after = 3, where, taskKey }: AroundOptions = {}): Promise<MemoryItem[]> {
     return this.#store.reading(() => {
       const [node] = this.#store.get([id]), { threadKey } = this.#options, now = this.#now()
@@ -271,17 +286,20 @@ export class Memory {
     })
   }
 
-  /** The ties these entries have, to and from, or those of some kinds: what somebody stated, and what the memory tied by itself. */
+  /** List incoming and outgoing ties for these IDs. Optionally restrict the tie kinds. */
   async ties(ids: number[], kinds?: string[]): Promise<MemoryTie[]> {
     return this.#store.reading(() => this.#store.ties(ids, kinds).map(tieOf))
   }
 
-  /** Where the entries that hold now come from, by scope and by `source`, and when the latest of each was said: how recent an answer can be. */
+  /**
+   * Group non-isolated originals by scope and source, newest group first. SQLite excludes expired entries but can
+   * include future starts.
+   */
   async sources(taskKey: string, scope?: string): Promise<MemorySource[]> {
     return this.#store.reading(() => this.#store.origins(taskKey, scope, this.#now()))
   }
 
-  /** What holds now and has a `recheck`, what you never looked at first, then what you have not looked at for longest. */
+  /** List current entries with `recheck`. Never-confirmed items come first, then the oldest confirmations. */
   async due({ taskKey, scope, since, where, limit }: DueQuery): Promise<MemoryItem[]> {
     return this.#store.reading(() => {
       const now = this.#now(), seen = (n: Node) => n.confirmed?.getTime() ?? -Infinity
@@ -290,30 +308,30 @@ export class Memory {
     })
   }
 
-  /** Says that you looked at an entry again, and it stands. It is not remembered better for that. If it stands no more, `end` it or write what does. */
+  /** Record a review without refreshing the entry. Use `end` or `remember` if the fact changed. */
   async confirm(id: number, how: { taskKey: string; at?: Date }): Promise<void> {
     await this.change((change) => change.confirm(id, how))
   }
 
-  /** States what one entry has to do with another. Stated again, the tie weighs more. */
+  /** Connect two distinct entries in one task. Repeating a link adds weight (default 1). */
   async link(from: number, to: number, how: Omit<MemoryLink, 'to'> & { weight?: number }): Promise<void> {
     await this.change((change) => change.link(from, to, how))
   }
 
   /**
-   * Ends an entry, now or at another time, because nothing took its place or because something did that is there already, which you name in `by`. It stays as history. False when it had been ended before, and then
-   * the first reason stands.
+   * Record an end and reason, optionally naming an existing successor. Returns false if an end reason already
+   * exists.
    */
   async end(id: number, how: Ending): Promise<boolean> {
     return this.change((change) => change.end(id, how))
   }
 
-  /** Takes back that an entry was ended or replaced: it was a mistake, and the entry holds as if nobody had said so. */
+  /** Undo an explicit end or replacement. The successor remains in memory. */
   async reopen(id: number, how: { taskKey: string }): Promise<void> {
     await this.change((change) => change.reopen(id, how))
   }
 
-  /** The entries that hold now and may be what this write is a new version of, the likeliest first. Changes nothing. */
+  /** Suggest likely current predecessors in this scope without changing them. Defaults to `sizes.page` (10). */
   async findUpdates(write: MemoryWrite, limit = this.#sizes.page): Promise<UpdateCandidate[]> {
     const vector = await this.#embed(write.content, 'document')
     return this.#store.reading(() => {
@@ -329,24 +347,24 @@ export class Memory {
   }
 
   /**
-   * Deletes a scope, or some entries by their ids, or without either the whole task: entries, history, ties and vectors, and whatever was derived from any of them. Says how many
-   * entries went. What one that was derived had taken the place of holds again. What anybody else wrote from them stays. Their words are overwritten in the file; see `scrub`.
+   * Delete IDs, a scope or the entire task when `what` is omitted. Returns the count including dependent derived
+   * entries. Independent statements survive. See `scrub` for removing fragments.
    */
   async forget(taskKey: string, what?: string | number[]): Promise<number> {
     return this.change((change) => change.forget(taskKey, what))
   }
 
   /**
-   * Wipes what may be left in the file of what was forgotten: a few letters may stay where an entry had been before it was moved. The file is written anew for that, which takes about a
-   * second for each 100 MB on the thread that calls it, and others cannot write meanwhile. False when another process kept it from that, or there was no room: then try again later.
+   * Rebuild the SQLite file and truncate the write-ahead log. Blocks the calling thread for roughly one second per
+   * 100 MB. Retry later on false.
    */
   async scrub(): Promise<boolean> {
     return this.#store.scrub()
   }
 
   /**
-   * Deletes what has faded below a retrievability, `sizes.faded` when left out, and what was last written before a date. Never what is authoritative, history, kept apart or to be looked at again, nor
-   * what another entry came from.
+   * Delete eligible entries below the retention threshold (default 0.05) or last written before the supplied date.
+   * Protects history, authoritative and isolated entries, rechecks and source entries.
    */
   async prune(taskKey: string, { scope, below = this.#sizes.faded, before }: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
     if (!(below >= 0 && below <= 1)) throw new RangeError('below lies between 0 and 1')
@@ -357,7 +375,10 @@ export class Memory {
     })
   }
 
-  /** How much there is in a task, or in one scope of it; and how much of that has faded below a retrievability, `sizes.faded` when left out. */
+  /**
+   * Count entries, authoritative entries, faded entries, ties and subjects. The default retention threshold is
+   * 0.05.
+   */
   async count(taskKey: string, scope?: string, below = this.#sizes.faded): Promise<MemoryCounts> {
     return this.#store.reading(() => {
       const nodes = this.#store.list({ taskKey, scope }), here = this.#here(this.#now())
@@ -370,7 +391,10 @@ export class Memory {
     })
   }
 
-  /** Embeds what has no vector of the present model: after the model changed, or failed, or came later than the entries. All there is, or one task, or one scope of it. Broken off, it goes on where it was. */
+  /**
+   * Embed missing texts with the current model. Returns counts of successes and failures. Rerun to resume. Requires
+   * an embedder.
+   */
   async reindex(taskKey?: string, scope?: string): Promise<{ embedded: number; failed: number }> {
     const { embedder } = this.#options
     if (!embedder) throw new Error('there is no embedder to reindex with')
@@ -386,8 +410,8 @@ export class Memory {
   }
 
   /**
-   * Has the policies in `linking` tie the entries of a task that are there already, once you have changed one of them, and takes away the ties of these kinds that they had before. What
-   * somebody stated is not touched. No model is asked. With vectors it takes as long as a recall for every entry. All of the task when no `scope` is named, and all that is tied by itself when no `kinds` are.
+   * Rebuild automatic ties using current policies and stored vectors. Never calls a model. Vector comparisons can
+   * cost about one search per entry.
    */
   async relink(taskKey: string, { scope, kinds = this.#parts.linking.flatMap((policy) => policy.kinds) }: { scope?: string; kinds?: string[] } = {}): Promise<void> {
     const policies = this.#parts.linking.filter((policy) => policy.kinds.some((kind) => kinds.includes(kind))), owned = policies.flatMap((policy) => policy.kinds)
@@ -413,7 +437,7 @@ export class Memory {
     }
   }
 
-  /** What something that stands on the memory keeps beside it, whose names begin so: never found, never told, and gone when the task is forgotten. */
+  /** Read JSON task notes by name prefix. Omit the prefix to read all. Recall never searches task notes. */
   async notes<T = unknown>(taskKey: string, prefix = ''): Promise<{ name: string; value: T }[]> {
     return this.#store.reading(() => this.#notes<T>(taskKey, prefix))
   }
@@ -422,7 +446,7 @@ export class Memory {
     return this.#store.notes(taskKey, prefix).map(({ name, value }) => ({ name, value: JSON.parse(value) as T }))
   }
 
-  /** Keeps such a note, in place of the one of that name; or takes it away, when the value is left out. */
+  /** Set a JSON task note. Omit the value to delete it. */
   async note(taskKey: string, name: string, value?: unknown): Promise<void> {
     await this.change((change) => change.note(taskKey, name, value))
   }

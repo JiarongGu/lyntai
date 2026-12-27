@@ -1,37 +1,31 @@
-// What was found, as text for a prompt, over a memory and from outside of it.
-//
-// What was said once may have been said by anybody, so each entry is one line whatever is in it: a text with lines of its own could write a heading, and pass for a rule. What is exact stands apart
-// from what only came to mind. And what is known of an entry goes with it, or a model takes what was so in March for what is so now.
+// Format recalled items for a prompt. Keep each entry on one line so its text cannot add a heading.
 
 import { dayOf, oneLine } from './entries.ts'
 import type { MemoryItem } from './types.ts'
 
 export interface TellOptions {
-  /** The most characters of all lines together: 4000 when left out. */
+  /** Budget for entry lines, excluding headings and overflow notices. Defaults to 4,000 characters. */
   characters?: number
-  /**
-   * How many of these are for what is authoritative, before anything else has any: 1000 when left out. Without a share of its own, a handful of loose finds pushes the one rule out that had to be there, and the
-   * page looks full all the same. What was not found cannot be kept by this.
-   */
+  /** Maximum characters for authoritative lines. Defaults to 1,000. Other lines can use unspent space. */
   exact?: number
-  /** What stands above each of the two parts. */
+  /** Override either section heading. */
   headings?: { exact?: string; recalled?: string }
-  /** Whether each line begins with the number of its entry, by which it can be opened or cited. True when left out. */
+  /** Include entry IDs for citations and follow-up reads. Defaults to true. */
   numbers?: boolean
-  /** What else is to be said of an entry, after it, such as that a dream only guessed it. */
+  /** Append a comment to an item, for example a warning about a hunch. */
   remark?: (item: MemoryItem) => string | undefined
 }
 
 export interface Telling {
-  /** Empty where there is nothing to tell. */
+  /** Prompt text. Empty when there is nothing to show. */
   text: string
-  /** What is not in it: for want of `room`, or because the same line is `there` already. */
+  /** Skipped items. `'room'` means the line exceeded its budget. `'there'` marks a duplicate. */
   left: { id: number; why: 'room' | 'there' }[]
 }
 
 /**
- * Items as lines under two headings, what is authoritative first and whole. Each is told by its content where it has that, else by the passage that matched or its headline; with who said it and when, whether it
- * still holds, what it took the place of and why, and the way that led to it. One that does not fit makes way for a shorter one after it.
+ * Format one line per item, authoritative entries first. Uses full content, then a matching passage, then the
+ * headline. Returns the text and reasons for omissions.
  */
 export function tellItems(items: MemoryItem[], { characters = 4000, exact = 1000, headings = {}, numbers = true, remark }: TellOptions = {}): Telling {
   const left: Telling['left'] = [], told = new Set<string>()

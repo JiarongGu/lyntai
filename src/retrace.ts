@@ -1,7 +1,4 @@
-// Looking back on one thing that went on, from its beginning to its end, over a memory and from outside of it.
-//
-// Only what somebody stated makes a story: the name an entry gives, what it came from, what replaced it, how a matter ended. What was merely written next to an entry, or found together with it,
-// does not: that is what `wander` follows. Nothing is stored a second time for this, nothing is searched for once an entry of it is known, and looking back changes nothing.
+// Reconstruct stories from stated relationships and original entries without storing a second copy.
 
 import { dayOf, inTime, oneLine, whenOf } from './entries.ts'
 import { answered, Given, Mistake } from './given.ts'
@@ -16,32 +13,33 @@ const storyTies = ['comes-from', 'led-to', 'same-story', 'left-open-by', 'settle
 /** From how many of the entries that match a topic it looks further. */
 const mostMatches = 20
 
-/** The entries of one thing that went on, in the order they happened, each whole and whether or not it still holds. */
+/** A chronological group of full entries, including past versions. */
 export interface Story {
-  /** Missing where entries came from one another and none names a story. */
+  /** Story name, absent for an unnamed group of related entries. */
   name?: string
   items: MemoryItem[]
-  /** How many more there are, past the `limit`. */
+  /** Number of additional visible entries omitted by the limit. */
   more: number
 }
 
 export interface RetraceQuery {
   taskKey: string
-  /** What it was about: words of any of its entries, or its name. */
+  /** Exact story name or words to search for in its entries. */
   query?: string
-  /** Any entry of it, such as one a walk came upon. */
+  /** Start at this original entry ID. Takes precedence over `query`. */
   id?: number
-  /** The most entries to return: all when left out. What matched stays, then how each story ended, its own entries, and the nearest of the rest. */
+  /** Maximum entries across stories. Defaults to all. Matches and endings get priority. */
   limit?: number
-  /** Shows only the entries of which this is true. */
+  /** Filter the entries displayed in each story. */
   where?: Where
-  /** Follows these kinds of `links` into other stories as well, such as a `reminds-of`. They come after. */
+  /** Follow these extra link kinds into related stories after the direct matches. */
   links?: string[]
 }
 
 /**
- * Brings back the whole of each story a topic or an entry belongs to, the best match's first. An entry that names no story comes with what it came from and what it led to. What belongs together is yours to
- * say: by `story` and `from` in a write, by a `link` of kind `same-story` later. A topic that is part of no story finds none, and an entry that is, itself alone.
+ * Reconstruct stories from original entries, including history. Match by ID, story name or topic. Membership
+ * follows story names, sources, replacements, resolutions and `same-story` links. An isolated ID can return a
+ * single item.
  */
 export async function retrace(memory: Memory, { taskKey, query, id, limit = Infinity, where, links = [] }: RetraceQuery): Promise<Story[]> {
   const known = new Map<number, MemoryItem>()
@@ -150,19 +148,20 @@ async function matching(memory: Memory, taskKey: string, query: string): Promise
 export interface StoryName {
   name: string
   entries: number
-  /** When the first and the latest of them happened. */
+  /** Earliest event time. */
   first: Date
+  /** Latest event time. */
   latest: Date
 }
 
-/** The names stories have, the one last added to first: the name to use again for the same one. */
+/** List named stories with counts and time ranges, latest event first. */
 export async function stories(memory: Memory, taskKey: string, { where }: { where?: Where } = {}): Promise<StoryName[]> {
   const items = await memory.entries({ taskKey, where: (e) => e.story !== undefined && !e.derived && (where?.(e) ?? true) })
   return [...Map.groupBy(items, (i) => i.story!)].map(([name, own]) => ({ name, entries: own.length, first: whenOf(own[0]!), latest: whenOf(own.at(-1)!) }))
     .sort((a, b) => b.latest.getTime() - a.latest.getTime() || (a.name < b.name ? -1 : 1))
 }
 
-/** A tool with which a language model looks back by itself. It changes nothing. `limit` is the most entries it is told, 20 when left out. */
+/** Create a `look_back` tool accepting a topic or entry ID. Returns dated text for up to 20 entries by default. */
 export const retraceTool = (memory: Memory, { taskKey, name = 'look_back', limit = 20, where }: { taskKey: string; name?: string; limit?: number; where?: Where }): Tool => ({
   name,
   description: 'Look back on one thing from its beginning to its end: how it went and how it was for whom, as it was said, each with its day, oldest first. Give a topic, or the \'id\' of any entry that belongs to it. '
@@ -180,7 +179,7 @@ export const retraceTool = (memory: Memory, { taskKey, name = 'look_back', limit
   }),
 })
 
-/** Stories as a block for a prompt, a dated line for each entry, so that what somebody felt then is not taken for what they feel now; with why one holds no longer, where somebody said so. */
+/** Format dated prompt lines oldest first. Includes recorded reasons for endings. */
 export const tellStories = (stories: Story[], heading = '## How it was, as said on each day, one thing at a time and oldest first. It does not say how they feel now'): string =>
   (stories.length === 0 ? '' : [heading, ...stories.flatMap(({ items }) => items.map((i) => {
     const { endedReason } = i.validity ?? {}, notes = [i.story, i.note, i.source, endedReason && `no longer so: ${endedReason}`].filter(Boolean).join('; ')

@@ -3,8 +3,8 @@ import { SqliteStore } from './sqlite/store.ts'
 import type { MemoryStore } from './store.ts'
 
 /**
- * Opens the memory kept in a SQLite file, which may be your application's own, and makes what is missing. A path such as `file:memory.db?mode=ro` opens it for reading alone: then nothing
- * is written, and what would write fails. Or a memory kept by a `MemoryStore` of yours.
+ * Open or create a SQLite memory, or use a synchronous `MemoryStore`. A writable open upgrades older files. Use a
+ * file URI such as `file:memory.db?mode=ro` to read without modifying the database. Call `close()` when finished.
  */
 export function openMemory(kept: string | MemoryStore, options: MemoryOptions = {}): Memory {
   const store = typeof kept === 'string' ? new SqliteStore(kept, options.engine) : kept

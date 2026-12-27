@@ -52,7 +52,7 @@
     }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist"],
+  "files": ["dist", "docs"],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "tsc && node --test \"test/*.test.ts\"",
