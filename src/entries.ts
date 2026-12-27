@@ -67,7 +67,7 @@ export function within(budget: number | undefined, items: MemoryItem[]): MemoryI
   if (budget === undefined) return items
   let spent = 0
   return items.filter((item, i) => {
-    const cost = (item.content?.length ?? item.headline.length + (item.passage?.text.length ?? 0)) + (item.earlier ?? []).reduce((sum, e) => sum + (e.content ?? e.headline).length, 0)
+    const cost = (item.content?.length ?? item.headline.length + (item.passage?.text.length ?? 0)) + (item.earlier ?? []).reduce((sum, e) => sum + (e.content ?? e.headline).length + (e.reason?.length ?? 0), 0)
     const fits = i === 0 || item.grade === 'authoritative' || spent + cost <= budget
     if (fits) spent += cost
     return fits

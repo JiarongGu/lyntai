@@ -159,9 +159,9 @@ export async function stories(memory: Memory, taskKey: string, { where }: { wher
     .sort((a, b) => b.latest.getTime() - a.latest.getTime() || (a.name < b.name ? -1 : 1))
 }
 
-/** Stories as a block for a prompt, a dated line for each entry, so that what somebody felt then is not taken for what they feel now. */
+/** Stories as a block for a prompt, a dated line for each entry, so that what somebody felt then is not taken for what they feel now; with why one holds no longer, where somebody said so. */
 export const tellStories = (stories: Story[], heading = '## How it was, as said on each day, one thing at a time and oldest first. It does not say how they feel now'): string =>
   (stories.length === 0 ? '' : [heading, ...stories.flatMap(({ items }) => items.map((i) => {
-    const notes = [i.story, i.note, i.source].filter(Boolean).join('; ')
+    const { endedReason } = i.validity ?? {}, notes = [i.story, i.note, i.source, endedReason && `no longer so: ${endedReason.replace(/\s+/g, ' ')}`].filter(Boolean).join('; ')
     return `- ${dayOf(whenOf(i))} ${i.by ? `${i.by}: ` : ''}${i.content!.replace(/\s+/g, ' ').trim()}${notes ? ` (${notes})` : ''}`
   }))].join('\n'))

@@ -230,6 +230,33 @@ test('taken back, a dream is as if it had never been: what it had bettered holds
   assert.equal((await memory.ties(all, ['reminds-of'])).length, 1, 'what somebody stated stays theirs')
 })
 
+test('what a dream betters says why where the originals do, and nobody is given a reason they did not say', async (t) => {
+  for (const [reason, isGuess, told] of [['Almonds gave her a rash.', false, 'Almonds gave her a rash.'], ['She likes the farmer.', true, undefined], [undefined, false, undefined]] as const) {
+    const memory = memoryOf(t), shown: Row[][] = [], { ask } = model((rows) => {
+      shown.push(rows)
+      const dream = rows.find((r) => r.dream), last = rows.findLast((r) => !r.dream)!
+      return dream ? [{ kind: 'topic', text: 'Mei takes oat milk now.', reason, evidence: cite(dream.source, last.source), revises: dream.source }] : [{ kind: 'topic', text: 'Mei takes milk in her tea.', evidence: cite(1, 2) }]
+    }, { check: (row) => (row.statements[0] === 'Mei takes milk in her tea.' ? { support: [[]] } : isGuess ? { support: [[1], []] } : {}) })
+    const dreams = dreaming(memory, { ask })
+    await fill(memory, ['Mei drinks tea.', 'Mei takes milk.'])
+    const { entries: [first] } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+    await fill(memory, ['Mei takes oat milk, almonds gave her a rash.'])
+    const { entries: [better] } = await dreams.accept(await dreams.dream({ taskKey: 'me' })), [item] = (await memory.expand(better!)).items
+    assert.deepEqual([item?.earlier?.map((e) => [e.id, e.reason]), (await dreams.hunches('me')).corrected], [[[first, told]], []], 'and what was bettered was not wrong')
+  }
+  // what somebody said of a change is told to the model with the words, and else a line is what it was
+  const memory = memoryOf(t), users: string[] = [], dreams = dreaming(memory, { ask: async ({ user }) => { users.push(user); return '{"changes": [], "reviews": []}' } }), old = await memory.remember({ ...home, content: 'Mei takes almond milk.' })
+  await memory.remember({ ...home, content: 'Mei takes oat milk.', supersedes: [old.id], reason: 'Almonds gave her a rash.' }), await fill(memory, ['Mei drinks tea.'])
+  await dreams.dream({ taskKey: 'me' })
+  assert.deepEqual(rowsIn(users[0]!).map((r) => [Object.keys(r).filter((k) => k !== 'source' && k !== 'date'), (r as { reason?: string }).reason]), [[['reason', 'text'], 'Almonds gave her a rash.'], [['text'], undefined]])
+  // and who looks through a dream may say why a guess was wrong
+  const guess = await memory.remember({ ...home, content: 'Tea at night.' }), seen = await dreams.dream({ taskKey: 'me' }), { entries: [hunch] } = await dreams.accept({ ...seen, found: [{ what: 'entry', form: 'topic', text: 'Tea keeps her up.', from: [guess.id, seen.read.find((id) => id !== guess.id)!], hunch: true }] })
+  await fill(memory, ['Mei sleeps well.'])
+  const next = await dreams.dream({ taskKey: 'me' }), sleeps = next.read.at(-1)!
+  await dreams.accept({ ...next, seen: { ...next.seen, [hunch!]: (await memory.entries({ taskKey: 'me', ids: [hunch!] }))[0]!.revision }, found: [{ what: 'verdict', of: hunch!, outcome: 'corrected', from: [sleeps], reason: 'It was herbal.' }] })
+  assert.equal((await dreams.hunches('me')).corrected[0]?.validity?.endedReason, 'It was herbal.')
+})
+
 test('two that somebody has tied so already are left as they are', async (t) => {
   const memory = memoryOf(t), { ask } = model(() => [{ kind: 'link', text: 'Travel.', evidence: cite(1, 3) }]), dreams = dreaming(memory, { ask }), all = await fill(memory)
   await memory.link(all[0]!, all[2]!, { kind: 'reminds-of', note: 'mine' })

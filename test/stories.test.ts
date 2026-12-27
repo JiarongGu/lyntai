@@ -36,11 +36,13 @@ test('one thing that went on is brought back whole and in the order it happened,
 
 test('a story goes on through what came from its entries, what replaced them, and what somebody said belongs to it', async (t) => {
   const memory = memoryOf(t), dread = await memory.remember({ ...home, content: 'I fear I forget my lines.', at: on(2) }), advice = await memory.remember({ ...home, content: 'We go through them on Sunday.', at: on(3), from: [dread.id] })
-  const monday = await memory.remember({ ...home, content: 'On Monday, then.', at: on(4), supersedes: [advice.id] }), song = await memory.remember({ ...home, content: 'She hummed all day.', at: on(5) })
+  const monday = await memory.remember({ ...home, content: 'On Monday, then.', at: on(4), supersedes: [advice.id], reason: 'Sunday the hall is shut.' }), song = await memory.remember({ ...home, content: 'She hummed all day.', at: on(5) })
   await memory.link(song.id, dread.id, { kind: 'same-story' })
   const other = await memory.remember({ ...home, content: 'The trip to Oslo.', at: on(1), story: 'Oslo', links: [{ to: dread.id, kind: 'reminds-of' }] })
   await memory.remember({ ...home, content: 'All in all a good month.', at: on(30), from: [dread.id, other.id] })
-  assert.deepEqual((await retrace(memory, { taskKey: 'me', id: monday.id })).map((s) => [s.name, ids(s.items)]), [[undefined, [dread.id, advice.id, monday.id, song.id]]])
+  const found = await retrace(memory, { taskKey: 'me', id: monday.id })
+  assert.deepEqual(found.map((s) => [s.name, ids(s.items)]), [[undefined, [dread.id, advice.id, monday.id, song.id]]])
+  assert.deepEqual(tellStories(found).split('\n').slice(2, 4), ['- 2025-11-03 We go through them on Sunday. (no longer so: Sunday the hall is shut.)', '- 2025-11-04 On Monday, then.'])
   assert.deepEqual((await retrace(memory, { taskKey: 'me', id: dread.id, links: ['reminds-of'], where: (e) => e.id !== song.id })).map((s) => s.name), [undefined, 'Oslo'])
   assert.deepEqual((await retrace(memory, { taskKey: 'me', id: other.id })).map((s) => ids(s.items)), [[other.id]])
   assert.deepEqual(await retrace(memory, { taskKey: 'other', id: dread.id }), [])
@@ -114,7 +116,14 @@ test('several heard the same words, each made its own of them, and a correction 
     // told again nothing is written; and the topic leads to what each thinks now, by the first words too
     assert.deepEqual([await ahe.toReconsider(), await shitou.toReconsider(), (await memory.count('companion/ahe')).entries, (await memory.count('said')).entries], [[], [], 4, 4])
     const [held] = await ahe.recall('stop here')
-    assert.deepEqual([held?.text, held?.before.map((u) => u.text), held?.influences[0]?.words[0]?.text, (await words.read(said.id))?.because], ['Xiaoman wants company and no more writing', ['Xiaoman is tired, and not sending me away', 'Xiaoman wants to be alone'], "Let's stop the chapter here, and do stay", 'too few words'])
+    assert.deepEqual([held?.text, held?.before.map((u) => u.text), held?.influences[0]?.words[0]?.text, (await words.read(said.id))?.because, (await words.read(said.id))?.entry.validity?.endedReason, held?.entry.earlier?.map((e) => e.reason)], ['Xiaoman wants company and no more writing', ['Xiaoman is tired, and not sending me away', 'Xiaoman wants to be alone'], "Let's stop the chapter here, and do stay", 'too few words', 'too few words', ['stay was the word left out', 'Shitou has seen this more often']])
+    // an earlier version of this kept the reason as a note of what took the place
+    if (round === 1) {
+      const old = await words.keep('Good night', { by: 'lin', source: 'table-1/1' })
+      await memory.remember({ taskKey: 'said', scope: 'said', content: 'Good night, then', by: 'lin', source: 'table-1/2', note: 'the then was lost', supersedes: [old.id] })
+      assert.equal((await words.read(old.id))?.because, 'the then was lost')
+      await memory.forget('said', [old.id, old.id + 1].filter((id) => id > remark.id))
+    }
     assert.equal((await ahe.find('table-7/13'))?.text, 'Xiaoman wants to be alone')
     await assert.rejects(ahe.understand('Something else', [{ on: remark }], { source: 'table-7/13' }), /One source is one act/)
     memory.close()

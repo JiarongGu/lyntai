@@ -8,8 +8,8 @@ import { checking, reviewing } from './words.ts'
 
 type Raw = Record<string, unknown>
 
-/** What is told of an entry: its words, whose they are and of what day. */
-const lineOf = (item: MemoryItem) => ({ date: dayOf(whenOf(item)), by: item.by, kind: item.kind, story: item.story, note: item.note, text: item.content })
+/** What is told of an entry: its words, whose they are and of what day; and where it took the place of another, the reason somebody gave for that. */
+const lineOf = (item: MemoryItem) => ({ date: dayOf(whenOf(item)), by: item.by, kind: item.kind, story: item.story, note: item.note, reason: item.earlier?.[0]?.reason, text: item.content })
 
 /** The records in lines of JSON; nothing where there is nothing to put together. */
 export function recordsOf({ rows }: Reading): string | undefined {

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import type { MemoryEntry } from '../src/index.ts'
-import { day, embedder, home, ids, memoryOf } from './help.ts'
+import { day, embedder, folder, home, ids, memoryOf } from './help.ts'
 
 test('letters and digits typed full-width find the same ones typed as usual, and the other way round', async (t) => {
   const memory = memoryOf(t)
@@ -103,6 +105,71 @@ test('what holds now tells what it took the place of, with the day that was said
   const [oslo] = (await memory.recall({ taskKey: 'me', query: 'Mei lives', detail: 'full' })).items
   assert.deepEqual(oslo?.earlier?.map((e) => [e.content, e.at, e.end]), [['Mei lives in Rome.', then, last], ['Mei lives in Paris.', first, then]])
   assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'Mei lives', where: (e) => !e.content.includes('Rome') })).items[0]?.earlier?.map((e) => e.id), [paris.id])
+})
+
+test('whoever finds what holds now is told what it was before, and why it changed, where somebody said so', async (t) => {
+  for (const [almond, oat, soy, why, query] of [
+    ['Mei takes almond milk.', 'Mei takes oat milk.', 'Mei takes soy milk.', 'Almonds gave her a rash.', 'Mei milk'],
+    ['小梅喝杏仁奶。', '小梅喝燕麦奶。', '小梅喝豆奶。', '她对杏仁过敏。', '小梅 喝奶'],
+  ] as const) {
+    const memory = memoryOf(t), first = await memory.remember({ ...home, content: almond }), then = await memory.remember({ ...home, content: oat, supersedes: [first.id], reason: ` ${why} ` })
+    const told = async (lens?: string, more: object = {}) => (await memory.recall({ taskKey: 'me', query, lens, ...more })).items
+    for (const lens of [undefined, 'lookup', 'wander']) assert.deepEqual((await told(lens)).map((i) => [i.id, i.earlier?.map((e) => [e.id, e.headline, e.reason])]), [[then.id, [[first.id, almond, why]]]])
+    assert.deepEqual((await told('lookup', { detail: 'full' }))[0]!.earlier![0], { id: first.id, headline: almond, content: almond, at: (await memory.expand(first.id)).items[0]!.written, end: (await memory.expand(first.id)).items[0]!.validity!.end, reason: why })
+    assert.deepEqual([(await memory.expand(first.id)).items[0]?.validity?.endedReason, (await memory.expand(first.id)).items[0]?.validity?.supersededBy], [why, then.id])
+
+    // each change has its own, and one for which nobody gave a reason has none
+    const last = await memory.remember({ ...home, content: soy, supersedes: [then.id] }), changes = async () => (await told('lookup'))[0]!.earlier!.map((e) => [e.id, 'reason' in e, e.reason])
+    assert.deepEqual(await changes(), [[then.id, false, undefined], [first.id, true, why]])
+    // said again without one it keeps it, and with another it has that
+    await memory.remember({ ...home, content: soy, supersedes: [then.id], reason: 'It was cheaper.' }), await memory.remember({ ...home, content: soy, supersedes: [then.id] })
+    assert.deepEqual((await changes())[0], [then.id, true, 'It was cheaper.'])
+    // it is told, and never looked for; what where hides takes its reason along; and it counts among the characters
+    assert.deepEqual([await memory.recall({ taskKey: 'me', query: 'rash 过敏', lens: 'lookup' }).then((r) => r.items), (await told('lookup', { where: (e: MemoryEntry) => e.id !== first.id }))[0]!.earlier?.length], [[], 1])
+    const other = await memory.remember({ ...home, content: `${soy} (2)` })
+    assert.deepEqual([ids(await told('lookup', { charBudget: 2 * soy.length + 4 + almond.length + oat.length + 15 })).length, ids(await told('lookup', { charBudget: 500 })).sort()], [1, [last.id, other.id]])
+  }
+})
+
+test('a reason says why and changes nothing else', async (t) => {
+  const seen = async (reason?: string) => {
+    const memory = memoryOf(t), old = await memory.remember({ ...home, content: 'The office is in Rome.', validTo: new Date('2030-01-01') }), now = await memory.remember({ ...home, content: 'The office is in Oslo.', supersedes: [old.id], ...(reason === undefined ? {} : { reason }) })
+    const of = async (id: number) => { const { validity } = (await memory.expand(id)).items[0]!; return { ...validity, endedReason: undefined } }, states = [await of(old.id)]
+    // what it held is said once more; it replaced something before; its end is taken back, and the time its writer had given it stands
+    await memory.remember({ ...home, content: 'The office is in Rome.', validFrom: new Date('2020-01-01'), validTo: new Date('2030-01-01') }), states.push(await of(old.id))
+    await memory.remember({ ...home, content: 'The office was in Bonn.', validFrom: new Date('2010-01-01') }), await memory.remember({ ...home, content: 'The office is in Rome.', validFrom: new Date('2020-01-01'), supersedes: [3] }), states.push(await of(3))
+    await memory.reopen(old.id, { taskKey: 'me' }), states.push(await of(old.id))
+    return [states, (await memory.expand(old.id)).items[0]!.validity?.endedReason, now.id]
+  }
+  assert.deepEqual(await seen('The rent went up.'), await seen())
+
+  const memory = memoryOf(t), old = await memory.remember({ ...home, content: 'The office is in Rome.' })
+  await assert.rejects(memory.remember({ ...home, content: 'The office is in Oslo.', supersedes: [old.id], reason: ' ' }), /reason is blank/)
+  await assert.rejects(memory.remember({ ...home, content: 'The office is in Oslo.', reason: 'The rent went up.' }), /goes with `supersedes`/)
+  // one that somebody had ended has a reason already, and neither of the two is to be lost
+  await memory.end(old.id, { taskKey: 'me', reason: 'It burnt down.' })
+  await assert.rejects(memory.remember({ ...home, content: 'The office is in Oslo.', supersedes: [old.id], reason: 'The rent went up.' }), /had been ended already, with a reason of its own/)
+  assert.equal((await memory.count('me')).entries, 1)
+  await memory.remember({ ...home, content: 'The office is in Oslo.', supersedes: [old.id] })
+  assert.equal((await memory.recall({ taskKey: 'me', query: 'office', lens: 'lookup' })).items[0]?.earlier?.[0]?.reason, 'It burnt down.')
+  await memory.reopen(old.id, { taskKey: 'me' })
+  assert.equal((await memory.expand(old.id)).items[0]?.validity, undefined)
+})
+
+test('a reason was said with what took the place, and is forgotten with that', async (t) => {
+  const path = join(folder(t), 'memory.db'), memory = memoryOf(t, {}, path), old = await memory.remember({ ...home, content: 'Mei lives in Paris.' }), now = await memory.remember({ ...home, content: 'Mei lives in Berlin.', supersedes: [old.id], reason: 'Quixotically, for a job. 因为换了工作。' })
+  await memory.forget('me', [now.id])
+  const { validity } = (await memory.expand(old.id)).items[0]!
+  assert.deepEqual([validity?.end !== undefined, validity?.endedReason], [true, undefined])
+  // it can give way to another then, and what somebody had ended for a reason of its own keeps that
+  const rome = await memory.remember({ ...home, content: 'Mei lives in Rome.', supersedes: [old.id], reason: 'For love.' }), ended = await memory.remember({ ...home, content: 'Otto sings.' })
+  await memory.end(ended.id, { taskKey: 'me', reason: 'He lost his voice.' })
+  const flute = await memory.remember({ ...home, content: 'Otto plays the flute.', supersedes: [ended.id] })
+  await memory.forget('me', [flute.id])
+  assert.deepEqual([(await memory.expand(rome.id)).items[0]?.earlier?.[0]?.reason, (await memory.expand(ended.id)).items[0]?.validity?.endedReason], ['For love.', 'He lost his voice.'])
+  await memory.scrub(), memory.close()
+  const left = readdirSync(join(path, '..')).map((f) => readFileSync(join(path, '..', f)))
+  for (const word of ['uixotic', '换了工']) assert.ok(left.every((bytes) => !bytes.includes(word)), word)
 })
 
 test('an end that was a mistake can be taken back', async (t) => {

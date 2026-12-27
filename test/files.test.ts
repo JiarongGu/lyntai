@@ -41,6 +41,16 @@ test('a file of the first version opens as it is, and tells what it told', async
   assert.equal((await memory.remember({ ...home, content: 'Mei lives in Berlin.' })).id, berlin.id, 'the same words are the entry they were')
 })
 
+test('why something changed is read from a file of the .NET library, which kept it with what gave way', async (t) => {
+  for (const isAlone of [false, true]) {
+    const path = fileOf(t, 'first'), db = new DatabaseSync(path)
+    db.exec("UPDATE lyntai_memory_node SET ended_reason = 'She found work there.' WHERE superseded_by IS NOT NULL")
+    db.close()
+    const memory = memoryOf(t, { now: () => new Date(Date.UTC(2026, 5, 1)) }, isAlone ? alone(path) : path), [berlin] = (await memory.recall({ taskKey: 'me', query: 'Mei lives', lens: 'lookup' })).items
+    assert.deepEqual([berlin?.headline, berlin?.earlier?.map((e) => [e.headline, e.reason])], ['Mei lives in Berlin.', [['Mei lives in Paris.', 'She found work there.']]])
+  }
+})
+
 test('a file of a later version tells all that somebody said in it, with who, when, and what it is found by', async (t) => {
   for (const name of ['middle', 'main']) {
     const memory = memoryOf(t, { embedder, threadKey: 'thread' }, fileOf(t, name)), all = await inWords(memory, 'history')

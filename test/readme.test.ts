@@ -43,7 +43,8 @@ test('what the README shows runs, and does what is said beside it', async (t) =>
     return ((await import(pathToFileURL(file).href)) as { told: Record<string, any> }).told
   }
 
-  const first = await run("openMemory('memory.db')", 'items, around')
+  const first = await run("openMemory('memory.db')", 'items, around, before')
+  assert.deepEqual([first.before.headline, first.before.reason], ['Mei lives in Paris.', 'She found work there.'])
   assert.deepEqual([first.items[0].headline, first.around.items.map((i: { headline: string }) => i.headline)], ['Mei lives in Paris.', ['Mei lives in Paris.', 'She asked us to water the plants.']])
   const { asked, talk } = await run('stage fright', 'asked, talk')
   assert.deepEqual([talk.length, (await given.memory.recall({ taskKey: 'home', query: 'stage fright' })).items[0]?.id], [2, asked.id])

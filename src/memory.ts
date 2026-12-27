@@ -396,9 +396,10 @@ export class Memory {
   #remember(write: MemoryWrite, fresh: Fresh[]): number {
     const { taskKey, scope, content, kind, validFrom, validTo, derived } = write, now = this.#now()
     if (!content.trim()) throw new TypeError('content is blank')
-    notBlank(write, ['occurrence', 'kind', 'by', 'source', 'story', 'recheck'])
+    notBlank(write, ['occurrence', 'kind', 'by', 'source', 'story', 'recheck', 'reason'])
     if (validFrom && validTo && validTo < validFrom) throw new RangeError('validTo is before validFrom')
     const replaced = [...new Set(write.supersedes)], from = [...new Set(write.from)]
+    if (write.reason !== undefined && replaced.length === 0) throw new TypeError('reason says why others are replaced, so it goes with `supersedes`; what you want to say of the entry itself is a `note`')
     if (derived && from.length === 0) throw new TypeError('what is derived says from which entries it is')
     const start = startOf(write, now, this.#store.get(replaced)), sources = from.map((id) => this.#own(id, taskKey))
     if (derived && replaced.length > 0) {
@@ -424,7 +425,7 @@ export class Memory {
       ...identity, ...stated, apart, derived, headline: headline ?? (grade === 'authoritative' ? content : headlineOf(content)), position: here, stability: this.#parts.forgetting.initialStability * (tick?.firmness ?? 1), now,
     })
     if (held) this.#store.state(id, { ...stated, headline }, { now, used: here })
-    if (replaced.length > 0) this.#supersede(id, replaced, taskKey, now)
+    if (replaced.length > 0) this.#supersede(id, replaced, write.reason?.trim(), taskKey, now)
     for (const node of sources) {
       this.#store.tie({ from: id, to: node.id, kind: 'comes-from', position: here, connects: !isQuiet, seen: standOf(node, now) })
       this.#store.tie({ from: node.id, to: id, kind: 'led-to', position: here, connects: !isQuiet })
@@ -449,9 +450,9 @@ export class Memory {
     if (foundBy) fresh.push({ id, isQuiet: true, wordings: this.#store.keepWordings(id, wordingsOf(foundBy), now) })
   }
 
-  #supersede(by: number, replaced: number[], taskKey: string, now: Date): void {
+  #supersede(by: number, replaced: number[], reason: string | undefined, taskKey: string, now: Date): void {
     const { validity } = this.#entry(by)!, start = validity?.from ?? now
-    if (validity?.endedReason !== undefined || (validity?.end && validity.end <= start)) throw new Error(`entry ${by} has an end of its own by then, so it can replace nothing`)
+    if ((validity?.endedReason !== undefined && validity.supersededBy === undefined) || (validity?.end && validity.end <= start)) throw new Error(`entry ${by} has an end of its own by then, so it can replace nothing`)
     const after = new Set<number>()
     for (let next = validity?.supersededBy; next !== undefined && !after.has(next); next = this.#entry(next)?.validity?.supersededBy) after.add(next)
     for (const id of replaced) {
@@ -460,7 +461,8 @@ export class Memory {
       const { validity: held } = this.#own(id, taskKey)
       if (held?.supersededBy !== undefined && held.supersededBy !== by && this.#entry(held.supersededBy)) throw new Error(`entry ${id} was already replaced by entry ${held.supersededBy}; replace that one instead`)
       if (held?.from && start < held.from) throw new RangeError(`entry ${id} began after the entry that would replace it`)
-      this.#store.supersede(id, by, start)
+      if (reason !== undefined && held?.endedReason !== undefined && held.supersededBy === undefined) throw new Error(`entry ${id} had been ended already, with a reason of its own, which another would take the place of; replace it without one, or \`reopen\` it first`)
+      this.#store.supersede(id, by, start, reason)
     }
   }
 
@@ -753,7 +755,7 @@ export class Memory {
     return rows.map((row) => {
       const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, content, ...entry } = node
       const from = sources.get(node.id) ?? [], changed = from.filter((s) => isOtherwise(s.node, s.seen, now)).map((s) => s.node.id)
-      const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end! }))
+      const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end!, ...(n.validity!.endedReason === undefined ? {} : { reason: n.validity!.endedReason }) }))
       return {
         ...entry, content: whole ? content : undefined, passage, score, relevance, retrievability: this.#remembered(node, here), reach,
         from: from.length > 0 ? from.map((s) => s.node.id) : undefined, changed: changed.length > 0 ? changed : undefined, earlier: before.length > 0 ? before : undefined,

@@ -38,6 +38,7 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   them is forgotten. The core sees to that for all, whoever made it.
 - An entry goes on changing after something was read of it. So whoever writes later than it read says which `revision` it saw, within one `change`.
 - What an application writes is never taken for something the memory noted: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`.
+- Why something was replaced or ended stands with what gave way, and is told with it to whoever finds what holds now. It is somebody's word: nobody makes one up, and it says why and changes nothing else. A model that gives none has given none.
 - `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may.
 - Table and column names in `src/sqlite/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns; never rename one or give it another meaning. What is in the
   file and is no entry stands under the engine that `ownOf` names, or in a table of its own, so that a program that does not know it never sees it.

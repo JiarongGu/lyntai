@@ -70,8 +70,9 @@ const stateOf = (words: Saying[]): string => (words.length === 0 ? 'erased' : `$
 export function sharedWords(memory: Memory, taskKey: string) {
   const own = async (id: number) => (await memory.entries({ taskKey, ids: [id] }))[0]
   async function sayingOf(entry: MemoryItem): Promise<Saying> {
-    const { id, by = '', source = '', content, validity } = entry, by_ = validity?.supersededBy
-    const because = by_ === undefined ? validity?.endedReason : (await own(by_))?.note
+    const { id, by = '', source = '', content, validity } = entry
+    // an earlier version kept why one was corrected as a note of what took its place
+    const because = validity?.endedReason ?? (validity?.supersededBy === undefined ? undefined : (await own(validity.supersededBy))?.note)
     return { id, text: content!, by, source, stands: !validity?.end, ...(because === undefined ? {} : { because }), entry }
   }
   const read = async (id: number): Promise<Saying | undefined> => { const entry = await own(id); return entry && sayingOf(entry) }
@@ -97,7 +98,7 @@ export function sharedWords(memory: Memory, taskKey: string) {
         const made = now.entry.validity?.supersededBy === undefined ? undefined : await read(now.entry.validity.supersededBy)
         return made && made.text === text && made.by === how.by && made.source === how.source ? made : undefined
       }
-      const id = await memory.change((change) => (change.entry(old.id)?.revision === old.entry.revision ? change.remember({ ...write, note: why, supersedes: [old.id] }) : undefined))
+      const id = await memory.change((change) => (change.entry(old.id)?.revision === old.entry.revision ? change.remember({ ...write, supersedes: [old.id], reason: why }) : undefined))
       return id === undefined ? undefined : read(id)
     },
 
@@ -225,7 +226,7 @@ function companionOf(memory: Memory, words: Pick<SharedWords, 'taskKey' | 'since
       const write = writeOf(text, rests, { source, why, because, before: old.id, line: [...line, first, ...kept.map((k) => k.source)] }, metadata)
       const id = await memory.change((change) => {
         const now = change.entry(old.id)
-        return now?.revision === old.entry.revision && !now.validity?.end ? change.remember({ ...write, supersedes: [old.id] }) : undefined
+        return now?.revision === old.entry.revision && !now.validity?.end ? change.remember({ ...write, supersedes: [old.id], reason: why }) : undefined
       })
       return id === undefined ? undefined : tell((await own([id]))[0]!)
     },

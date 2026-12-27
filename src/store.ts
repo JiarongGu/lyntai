@@ -141,13 +141,14 @@ export interface MemoryStore {
   earlier(ids: number[]): Map<number, Node[]>
 
   touch(id: number, position: number, held?: { stability: number; difficulty: number }): void
-  supersede(id: number, by: number, at: Date): void
+  /** Says that one has taken its place, and why; without a reason the one it has stays. */
+  supersede(id: number, by: number, at: Date, reason?: string): void
   /** False when it had been ended before, which then stands. */
   end(id: number, reason: string, at: Date): boolean
-  /** Takes back that it was ended or replaced. */
+  /** Takes back that it was ended or replaced, with the reason. */
   reopen(id: number): void
   confirm(id: number, at: Date): void
-  /** Deletes these entries of a task, or all of it; what one that was derived had taken the place of holds again. Says how many went. */
+  /** Deletes these entries of a task, or all of it, and why they had taken the place of others; what one that was derived had taken the place of holds again. Says how many went. */
   remove(taskKey: string, ids?: number[]): number
   /** What may have faded: neither history, nor authoritative, nor kept apart, nor what another entry came from. By how many of its stabilities it is old, or by when it was last written. */
   fading(taskKey: string, scope: string | undefined, by: { position: number; past: number; before?: Date }): number[]

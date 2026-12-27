@@ -17,6 +17,8 @@ const inQuestion = 'AND n.standing IS @standing AND (@kind IS NULL OR n.entry_ki
 /** The entries of these numbers. What else is asked of them has a `+` before the engine: SQLite would go by its index otherwise, through all there are, to come by a few. */
 const byIds = 'n.id IN (SELECT value FROM json_each(@ids))'
 const isOver = '(n.superseded_at IS NOT NULL OR n.valid_to IS NOT NULL)'
+/** That the reason an entry has came with what took its place, and not with an end of its own: such an end is where it stopped holding, before it was replaced. */
+const cameWithSuccessor = '(superseded_at IS NOT NULL AND (valid_to IS NULL OR valid_to > superseded_at))'
 /** The entry that another wording finds. */
 const ownerOf = 'CAST(substr(n.occurrence, 5) AS INTEGER)'
 /** The rows by which an entry can be found: its own, and those of its other wordings; and the entry each of them means. */
@@ -141,7 +143,8 @@ export class SqliteStore implements MemoryStore {
     // an entry that was ended keeps the time it held
     const changes = {
       headline: 'COALESCE(@headline, headline)', grade: 'COALESCE(@grade, grade)', metadata: metadata === undefined ? 'metadata' : '@metadata', recheck: 'COALESCE(@recheck, recheck)',
-      valid_from: 'CASE WHEN ended_reason IS NULL THEN COALESCE(@validFrom, valid_from) ELSE valid_from END', valid_to: 'CASE WHEN ended_reason IS NULL THEN COALESCE(@validTo, valid_to) ELSE valid_to END',
+      valid_from: `CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN COALESCE(@validFrom, valid_from) ELSE valid_from END`,
+      valid_to: `CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN COALESCE(@validTo, valid_to) ELSE valid_to END`,
     }
     this.#run(`UPDATE lyntai_memory_node SET ${Object.entries(changes).map(([column, value]) => `${column} = ${value}`).join(', ')}, days = COALESCE(@days, days), written_at = @now,
         last_recalled_position = COALESCE(@used, last_recalled_position), content_hash = COALESCE(@hash, content_hash), occurrence = CASE WHEN @hash IS NULL THEN occurrence ELSE @occurrence END,
@@ -307,8 +310,8 @@ export class SqliteStore implements MemoryStore {
       WHERE id = @id AND engine = @engine`, { id, position, ...held })
   }
 
-  supersede(id: number, by: number, at: Date): void {
-    this.#run('UPDATE lyntai_memory_node SET superseded_by = @by, superseded_at = @at, revision = revision + 1 WHERE id = @id AND engine = @engine', { id, by, at: timeText(at) })
+  supersede(id: number, by: number, at: Date, reason?: string): void {
+    this.#run('UPDATE lyntai_memory_node SET superseded_by = @by, superseded_at = @at, ended_reason = COALESCE(@reason, ended_reason), revision = revision + 1 WHERE id = @id AND engine = @engine', { id, by, at: timeText(at), reason })
   }
 
   end(id: number, reason: string, at: Date): boolean {
@@ -318,7 +321,7 @@ export class SqliteStore implements MemoryStore {
 
   reopen(id: number): void {
     // when somebody ended it, that was its end from then on, whatever its writer had said before
-    this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, valid_to = CASE WHEN ended_reason IS NULL THEN valid_to END, ended_reason = NULL, revision = revision + 1
+    this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, valid_to = CASE WHEN ended_reason IS NULL OR ${cameWithSuccessor} THEN valid_to END, ended_reason = NULL, revision = revision + 1
       WHERE id = @id AND engine = @engine AND (superseded_at IS NOT NULL OR ended_reason IS NOT NULL)`, { id })
   }
 
@@ -329,6 +332,9 @@ export class SqliteStore implements MemoryStore {
   remove(taskKey: string, ids?: number[]): number {
     const values = { taskKey, ids: ids && listed(ids) }
     if (ids) {
+      // why one took the place of another was said with it
+      this.#run(`UPDATE lyntai_memory_node SET ended_reason = NULL, revision = revision + 1 WHERE ended_reason IS NOT NULL AND ${cameWithSuccessor}
+        AND superseded_by IN (SELECT n.id FROM lyntai_memory_node n WHERE ${byIds} AND +n.engine = @engine AND n.task_key = @taskKey)`, values)
       this.#run(`UPDATE lyntai_memory_node SET superseded_by = NULL, superseded_at = NULL, revision = revision + 1
         WHERE superseded_by IN (SELECT n.id FROM lyntai_memory_node n WHERE ${byIds} AND n.derived = 1 AND +n.engine = @engine AND n.task_key = @taskKey)`, values)
     }

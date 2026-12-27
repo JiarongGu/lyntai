@@ -34,9 +34,10 @@ const { items } = await memory.recall({ taskKey: 'home', query: 'where does Mei 
 // by what was written around it, though it shares no word
 const around = await memory.expand(paris.id, { lens: 'wander' })
 
-// corrected: the new fact answers, the old one is history
-await memory.remember({ ...here, content: 'Mei lives in Berlin.', supersedes: [paris.id] })
-await memory.recall({ taskKey: 'home', query: 'Mei lives' })                        // Berlin
+// corrected: the new fact answers, and says what it was before and why it changed
+await memory.remember({ ...here, content: 'Mei lives in Berlin.', supersedes: [paris.id], reason: 'She found work there.' })
+const { items: [berlin] } = await memory.recall({ taskKey: 'home', query: 'Mei lives' })
+const [before] = berlin.earlier                                                     // { headline: 'Mei lives in Paris.', reason: 'She found work there.', at, end, … }
 await memory.recall({ taskKey: 'home', query: 'Mei lives', validity: 'history' })   // both, Paris with its end and its successor
 
 memory.close()
@@ -123,7 +124,7 @@ Without a lens a recall finds, brings what is tied to that, and remembers it bet
 
 | | |
 |---|---|
-| `remember` | stores an entry; `supersedes` replaces others, `links` says what it has to do with others, `from` which it came from |
+| `remember` | stores an entry; `supersedes` replaces others, and `reason` says why; `links` says what it has to do with others, `from` which it came from |
 | `amend` | says more of an entry by its id, without its words: other wordings to find it by, a note, a source, who said it |
 | `recall` | finds, best first and what is authoritative after the rest, as headlines, matching passages or whole |
 | `expand`, `walk` | opens one entry with what it is tied to; goes on from a recall, tie after tie, for as long as you read |
@@ -141,8 +142,11 @@ Without a lens a recall finds, brings what is tied to that, and remembers it bet
 
 An entry can say who said it (`by`), when (`at`), where that can be read again (`source`: a file, say, with the line in `metadata`), what you want to
 add (`note`), what sort of entry it is (`kind`, a word of yours) and in what `story` it belongs. All of it comes back with every find. So does
-what it took the place of, in `earlier`, with the day each was said and the day it stopped holding; and `changed` names what it came from and has since been
+what it took the place of, in `earlier`, with the day each was said, the day it stopped holding and the `reason`, where somebody gave one; and `changed` names what it came from and has since been
 corrected or ended.
+
+Why something changed often matters more than what it changed to: whoever would change it back sees what spoke against that. So it is told at once, to whoever finds what holds now, and nobody has to go through the history for it. It is never made
+up: where nobody said why, there is no `reason`. The words themselves stay as they were said, the old and the new, and the reason stands beside them.
 
 ```js
 const asked = await memory.remember({ ...here, content: 'I am afraid I will forget my lines.', by: 'Mei', at: new Date('2026-03-02'), source: 'chat/41' })
@@ -280,7 +284,8 @@ time, a `topic` that sums up, a `merge` of what was said twice) and links betwee
   sooner by itself. The dream's own words come when there are no originals to give: they were deleted by `fold`, are in another scope than you ask for, or are of a kind kept `apart`; or when you ask for its `kind`, or made it `authoritative`.
 - **What `where` hides is not told in a dream's words either**, by `lookup`: of a dream made from it you get those of the others that you may see, and never the dream.
 - **`derived` says otherwise for one recall**, or for a lens of yours: `'itself'` tells what dreams wrote by `lookup` as well, `'sources'` hands out originals by any way of reading, and `'nothing'` finds as if nothing had been written by them.
-- **It never changes what somebody said.** It may better an entry of an earlier dream, or say that one was wrong.
+- **It never changes what somebody said.** It may better an entry of an earlier dream, or say that one was wrong. Where the originals say why it is otherwise now, the better one tells that, in `earlier`; of a `hunch`, which says more than they do, no reason is told. For one that was wrong the model names the entry that says otherwise, and no more; you can
+  put your own `reason` into that finding.
 - **How strictly it is checked is a setting.** `check: 'soft'`, the usual: what contradicts its sources, or says of one thing what they say of another, is left out; a detail may be missing. `'strict'` goes claim by claim, and leaves out a merge that loses what any of its
   entries said. `false` saves the call and puts more together, but nothing tells a guess from what was said.
 - **A guess is marked.** `dreamOf(item)` says whether an entry is a `hunch`: show that wherever you show the entry. What is said later can bear one out, or prove it wrong. `dreams.judge(id, { taskKey, outcome: 'wrong', reason })` takes one back alone: it stays as history, does not come back in the same words, what was built on
@@ -382,7 +387,7 @@ it is refused. A file that an earlier version of this package wrote is read so a
 
 ### What is forgotten
 
-`forget` deletes entries, their history, ties and vectors, and whatever was `derived` from them. What somebody wrote from them stays, and so does a name that a model gave to *other* entries for what they are about. The words are overwritten in the file and taken out of the
+`forget` deletes entries, their history, ties and vectors, and whatever was `derived` from them. What somebody wrote from them stays, and so does a name that a model gave to *other* entries for what they are about. Why it had taken the place of another was said with it, and goes as well. The words are overwritten in the file and taken out of the
 index. SQLite may have left a copy of a few letters where a row had been before it was moved: `await memory.scrub()` writes the file anew and wipes these, and the `-wal` file too. That takes about a second for each 100 MB, on the thread that calls it, so do it when nobody is
 waiting. It is refused where a table of yours has rows without an `INTEGER PRIMARY KEY`, for these may get other numbers. A backup holds what it held.
 

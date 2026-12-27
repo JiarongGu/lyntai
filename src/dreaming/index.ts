@@ -60,13 +60,13 @@ export type Finding =
     general?: true
     /** Not all of it is said there. */
     hunch?: true
-    /** The entry of an earlier dream that it stands instead of. */
+    /** The entry of an earlier dream that it stands instead of. The `reason` is told with that then, unless this is a `hunch`: of one nobody can say which part was guessed. */
     revises?: number
   }
   /** Two entries that have to do with one another. Of kind `reminds-of`, unless you say what it is: `disputes`, `amends`. */
   | { what: 'link'; text: string; from: number[]; kind?: string }
-  /** What an entry that was read now says of an earlier hunch. */
-  | { what: 'verdict'; of: number; outcome: 'confirmed' | 'corrected'; from: number[] }
+  /** What an entry that was read now says of an earlier hunch. The model says no more than which entry it is; you may add the `reason` why the hunch was wrong. */
+  | { what: 'verdict'; of: number; outcome: 'confirmed' | 'corrected'; from: number[]; reason?: string }
 
 /** Plain data, to look through now or later. Nothing is written before it is accepted. */
 export interface Dream {
@@ -199,7 +199,7 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
           change.link(from, to, { kind: tie, symmetric: tie === 'reminds-of', note: f.text })
           record.tied.push([from, to, tie], ...(tie === 'reminds-of' ? [[to, from, tie] as [number, number, string]] : []))
         } else if (f.outcome === 'confirmed') bearOut(change, taskKey, f.of), record.confirmed!.push(f.of)
-        else if (change.end(f.of, { taskKey, reason: `entry ${f.from[0]} says otherwise` })) record.corrected!.push(f.of)
+        else if (change.end(f.of, { taskKey, reason: f.reason ?? `entry ${f.from[0]} says otherwise` })) record.corrected!.push(f.of)
       }
       if (fold) {
         const folded = sound.flatMap((f) => (f.what === 'entry' ? f.from : []))
@@ -217,7 +217,7 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     }, { scope } = change.entry(f.from[0]!)!
     // what stands in the place of deleted entries is all there is of them, and says which they were
     if (fold) return change.remember({ taskKey, scope, kind, content: f.text, from: f.from, metadata: { ...metadata, 'dream.folded': JSON.stringify(f.from) } })
-    return change.remember({ taskKey, scope, kind, content: f.text, derived: true, from: [...f.from, ...f.builtOn ?? []], supersedes: f.revises === undefined ? undefined : [f.revises], metadata })
+    return change.remember({ taskKey, scope, kind, content: f.text, derived: true, from: [...f.from, ...f.builtOn ?? []], ...(f.revises === undefined ? {} : { supersedes: [f.revises], reason: f.hunch ? undefined : f.reason }), metadata })
   }
 
   function bearOut(change: Changes, taskKey: string, entry: number): void {
@@ -299,7 +299,7 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
 
     /** The hunches there have been: those borne out, those found wrong, and those nobody knows of yet. */
     async hunches(taskKey: string): Promise<Record<'confirmed' | 'corrected' | 'open', MemoryItem[]>> {
-      const all = (await memory.entries({ taskKey, kind })).filter((e) => e.metadata?.['dream.hunch'] || e.metadata?.['dream.confirmed']), isOver = (e: MemoryItem) => e.validity?.endedReason !== undefined
+      const all = (await memory.entries({ taskKey, kind })).filter((e) => e.metadata?.['dream.hunch'] || e.metadata?.['dream.confirmed']), isOver = (e: MemoryItem) => e.validity?.endedReason !== undefined && e.validity.supersededBy === undefined
       return { confirmed: all.filter((e) => !isOver(e) && e.metadata!['dream.confirmed']), corrected: all.filter(isOver), open: all.filter((e) => !e.validity?.end && e.metadata!['dream.hunch']) }
     },
   }

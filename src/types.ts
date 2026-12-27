@@ -53,6 +53,11 @@ export interface MemoryWrite {
   validTo?: Date
   /** The entries this one replaces. They end where it starts, and stay readable as history. */
   supersedes?: number[]
+  /**
+   * Why it replaces them, where somebody said so. It is told with them, to whoever finds this one, in `earlier`; and never searched. Left out when they are replaced once more by it, what was
+   * said before stays.
+   */
+  reason?: string
   /** What this entry has to do with others, as the writer knows it. */
   links?: MemoryLink[]
 }
@@ -183,6 +188,7 @@ export interface Validity {
   /** The first instant it no longer held. */
   end?: Date
   supersededBy?: number
+  /** Why it was ended or replaced, where somebody said so. */
   endedReason?: string
 }
 
@@ -240,6 +246,8 @@ export interface Earlier {
   /** When it was said, or written where nobody says, and when it stopped holding. */
   at: Date
   end: Date
+  /** Why it gave way, as whoever replaced or ended it put it. Missing where nobody said. */
+  reason?: string
 }
 
 export interface MemoryRecall {
