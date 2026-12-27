@@ -103,11 +103,11 @@ test('how strictly it is checked is a setting', async (t) => {
     const memory = memoryOf(t), { ask, calls } = model(propose, { check })
     await fill(memory)
     const dream = await dreaming(memory, { ask, ...settings }).dream({ taskKey: 'me' })
-    return [dream.found.map((f) => `${f.what === 'verdict' ? '' : f.text.split(' ')[0]}${f.what === 'entry' && f.hunch ? '?' : ''}`), calls.length]
+    return [dream.found.map((f) => `${f.what === 'verdict' ? '' : f.text.split(' ')[0]}${f.what === 'entry' && f.hunch ? '?' : ''}`), calls.length, dream.refused.map((f) => ('text' in f ? f.text.split(' ')[0] : ''))]
   }
-  assert.deepEqual(await found({}), [['Tea?', 'Mei'], 2], 'soft: a detail may be missing, and what says more than was said is a hunch')
-  assert.deepEqual(await found({ check: 'strict' }), [['Tea?'], 2])
-  assert.deepEqual(await found({ check: false }), [['Mei', 'Tea', 'Mei', 'Otto', 'Nobody'], 1])
+  assert.deepEqual(await found({}), [['Tea?', 'Mei'], 2, ['Mei', 'Otto', 'Nobody']], 'soft: a detail may be missing, and what says more than was said is a hunch')
+  assert.deepEqual(await found({ check: 'strict' }), [['Tea?'], 2, ['Mei', 'Mei', 'Otto', 'Nobody']], 'and what did not pass can be looked at')
+  assert.deepEqual(await found({ check: false }), [['Mei', 'Tea', 'Mei', 'Otto', 'Nobody'], 1, []])
   await assert.rejects(found({ check: 'hard' as never }), /neither false nor 'soft' nor 'strict'/)
   const checker = model(() => [], { check: () => ({ contradicts: true }) })
   assert.deepEqual((await found({ checkedBy: checker.ask }))[0], [])

@@ -93,11 +93,13 @@ test('a listener that fails itself does not fail the write', async (t) => {
 
 test('vectors of another model are not compared until they are made again', async (t) => {
   const changing = { ...embedder }
-  const memory = memoryOf(t, { embedder: changing })
-  await memory.remember({ ...home, content: 'The yard needs water.' })
+  const memory = memoryOf(t, { embedder: changing }), yard = await memory.remember({ ...home, content: 'The yard needs water.' })
   changing.model = 'another'
-  const found = async () => (await memory.recall({ taskKey: 'me', query: 'garden' })).items.length
+  const found = async () => (await memory.recall({ taskKey: 'me', query: 'garden' })).items.filter((i) => i.id === yard.id).length
   assert.equal(await found(), 0)
+  await memory.remember({ taskKey: 'me', scope: 'work', content: 'The lease is signed.', foundBy: ['rent'] })
+  changing.model = 'a third'
+  assert.deepEqual([await memory.reindex('me', 'work'), await found()], [{ embedded: 2, failed: 0 }, 0], 'one scope alone, with the other wordings in it')
   assert.deepEqual(await memory.reindex('me'), { embedded: 1, failed: 0 })
   assert.equal(await found(), 1)
 })

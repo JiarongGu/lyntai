@@ -124,21 +124,21 @@ Without a lens a recall finds, brings what is tied to that, and remembers it bet
 
 | | |
 |---|---|
-| `remember` | stores an entry; `supersedes` replaces others, and `reason` says why; `links` says what it has to do with others, `from` which it came from |
+| `remember` | stores an entry; `supersedes` replaces others, and `reason` says why; `links` says what it has to do with others, `from` which it came from; what is in `ifNew` is said only where the words are new |
 | `amend` | says more of an entry by its id, without its words: other wordings to find it by, a note, a source, who said it |
 | `recall` | finds, best first and what is authoritative after the rest, as headlines, matching passages or whole |
 | `expand`, `walk` | opens one entry with what it is tied to; goes on from a recall, tie after tie, for as long as you read |
 | `around` | what was said before and after an entry, in the same conversation |
-| `entries` | all entries of a story, a source, a kind or a day, in the order they were said: nothing is searched for |
+| `entries` | all entries of a story, a source, a kind or a day, in the order they were said: nothing is searched for. By `content`, whether you have told it these very words already |
 | `sources` | where the entries come from, and how recent each source is |
 | `ties`, `link` | the ties entries have; ties two afterwards |
 | `findUpdates` | the entries a new one may be a correction of, for you to confirm |
-| `end`, `reopen` | ends an entry nothing replaces, with the reason; takes an end back that was a mistake |
+| `end`, `reopen` | ends an entry, with the reason: nothing replaces it, or an entry does that is there already, which `by` names; takes an end back that was a mistake |
 | `due`, `confirm` | what has a `recheck`, a text of your own, and waits for somebody to look; says that you looked |
 | `change` | makes several changes whole or not at all |
 | `note`, `notes` | what something [built on the memory](#something-of-your-own) keeps beside it |
 | `forget`, `scrub`, `prune` | deletes entries, a scope or a task; wipes [the last of it](#what-is-forgotten); deletes what has faded |
-| `count`, `reindex`, `relink`, `close` | |
+| `count`, `reindex`, `relink`, `close` | how much there is, and how much has faded; embeds what has no vector yet; ties what is there by another [`linking`](#every-part-can-be-exchanged) |
 
 An entry can say who said it (`by`), when (`at`), where that can be read again (`source`: a file, say, with the line in `metadata`), what you want to
 add (`note`), what sort of entry it is (`kind`, a word of yours) and in what `story` it belongs. All of it comes back with every find. So does
@@ -162,6 +162,7 @@ const talk = await memory.around(asked.id, { before: 2, after: 5 })
   entry, by a tie, is still reached.
 - **Kinds that would get in the way**, such as a log, can be kept `apart`: `openMemory(path, { apart: { log: true } })`. Then they are told only when you ask for
   that `kind`, or go through `entries`, and change nothing about what else is found.
+- **A long text is found less well**, and costs its whole length wherever it is read. `inPieces(text, 4000)` cuts it where a reader would stop, for you to write each as an entry; with `sizes: { longest: 4000 }` a longer one is refused, for whoever forgets.
 - **Letters typed full-width** (ＮＯＶＡ) are found as usual ones, and the other way round. Chinese and other scripts without spaces are found by pairs of characters.
 
 ### Models
@@ -178,7 +179,7 @@ const memory = openMemory('models.db', {
 ```
 
 Without `embedder` nothing is found by meaning, only by words ("car" does not find "automobile"), and entries that resemble one
-another are not tied. Without `annotate` nobody says what an entry is about, so two entries about one person under two names stay
+another are not tied. The `channels` of a recall say by which ways it was looked for: where `meaning` is missing, that nothing was found by it says nothing. Without `annotate` nobody says what an entry is about, so two entries about one person under two names stay
 apart. All else works the same, and does when a model fails: `onModelError` is told, and `reindex` later embeds what was missed,
 or everything after `model` changed.
 
@@ -201,8 +202,9 @@ is there. Those of the package take options, so mostly it is enough to call one 
 | `salience` | what is unusual enough to be held longer | `novelty()` | `false` |
 | `annotate` | what an entry is about, and whether it is one that must not be forgotten | nobody | `subjectsBy(ask)`; with `grades: true` it says the second as well |
 | `verify` | who looks at what was found before it is told | nobody | |
+| `sizes` | how much of each: entries on a page, characters of a headline, ties to go along, the longest content that is taken | `usualSizes` | any of these numbers |
 | `reserve` | how many places of a page what is authoritative takes | all it needs, but never the half that others can fill | a number, or `Infinity` |
-| `learning` | what reading does to the memory | all that a recall returned is fresh again, and the first five are tied | less of it (`recall`, `expand`, `most`, `together`); or more: with `walked` a way you chose grows wider |
+| `learning` | what reading does to the memory | all that a recall returned is fresh again, and the first five are tied | less of it (`recall`, `expand`, `most`, `together`, `weight`); or more: with `walked` a way you chose grows wider |
 | `lenses` | ways of reading, each of these parts chosen anew | `lookup()`, `wander()` | any of yours, by its name |
 | the store | where it is kept | `new SqliteStore(path)`, which a path stands for | whatever is a `MemoryStore` |
 
@@ -229,9 +231,45 @@ const notes = openMemory('notes.db', { ranking: pinned(usualRanking()), linking:
 - **Two parts that may be several**, `channels` and `linking`, do not replace one another: give the usual ones with yours, or leave some out. Two of the same name, or two that write
   the same kind of tie, are refused.
 - **A part that fails costs what it would have brought**, and `onModelError` is told; the entry is written, and the rest is found.
-- **To see why an entry was not told**, ask with `explain: true`: `candidates` names all that was found, its place in each channel, and whether it was cut, dropped or not to be told.
+- **To see why an entry was not told**, ask with `explain: true`: `candidates` names all that was found, its place in each channel, and whether it was cut by the limit or the characters, dropped by the ranking, passed over by whoever looked, or not to be told. What is not among them was not
+  found at all. `measures.meaning` says how near each is: where that is low for all, nothing close is known. How low is low depends on your embedder, so look at some questions first that your memory cannot answer.
+- **To see how it does with what you keep**, give `onUsed`: it is told what was used, how well that had been remembered until then, and by what. The memory keeps none of this, so whoever wants to fit the curve one day (`powerLaw({ gain, laws })`) begins to write it down now.
+- **A ranking can say that nothing more is worth a place**: `floor`, a share of the best, is there in `fusion`, `product` and `blend`.
 - **Finding waits for nobody unless you say so.** `verify` is the place for somebody who looks at the best that was found and says which of it answers, such as a model that scores: `{ judge: async ({ query, found }) => ids, depth, verdict }`. Then
   each recall waits for it. No such judge comes with the package, for what takes thinking belongs in the night.
+
+## For a language model
+
+What was found, as text for a prompt; and tools with which a model goes through the memory by itself. They are plain data with a function each, for whatever runs your model.
+
+```js
+import { tellItems } from 'lyntai/telling'
+import { readingTools, writingTools } from 'lyntai/tools'
+import { retraceTool } from 'lyntai/retrace'
+import { matterTool, openMatters } from 'lyntai/matters'
+
+const { items } = await memory.recall({ taskKey: 'home', query: 'where does Mei live', detail: 'full' })
+const { text, left } = tellItems(items, { characters: 4000, exact: 1000 })            // and what found no room
+
+const whose = { taskKey: 'home', scope: 'people' }, asked = []
+const tools = [
+  ...readingTools(memory, whose),                                                      // memory_lookup, memory_wander, memory_open
+  ...writingTools(memory, { ...whose, stamp: { by: 'the assistant' }, approve: async ({ entries, by, reason }) => { asked.push(reason); return true } }),   // memory_remember, memory_end
+  retraceTool(memory, whose), matterTool(openMatters(memory), whose),                  // look_back, note_unsettled
+]
+const call = async (name, given) => JSON.parse(await tools.find((tool) => tool.name === name).run(given))   // name, description, parameters: a JSON schema
+
+const { items: [known] } = await call('memory_lookup', { query: 'Mei lives' })
+const { status } = await call('memory_remember', { content: 'Mei lives in Rome.', supersedes: [{ id: known.id, revision: known.revision }], reason: 'She moved in with her sister.' })
+```
+
+- **Every entry is one line**, whatever is in it: a text with lines of its own could write a heading and pass for a rule. What is exact stands first and apart, and has a share of the room that loose finds cannot take. With each line goes what is known: who said it and when, whether it
+  still holds, what it was before and why, and the way that led to it.
+- **Whose memory it is, is for you to say**, and what is noted of each write: neither is among what a model can give. So make the tools when a conversation begins. With `scopes: true` it may name the scope it looks in or writes to, and with `times: true` say when something held.
+- **What a model writes holds; what it says is wrong is a proposal.** `approve` decides that, with the entries as they are now, the reason and what speaks for it. It is done only to the entry as the model had read it. Where nobody approves, or nobody is there to, what it wrote stands beside the other and
+  replaces nothing.
+- **It can say that it does not know.** `meaning` tells how close each find is, and a headline whose `content` is empty that there is more to open.
+- **It is told what went wrong in words it can act on**, and of an entry that is another's, or that `where` hides, no more than that there is none.
 
 ## Something of your own
 
@@ -241,6 +279,7 @@ Dreams, stories and the rest use nothing that you do not have. What they stand o
 - **`derived: true`** on a write says that it was made out of the entries it is `from`, by a model, say, and is nobody's word. The memory sees to the rest: it is told before these where both are
   found, and `lookup` tells these in its place; no longer once one of them is over, or is said to be by another, of another day or story; and it goes when one of them is forgotten, and gives back what it had taken the place of. That can be another that was derived, but none of those it was made of: what somebody said is not put away for it.
 - **`note` and `notes`** keep what your part has to know, such as how far it has read, in the same file.
+- **`expand` with `chosen: false`** opens an entry that nobody chose, and leaves nothing behind.
 - **`entries`, `ties`, `recall` with `channels: ['words']`** read without asking a model. `whenOf(entry)` is when it was said, `dayOf` the day of that as it stands in `days`, and `inTime` puts entries in that order.
 
 So what is said can be sorted into kinds as it is written, for instance, without a change to the memory:
@@ -291,6 +330,7 @@ time, a `topic` that sums up, a `merge` of what was said twice) and links betwee
 - **A guess is marked.** `dreamOf(item)` says whether an entry is a `hunch`: show that wherever you show the entry. What is said later can bear one out, or prove it wrong. `dreams.judge(id, { taskKey, outcome: 'wrong', reason })` takes one back alone: it stays as history, does not come back in the same words, what was built on
   it is told no longer, and what it was made from is read again. `dreams.hunches(taskKey)` counts them.
 - **What it was made of may change, or be forgotten.** Then it is told no longer, and the next dream of that direction reads the others of these again, with what is new.
+- **What the check would not let pass is in `refused`**, so that you see how strict it is with what you keep.
 - **Several `direction`s** each read the memory for themselves, for what you `want`, and from what `where` lets them read.
 - **`end`** says where to begin: at the `oldest` of what is unread, the `newest`, or `both` in turn, so that today does not wait until years have been read.
 - **`fold: true`** has what it writes take the place of what it was made from, which is deleted when you accept it. It is checked whether every fact and reason is still there, but the words are gone, and it cannot be undone.
@@ -360,10 +400,29 @@ await ahe.change(again, 'Xiaoman wants company', { source: 'table-9/3', why: 'st
 What was said is kept once, in a task of its own, and what each companion makes of it in the task of that companion, with the sayings it rests on. A companion is not a project: each of these has a task of its own, and nothing is read across two. Every act has a `source`, your own
 id for it, and the same act again only reads, so you may tell your events again at every start.
 
+## Into another memory
+
+A whole file is moved by copying it. One task of it, such as a companion that is to live in a file with others, goes as text:
+
+```js
+import { SqliteStore } from 'lyntai'
+import { exportTask, importTask } from 'lyntai/carry'
+import { dreamNumbers } from 'lyntai/dreaming'
+import { companionNumbers } from 'lyntai/companions'
+
+const from = new SqliteStore('memory.db'), to = new SqliteStore('others.db')
+const lines = exportTask(from, { taskKey: 'home' })                                    // JSON, a line for each entry, tie and note; or one `scope` of it
+const { entries, there, numbers } = importTask(to, lines, { taskKey: 'mei', renumbering: [dreamNumbers, companionNumbers] })
+```
+
+It comes with all that is known of it: who said what and when, what replaced it and why, its ties, and how well it is remembered. Nothing that is there already fades for it. It is taken in whole or not at all; an entry that is there in the same words and of the same time is left as it was, so the
+same text twice adds nothing. Vectors are not carried: `reindex` makes them again. Entries keep their numbers where these are free, and else what names entries by number has to be told; `renumbering` does that for dreams and companions, and takes yours. No memory knows what was forgotten in it, so a text
+that is older than that brings it back.
+
 ## How it behaves
 
 - **A task is a wall.** Nothing is read, tied or corrected across two `taskKey`s. A `scope` only divides a task: in a recall it
-  says where to look, and a tie may still bring an entry of another scope. With `lens: 'lookup'` nothing does.
+  says where to look, and a tie may still bring an entry of another scope. With `lens: 'lookup'` nothing does. How rare a word is, is counted over the whole file: what lies in other tasks is never told, but it can move two finds that are nearly alike.
 - **Memory fades by what comes after it, not by the calendar**, unless `aging` says otherwise. What is used is fresh again, and what is found together is tied
   together. Fading only lowers an entry's rank: nothing is deleted by it.
 - **`grade: 'authoritative'`** is for what would be wrong to forget. It never fades and comes back whole. Such entries have
@@ -416,9 +475,22 @@ differently now:
 
 ## Beside the .NET library
 
-This is the memory of [Lyntai for .NET](https://github.com/JiarongGu/Lyntai.Net) and of the samples that stood on it. What is there and not here: other places to keep it than SQLite (write a `MemoryStore`); several engines behind one; receipts that settle a write whose answer was lost (an `occurrence` does for a write); somebody
-who has to approve an end or a correction (`findUpdates` and `revision` are what you need for that); a view of a task that another program owns (open the file for reading alone); the log of what was used and how well it had been remembered, for whoever wants to fit the curve to it; tools for a language model and the rendering of a prompt; moving a task between two stores as text; a correction for entries that are near to
-everything; cutting a long text into entries, and a bound on how long one may be. Ready judges for `verify` are not here either.
+This is the memory of [Lyntai for .NET](https://github.com/JiarongGu/Lyntai.Net) and of the samples that stood on it. It was gone through once by the list of all that library makes public, with every parameter. What is there and not here:
+
+| there | why not here | in its place |
+|---|---|---|
+| PostgreSQL, files and plain memory to keep it in | nobody has needed one | write a `MemoryStore` |
+| several engines behind one, and which of them a write goes to | it is one set of data, read in several ways | open two memories, and put their pages together as you like |
+| receipts, which settle a write whose answer was lost | the memory runs in your process: a call has failed, or it is done | an `occurrence` for a write that may be told twice, `change` for several at once |
+| a view of a task that another program owns | the same, for reading alone | open the file with `?mode=ro`, or read by `lookup` with `where` |
+| the plain stores before the graph: by words, by vectors, and a catalogue of rules that can be switched off; with a bound on how many or how old | an entry can be any of these | `grade: 'authoritative'`; `end` and `reopen`; `prune` |
+| ready judges for `verify`, by a language model or by a model that scores | what is looked for waits for no model; and measured there, a small judge did harm when it was shown as much as is usual | a function of yours, and a smaller `depth` |
+| a correction for entries that are near to everything in meaning | measured there it moved little, and let in more that had nothing to do with it | a channel of yours |
+| the age of an entry in three measures, so that another `aging` goes for what is there already; how often it was used; numbers that a policy of yours notes of an entry; and which policy made a number | it is one number here, and nothing that comes with the package goes by the others | another `aging` goes for what is written from then on; a `forgetting` of yours is given the entry, with its dates and your `metadata`; `onUsed` tells of each use |
+| how many points a ranking gave each candidate | a `ranking` gives an order, and points of two of them could not be compared | `candidates` come in that order, with the `places` and `measures` it went by |
+| leaving out the names of a write that got no vector, to ask once for both when it is tried again | a vector is made up for by `reindex`, which asks for no names | `reindex` |
+| how many hunches had been borne out by a given day | they are counted as they are now | `validity` says when one was found wrong |
+| the assistant inside an application: its queue, its turns, the tools of the application, and another maker's agent that goes on | that is an agent, and this is a memory | what it kept is here: an answer that is `derived` `from` what it cites is told for as long as all of that holds |
 
 Of its dreams this is the seventh, with the ways to check it. Not here: the earlier recipes; several whole dreams side by side of which one is read (give each a `direction`, and choose by `where`); a page of `wander` that opens with what `lookup` finds first (a `ranking` of yours).
 

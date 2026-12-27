@@ -162,13 +162,14 @@ export class SqliteStore implements MemoryStore {
 
   inWords(identity: Identity): Node[] {
     // '$' comes right after the '#' that marks one that made way, so this is a range of the index
-    return this.#nodes(`${inTask} AND n.content_hash >= @hash AND n.content_hash < @hash || '$' ORDER BY n.id DESC`, { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity) })
+    // every write asks this, so all of it is told apart by the index: with a scope that may be any, it would go through the whole task
+    return this.#nodes(`n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash >= @hash AND n.content_hash < @hash || '$' ORDER BY n.id DESC`, { taskKey: identity.taskKey, scope: identity.scope, hash: hashOf(identity) })
   }
 
   list({ taskKey, ids, scope, content, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
     const has = [...(story === undefined ? [] : [[namesOf.story, story] as const]), ...(source === undefined ? [] : [[namesOf.source, source] as const]), ...Object.entries(metadata).map(([key, value]) => [[keptAs(key)], value] as const)]
     const values = Object.fromEntries(has.flatMap(([keys, value], i) => [[`keys${i}`, JSON.stringify(keys)], [`value${i}`, value]]))
-    return this.#nodes(`${ids ? `${byIds} AND +` : ''}${inTask} AND (@kind IS NULL OR n.entry_kind = @kind)${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~'"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
+    return this.#nodes(`${ids ? `${byIds} AND +` : ''}n.engine = @engine AND n.task_key = @taskKey${scope === undefined ? '' : ' AND n.scope = @scope'} AND (@kind IS NULL OR n.entry_kind = @kind)${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~'"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
       ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, hash: content === undefined ? undefined : hashOf({ content }), kind, occurrence, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
   }
 
@@ -378,9 +379,9 @@ export class SqliteStore implements MemoryStore {
     return row && new Float32Array(Uint8Array.from(row.vector as Uint8Array).buffer)
   }
 
-  unembedded(model: string, taskKey: string | undefined, after: number, limit: number): { id: number; content: string }[] {
+  unembedded(model: string, { taskKey, scope }: { taskKey?: string; scope?: string }, after: number, limit: number): { id: number; content: string }[] {
     return this.#all(`SELECT n.id, n.content FROM lyntai_memory_node n LEFT JOIN lyntai_memory_vector v ON v.node_id = n.id AND v.model = @model
-      WHERE n.engine IN (@engine, @own) AND (@taskKey IS NULL OR n.task_key = @taskKey) AND v.node_id IS NULL AND n.id > @after ORDER BY n.id LIMIT @limit`, { model, taskKey, after, limit }) as { id: number; content: string }[]
+      WHERE n.engine IN (@engine, @own) AND (@taskKey IS NULL OR n.task_key = @taskKey) AND (@scope IS NULL OR n.scope = @scope) AND v.node_id IS NULL AND n.id > @after ORDER BY n.id LIMIT @limit`, { model, taskKey, scope, after, limit }) as { id: number; content: string }[]
   }
 
   keepSubjects(id: number, subjects: string[]): void {

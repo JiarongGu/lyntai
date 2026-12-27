@@ -137,7 +137,7 @@ export class Memory {
     // it costs a call for every write, and nobody would see that it brings nothing
     if (options.embedder && !channels.some((c) => c.embeds)) process.emitWarning('lyntai: there is an embedder, and none of the channels finds by meaning; add meaning() to them, or what is embedded only ties entries that are alike')
     this.#reserved = new Set([...claimed, ...orderKinds, 'resembles', 'shares-subject'])
-    this.#parts = { channels, ranking, traversal, linking, aging, forgetting, salience: salience || undefined, learning: { recall: true, expand: true, most: Infinity, together: 5, walked: false, ...learning }, lenses: { lookup: lookup(), wander: wander(), ...lenses } }
+    this.#parts = { channels, ranking, traversal, linking, aging, forgetting, salience: salience || undefined, learning: { recall: true, expand: true, most: Infinity, together: 5, weight: 1, walked: false, ...learning }, lenses: { lookup: lookup(), wander: wander(), ...lenses } }
     for (const [kind, apart] of Object.entries(options.apart ?? {})) store.arrange(kind, apart)
   }
 
@@ -218,8 +218,8 @@ export class Memory {
     const verdict = this.#options.verify && said !== undefined ? await this.#judged(query, lens, asked) : undefined
     const { recall, used, passed } = this.#store.reading(() => this.#read(query, lens, asked, verdict))
     // what was found is worth having, though another process should keep the file from learning that it was used
-    const { recall: isLearnt, most } = this.#learns(lens)
-    if (isLearnt) this.#tellUsed(this.#store.attempt(() => this.#learn(used, most, this.#learns(lens).together, verdict && passed), 100), 'recall')
+    const learns = this.#learns(lens)
+    if (learns.recall) this.#tellUsed(this.#store.attempt(() => this.#learn(used, learns, verdict && passed), 100), 'recall')
     return recall
   }
 
@@ -345,25 +345,26 @@ export class Memory {
     })
   }
 
-  async count(taskKey: string, scope?: string): Promise<MemoryCounts> {
+  /** How much there is in a task, or in one scope of it; and how much of that has faded below a retrievability, `sizes.faded` when left out. */
+  async count(taskKey: string, scope?: string, below = this.#sizes.faded): Promise<MemoryCounts> {
     return this.#store.reading(() => {
       const nodes = this.#store.list({ taskKey, scope }), here = this.#here(this.#now())
       return {
         entries: nodes.length,
         authoritative: nodes.filter((n) => n.grade === 'authoritative').length,
-        faded: nodes.filter((n) => !n.validity?.end && !n.apart && this.#remembered(n, here) < this.#sizes.faded).length,
+        faded: nodes.filter((n) => !n.validity?.end && !n.apart && this.#remembered(n, here) < below).length,
         ...this.#store.counts(taskKey, scope),
       }
     })
   }
 
-  /** Embeds what has no vector of the present model: after the model changed, or failed, or came later than the entries. */
-  async reindex(taskKey?: string): Promise<{ embedded: number; failed: number }> {
+  /** Embeds what has no vector of the present model: after the model changed, or failed, or came later than the entries. All there is, or one task, or one scope of it. Broken off, it goes on where it was. */
+  async reindex(taskKey?: string, scope?: string): Promise<{ embedded: number; failed: number }> {
     const { embedder } = this.#options
     if (!embedder) throw new Error('there is no embedder to reindex with')
     const done = { embedded: 0, failed: 0 }
     for (let after = 0; ;) {
-      const batch = this.#store.unembedded(embedder.model, taskKey, after, this.#sizes.batch)
+      const batch = this.#store.unembedded(embedder.model, { taskKey, scope }, after, this.#sizes.batch)
       if (batch.length === 0) return done
       const vectors = await this.#vectors(batch.map((e) => e.content), 'document')
       if (vectors) this.#store.transaction(() => batch.forEach((e, i) => this.#store.keepVector(e.id, embedder.model, vectors[i]!)))
@@ -771,7 +772,7 @@ export class Memory {
     const { via } = options, isWalked = this.#learns(lens).walked && via !== undefined
     if (learns && opened.length > 0) {
       this.#tellUsed(this.#store.attempt(() => {
-        const used = this.#learn(opened, 1, 0)
+        const used = this.#learn(opened, { most: 1, together: 0, weight: 1 })
         // a tie that is there, and none is made by this
         if (isWalked && this.#store.ties([id], [via.kind]).some((t) => t.from === via.from && t.to === id)) this.#store.tie({ from: via.from, to: id, kind: via.kind, adds: true, position: this.#here(this.#now()) })
         return used
@@ -815,8 +816,8 @@ export class Memory {
     })
   }
 
-  /** The first `most` that were used are fresh again, and so many of what was found `tied` to one another. History is read without being brought back. What was `passed` over by whoever looked is only told of. */
-  #learn(nodes: Node[], most: number, tied: number, passed?: Node[]): Used[] {
+  /** The first `most` that were used are fresh again, and so many of what was found `together` are tied to one another. History is read without being brought back. What was `passed` over by whoever looked is only told of. */
+  #learn(nodes: Node[], { most, together: tied, weight }: Pick<Learning, 'most' | 'together' | 'weight'>, passed?: Node[]): Used[] {
     const isLiving = (n: Node) => !n.validity?.end, living = nodes.filter(isLiving), here = this.#here(this.#now()), together = living.slice(0, tied), used: Used[] = []
     for (const [i, node] of [...living, ...(passed ?? []).filter(isLiving)].entries()) {
       if (node.grade !== 'associative') continue
@@ -825,7 +826,7 @@ export class Memory {
       if (isFresh) this.#store.touch(node.id, here, held)
     }
     for (const [i, a] of together.entries()) {
-      for (const b of together.slice(i + 1)) for (const [from, to] of [[a.id, b.id], [b.id, a.id]] as const) this.#store.tie({ from, to, kind: 'recalled-with', adds: true, position: here })
+      for (const b of together.slice(i + 1)) for (const [from, to] of [[a.id, b.id], [b.id, a.id]] as const) this.#store.tie({ from, to, kind: 'recalled-with', weight, adds: true, position: here })
     }
     return used
   }
@@ -869,8 +870,8 @@ export class Memory {
 
   /** A lens may leave behind less than the memory is told to, and never more. */
   #learns({ learns }: Lens): Learning {
-    const { recall, expand, most, together, walked } = this.#parts.learning
-    return { recall: recall && (learns?.recall ?? true), expand: expand && (learns?.expand ?? true), most: Math.min(most, learns?.most ?? most), together: Math.min(together, learns?.together ?? together), walked: walked && (learns?.walked ?? true) }
+    const { recall, expand, walked, ...much } = this.#parts.learning, less = (name: keyof typeof much) => Math.min(much[name], learns?.[name] ?? Infinity)
+    return { recall: recall && (learns?.recall ?? true), expand: expand && (learns?.expand ?? true), most: less('most'), together: less('together'), weight: less('weight'), walked: walked && (learns?.walked ?? true) }
   }
 
   // ——— models ———

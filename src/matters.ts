@@ -5,8 +5,10 @@
 // neither open one, nor order them, nor settle one: read off the words, that told no better than chance what would be asked after.
 
 import { randomUUID } from 'node:crypto'
+import { oneLine } from './entries.ts'
+import { answered, Given } from './given.ts'
 import type { Memory } from './memory.ts'
-import type { MemoryItem, MemoryWrite, Where } from './types.ts'
+import type { MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 
 /** How it is written in an entry's `recheck`, and what goes before its `occurrence`, so that an event told in the same words is another entry. */
 const mark = 'open-matter'
@@ -94,9 +96,31 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
   }
 }
 
+export type Matters = ReturnType<typeof openMatters>
+
+/**
+ * A tool with which a language model notes that something is not settled yet. It opens and never settles one: a model that thinks one is over proposes that by the `end` of `lyntai/tools`, for a matter is an entry like
+ * any other, and somebody else decides. `stamp` is what you want noted of each, such as whose word it is.
+ */
+export const matterTool = (book: Pick<Matters, 'open'>, { taskKey, scope, name = 'note_unsettled', stamp }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'> }): Tool => ({
+  name,
+  description: 'Note something the person said is not settled yet, so a later conversation can come back to it: a promise either of you made, an answer being waited for, a quarrel not made up. How strongly they feel is not the test. A promise said flatly is one; '
+    + 'a strong feeling about something that is over is not. If you are not sure it is unsettled, ask them instead of noting it.',
+  parameters: {
+    type: 'object', required: ['matter'], properties: {
+      matter: { type: 'string', description: 'What is unsettled, in one short sentence and the person\'s own language.' },
+      from: { type: 'string', description: 'Only if they gave a time: the date before which there is nothing to ask, such as 2026-03-06.' },
+    },
+  },
+  run: (given) => answered(async () => {
+    const asked = new Given(given), content = asked.needed('matter', 'what is unsettled'), day = asked.text('from'), from = day !== undefined && /^\d{4}-\d\d-\d\d$/.test(day) ? day : asked.date('from'), { id } = await book.open({ ...stamp, taskKey, scope, content }, { from })
+    return { id, open: content, from: day }
+  }),
+})
+
 /** Matters as a block for the beginning of a conversation, a line for each; nothing where there are none. */
 export const tellMatters = (matters: Pick<Matter, 'headline' | 'content'>[], heading = '## Still unsettled, as they were told to you. Bring one up only where it fits'): string =>
-  (matters.length === 0 ? '' : `${heading}\n${matters.map((m) => `- ${(m.content ?? m.headline).replace(/\s+/g, ' ').trim()}`).join('\n')}`)
+  (matters.length === 0 ? '' : `${heading}\n${matters.map((m) => `- ${oneLine(m.content ?? m.headline)}`).join('\n')}`)
 
 function startOf(day: string): Date {
   const [year, month, date] = day.split('-').map(Number), start = new Date(year!, month! - 1, date), is = [start.getFullYear(), start.getMonth() + 1, start.getDate()].map((n) => String(n).padStart(2, '0')).join('-')

@@ -72,6 +72,9 @@ export function within(budget: number | undefined, items: MemoryItem[]): MemoryI
   })
 }
 
+/** A text on one line, whatever it holds that begins another for somebody: so nothing in it can pass for a heading. */
+export const oneLine = (text: string): string => text.replace(/[\s\x1c-\x1e\x85]+/g, ' ').trim()
+
 /** The start of the content on one line, cut at a space where there is one near enough, and never inside a character. */
 export function headlineOf(content: string, most: number): string {
   const line = content.replace(/\r\n|[\n\r\f\v\x1c-\x1e\x85\u2028\u2029]/g, ' ').trim()

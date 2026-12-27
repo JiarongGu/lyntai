@@ -3,9 +3,10 @@
 // Only what somebody stated makes a story: the name an entry gives, what it came from, what replaced it, how a matter ended. What was merely written next to an entry, or found together with it,
 // does not: that is what `wander` follows. Nothing is stored a second time for this, nothing is searched for once an entry of it is known, and looking back changes nothing.
 
-import { dayOf, inTime, whenOf } from './entries.ts'
+import { dayOf, inTime, oneLine, whenOf } from './entries.ts'
+import { answered, Given, Mistake } from './given.ts'
 import type { Memory } from './memory.ts'
-import type { MemoryItem, Where } from './types.ts'
+import type { MemoryItem, Tool, Where } from './types.ts'
 
 /**
  * What holds a story together: what is written for `from`, what is yours to state of two entries, and what the .NET library's samples wrote of a matter and its end. That one entry replaced
@@ -159,9 +160,27 @@ export async function stories(memory: Memory, taskKey: string, { where }: { wher
     .sort((a, b) => b.latest.getTime() - a.latest.getTime() || (a.name < b.name ? -1 : 1))
 }
 
+/** A tool with which a language model looks back by itself. It changes nothing. `limit` is the most entries it is told, 20 when left out. */
+export const retraceTool = (memory: Memory, { taskKey, name = 'look_back', limit = 20, where }: { taskKey: string; name?: string; limit?: number; where?: Where }): Tool => ({
+  name,
+  description: 'Look back on one thing from its beginning to its end: how it went and how it was for whom, as it was said, each with its day, oldest first. Give a topic, or the \'id\' of any entry that belongs to it. '
+    + 'It is what was said then. It does not say how anybody feels now, and what was no longer so later on says so.',
+  parameters: {
+    type: 'object', properties: {
+      topic: { type: 'string', description: 'What to look back on, in a word or two the person would have used.' }, id: { type: 'integer', description: 'In place of a topic, an entry that you were told of.' },
+    },
+  },
+  run: (given) => answered(async () => {
+    const asked = new Given(given), id = asked.number('id'), query = asked.text('topic')
+    if (id === undefined && query === undefined) throw new Mistake('say in \'topic\' what to look back on, or give the \'id\' of an entry')
+    const found = await retrace(memory, { taskKey, id, query, limit, where }), more = found.reduce((sum, s) => sum + s.more, 0)
+    return found.length === 0 ? { found: 'nothing that is kept belongs to this' } : `${tellStories(found)}${more > 0 ? `\n… and ${more} more that lie farther off` : ''}`
+  }),
+})
+
 /** Stories as a block for a prompt, a dated line for each entry, so that what somebody felt then is not taken for what they feel now; with why one holds no longer, where somebody said so. */
 export const tellStories = (stories: Story[], heading = '## How it was, as said on each day, one thing at a time and oldest first. It does not say how they feel now'): string =>
   (stories.length === 0 ? '' : [heading, ...stories.flatMap(({ items }) => items.map((i) => {
-    const { endedReason } = i.validity ?? {}, notes = [i.story, i.note, i.source, endedReason && `no longer so: ${endedReason.replace(/\s+/g, ' ')}`].filter(Boolean).join('; ')
-    return `- ${dayOf(whenOf(i))} ${i.by ? `${i.by}: ` : ''}${i.content!.replace(/\s+/g, ' ').trim()}${notes ? ` (${notes})` : ''}`
+    const { endedReason } = i.validity ?? {}, notes = [i.story, i.note, i.source, endedReason && `no longer so: ${endedReason}`].filter(Boolean).join('; ')
+    return `- ${dayOf(whenOf(i))} ${oneLine(`${i.by ? `${i.by}: ` : ''}${i.content!}${notes ? ` (${notes})` : ''}`)}`
   }))].join('\n'))

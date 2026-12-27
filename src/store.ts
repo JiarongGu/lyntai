@@ -177,7 +177,7 @@ export interface MemoryStore {
   keepVector(id: number, model: string, vector: Float32Array, salience?: number): void
   vectorOf(id: number, model: string): Float32Array | undefined
   /** The next words without a vector of this model, those of other wordings among them. */
-  unembedded(model: string, taskKey: string | undefined, after: number, limit: number): { id: number; content: string }[]
+  unembedded(model: string, which: { taskKey?: string; scope?: string }, after: number, limit: number): { id: number; content: string }[]
   keepSubjects(id: number, subjects: string[]): void
   subjectsOf(id: number): string[]
   /** The subjects in use, the most used first. */

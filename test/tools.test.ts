@@ -1,0 +1,149 @@
+// A language model that goes through a memory by itself: what it is told, and what it may do.
+
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { matterTool, openMatters } from '../src/matters.ts'
+import { retraceTool } from '../src/retrace.ts'
+import { readingTools, writingTools, type Proposal, type ReadingSettings, type WritingSettings } from '../src/tools.ts'
+import type { Memory, Tool } from '../src/index.ts'
+import { embedder, home, memoryOf } from './help.ts'
+
+/** Calls tools by the end of their names, as whoever runs a model would. */
+const caller = (tools: Tool[]) => async (name: string, given?: unknown) => JSON.parse(await tools.find((tool) => tool.name.endsWith(name))!.run(given)) as Record<string, any>
+const reader = (memory: Memory, more: Partial<ReadingSettings> = {}) => caller(readingTools(memory, { taskKey: 'me', ...more }))
+const writer = (memory: Memory, more: Partial<WritingSettings> = {}) => caller([...readingTools(memory, { ...home, ...more }), ...writingTools(memory, { ...home, ...more })])
+
+test('a model looks something up, opens what it found, and is told that there is more to read, and when nothing close is known', async (t) => {
+  const memory = memoryOf(t, { embedder }), call = reader(memory, { show: ['page', 'none'] })
+  const long = `The car stands in the street. ${'It is red and loud. '.repeat(20)}`, car = await memory.remember({ ...home, content: long, by: 'Mei', at: new Date(2025, 4, 6), metadata: { page: '12', secret: 'yes' } }), rule = await memory.remember({ ...home, content: 'Never sell the car.', grade: 'authoritative' })
+  await memory.remember({ ...home, content: 'A cat sleeps.' }), await memory.remember({ taskKey: 'other', scope: 'home', content: 'Their car is blue.' })
+  const { lookedBy, items } = await call('lookup', { query: 'automobile' }), of = (id: number) => items.find((i: { id: number }) => i.id === id)
+  assert.deepEqual([lookedBy, of(car.id).content, of(car.id).by, of(car.id).day, of(car.id).metadata, of(rule.id).content, of(rule.id).grade], [['words', 'meaning'], null, 'Mei', '2025-05-06', { page: '12' }, 'Never sell the car.', 'authoritative'])
+  assert.ok(of(car.id).meaning > 0.9 && items.every((i: { headline: string }) => !i.headline.includes('blue')))
+  assert.ok((await call('lookup', '{"query": "lease"}')).items.every((i: { meaning: number }) => i.meaning < 0.2), 'something is always nearest, and it says how near')
+  const before = (await memory.entries({ taskKey: 'me' })).map((i) => i.retrievability)
+  assert.deepEqual((await memory.entries({ taskKey: 'me' })).map((i) => i.retrievability), before, 'and to look changes nothing')
+
+  const opened = await call('open', { id: String(car.id) })
+  assert.deepEqual([opened.items[0].content, opened.items[1].way.from, opened.items[1].content === null || opened.items[1].grade === 'authoritative'], [long, car.id, true])
+  for (const id of [4, 99, undefined]) assert.match((await call('open', { id })).error, /no such entry here/, 'of another task it learns nothing')
+  assert.match((await reader(memory, { where: (e) => e.id !== car.id })('open', { id: car.id })).error, /no such entry here/)
+  for (const [given, error] of [['{', /one JSON object/], [{}, /say in 'query' what to look up/], [{ query: 5 }, /'query' is a text/], [{ query: 'car', limit: 'many' }, /'limit' is a whole number/]] as const) assert.match((await call('lookup', given)).error, error)
+  assert.equal((await call('lookup', { query: 'car', limit: 1 })).items.length, 1)
+})
+
+test('a model wanders from what is talked about, and gets lines with the way to each', async (t) => {
+  const memory = memoryOf(t), call = reader(memory)
+  for (const content of [`We missed the ferry. ${'It was late. '.repeat(20)}`, 'The cafe opens at five.', 'It rained.']) await memory.remember({ ...home, content })
+  const bakery = await memory.remember({ ...home, content: 'Lin dreams of a bakery.', links: [{ to: 2, kind: 'reminds-of', symmetric: true, note: 'both are up early' }] }), { items } = await call('wander', { about: 'ferry', limit: 4 })
+  assert.deepEqual([items.length, items.every((i: { content: unknown }) => i.content === null), items[0].way], [4, true, undefined])
+  assert.deepEqual(items.find((i: { id: number }) => i.id === bakery.id).way, { from: 2, steps: 2, by: 'both are up early' })
+  assert.equal((await call('wander', {})).items[0].id, bakery.id, 'with nothing to go by it begins at what came up last')
+  // and from one entry it goes as far as it wants to
+  const reached = async (hops?: number) => (await call('open', { id: 1, hops })).items.map((i: { id: number }) => i.id).sort()
+  assert.deepEqual([await reached(0), await reached(), await reached(2)], [[1], [1, 2], [1, 2, 3, bakery.id]])
+})
+
+test('where a model looks is for you to say, unless you let it name the place', async (t) => {
+  const memory = memoryOf(t), at = async (scope: string) => (await memory.remember({ taskKey: 'me', scope, content: `The boiler at ${scope}.` })).id, [here, away] = [await at('home'), await at('work')]
+  const found = async (more: Partial<ReadingSettings>, name: string) => (await reader(memory, more)(name, { query: 'boiler', about: 'boiler', scope: 'work' })).items.map((i: { id: number }) => i.id)
+  for (const name of ['lookup', 'wander']) assert.deepEqual([(await found({ scope: 'home' }, name))[0], (await found({ scope: 'home', scopes: true }, name))[0]], [here, away], name)
+  const names = (more: Partial<ReadingSettings>) => readingTools(memory, { taskKey: 'me', ...more }).filter((tool) => 'scope' in tool.parameters.properties).map((tool) => tool.name)
+  assert.deepEqual([names({}), names({ scopes: true })], [[], ['memory_lookup', 'memory_wander']], 'and it is told so only then')
+})
+
+test('what a model writes holds from then on, with what you want noted of it; and what was noted of an entry before stays', async (t) => {
+  const memory = memoryOf(t), call = writer(memory, { stamp: { by: 'the assistant', metadata: { chat: '7' } } })
+  const rule = await memory.remember({ ...home, content: 'Never open the red valve.', by: 'the assistant', grade: 'authoritative', metadata: { page: '12' } })
+  const first = await call('remember', { content: 'The fee is ten.', headline: 'Fee' }), again = await call('remember', { content: 'Never open the red valve.', headline: 'Valve' })
+  assert.deepEqual([again.id, first.mayReplace.map((c: { id: number }) => c.id)], [rule.id, [rule.id]], 'whatever shares a word may be, and it is for the model to see that this one is not')
+  const [held, fee] = await memory.entries({ taskKey: 'me', ids: [rule.id, first.id] })
+  assert.deepEqual([held?.grade, held?.metadata, held?.headline, fee?.grade, fee?.metadata, fee?.by, fee?.headline], ['authoritative', { page: '12' }, 'Never open the red valve.', 'associative', { chat: '7' }, 'the assistant', 'Fee'])
+
+  // what it may say is for you to say
+  for (const [given, error] of [
+    [{}, /say in 'content' what to remember/], [{ content: 'x'.repeat(2001) }, /2001 characters, and 2000 are the most/], [{ content: 'The fee is six.', reason: 'x'.repeat(2001) }, /'reason' has 2001/], [{ content: 'The fee is six.', validTo: '2026-01-01' }, /'validTo' is not taken here.*memory_end/],
+    [{ content: 'The fee is six.', disputes: Array(21).fill(1) }, /'disputes' names 21/], [{ content: 'The fee is six.', disputes: [99] }, /there is no entry 99 here/], [{ content: 'The fee is six.', supersedes: [{ id: fee!.id, revision: 0 }] }, /say in 'reason'/],
+    [{ content: 'The fee is six.', supersedes: [{ id: fee!.id }], reason: 'so' }, /'id' and the 'revision'/],
+  ] as const) assert.match((await call('remember', given)).error, error)
+  assert.equal((await memory.count('me')).entries, 2, 'and nothing was written by any of these')
+  await call('remember', { content: 'It was paid.', scope: 'elsewhere' })
+  assert.equal((await memory.entries({ taskKey: 'me', scope: 'elsewhere' })).length, 0)
+  const free = writer(memory, { scopes: true, times: true })
+  await free('remember', { content: 'It was paid.', scope: 'elsewhere', validFrom: '2025-01-02', validTo: '2025-03-04' })
+  assert.deepEqual((await memory.entries({ taskKey: 'me', scope: 'elsewhere' }))[0]?.validity?.end, new Date('2025-03-04'))
+  assert.match((await free('remember', { content: 'The fee is six.', validFrom: 'last week' })).error, /'validFrom' is 'last week', and no date such as/)
+  // it says that one speaks against another, and both stay
+  const doubt = await call('remember', { content: 'The fee was twelve last time.', disputes: [fee!.id] }), { items } = await call('lookup', { query: 'fee' })
+  assert.deepEqual(items.find((i: { id: number }) => i.id === fee!.id).saidOfIt, [{ from: doubt.id, kind: 'disputes' }])
+  assert.deepEqual(doubt.mayReplace.map((c: { id: number; revision: number }) => [c.id, c.revision])[0], [fee!.id, 0])
+})
+
+test('that one takes the place of another is a proposal, and is done when somebody approves, to the entry as it was read', async (t) => {
+  for (const [paris, berlin, why] of [['Mei lives in Paris.', 'Mei lives in Berlin.', 'She found work there.'], ['小梅住在巴黎。', '小梅住在柏林。', '她在那边找到了工作。']] as const) {
+    const memory = memoryOf(t), asked: Proposal[] = [], told = async (approve?: WritingSettings['approve']) => writer(memory, { approve })('remember', { content: berlin, supersedes: [{ id: old.id, revision: 0 }], reason: why, evidence: 'her letter' }), old = await memory.remember({ ...home, content: paris })
+    // nobody there, nobody who answers, one who says no: what it heard is written all the same, and replaces nothing
+    for (const [approve, message] of [[undefined, /^Nobody is there to approve it/], [() => { throw new Error('gone') }, /^Nobody answered/], [() => false, /^It was not approved/], [async () => 'She only visits', /^She only visits\. Nothing was ended/]] as const) {
+      const said = await told(approve)
+      assert.deepEqual([said.status, said.id, said.mayReplace.map((c: { id: number }) => c.id)], ['not-approved', 2, [old.id]])
+      assert.match(said.message, message)
+    }
+    assert.equal((await memory.recall({ taskKey: 'me', query: paris, lens: 'lookup' })).items.length, 2)
+    const done = await told((proposal) => { asked.push(proposal); return true })
+    assert.deepEqual([done.status, done.mayReplace, asked[0]?.entries.map((e) => e.content), asked[0]?.by?.content, asked[0]?.reason, asked[0]?.evidence], ['ended', [], [paris], berlin, why, 'her letter'])
+    const { items } = await writer(memory)('lookup', { query: berlin })
+    assert.deepEqual(items.map((i: { id: number; before: object[] }) => [i.id, i.before]), [[2, [{ id: 1, headline: paris, until: '2026-01-01', reason: why }]]])
+    assert.equal((await told(() => true)).status, 'changed', 'it is not as it was read')
+  }
+})
+
+test('an entry is ended for a model only as it had read it, and nobody is asked about what cannot be done', async (t) => {
+  const memory = memoryOf(t), asked: Proposal[] = [], call = writer(memory, { approve: (proposal) => { asked.push(proposal); return true }, now: memory.now })
+  const fee = await memory.remember({ ...home, content: 'The fee is ten.' }), later = await memory.remember({ ...home, content: 'The gate is green.', validFrom: new Date('2025-12-20') })
+  await memory.remember({ ...home, content: 'The gate is blue.' })
+  await memory.amend(fee.id, { taskKey: 'me', note: 'by the bill' })
+  const stale = await call('end', { id: fee.id, revision: 0, reason: 'It is six.' })
+  assert.deepEqual([stale.status, stale.revisions], ['changed', [{ id: fee.id, revision: 1 }]])
+  assert.equal((await call('end', { id: later.id, revision: 0, reason: 'It never was.', at: '2025-12-01' })).status, 'refused', 'before it began')
+  assert.match((await call('end', { id: fee.id, revision: 1, reason: 'It is six.', at: '2027-01-01' })).error, /'at' is after today/)
+  assert.match((await call('end', { id: 99, revision: 1, reason: 'It is six.' })).error, /there is no entry 99 here/)
+  assert.match((await call('end', { id: fee.id, reason: 'It is six.' })).error, /'id' and the 'revision'/)
+  assert.match((await call('end', { id: fee.id, revision: 1 })).error, /say in 'reason' why it holds no longer/)
+  assert.deepEqual([asked.length, (await memory.entries({ taskKey: 'me', validity: 'current' })).length], [0, 3])
+
+  assert.equal((await call('end', { id: later.id, revision: 0, reason: 'It was painted.', by: 3, at: '2025-12-31' })).status, 'ended')
+  assert.deepEqual([asked.length, asked[0]?.by?.content, (await call('lookup', { query: 'gate' })).items.map((i: { id: number; before?: { reason: string }[] }) => [i.id, i.before?.[0]?.reason])], [1, 'The gate is blue.', [[3, 'It was painted.']]])
+  assert.equal((await call('end', { id: later.id, revision: 1, reason: 'It was painted.' })).status, 'ended-before')
+})
+
+test('what is hidden from a model it cannot name either, and what goes wrong with the file is not told to it as its own mistake', async (t) => {
+  const memory = memoryOf(t), secret = await memory.remember({ ...home, content: 'A present for Mei.', metadata: { secret: 'yes' } }), call = writer(memory, { where: (e) => !e.metadata?.secret, approve: () => true })
+  for (const given of [{ disputes: [secret.id] }, { supersedes: [{ id: secret.id, revision: 0 }], reason: 'so' }]) assert.match((await call('remember', { content: 'No present for Mei.', ...given })).error, /there is no entry 1 here/)
+  assert.match((await call('end', { id: secret.id, revision: 0, reason: 'so' })).error, /there is no entry 1 here/)
+  assert.deepEqual([(await memory.count('me')).entries, (await call('remember', { content: 'Mei likes a present.' })).mayReplace], [1, []])
+  memory.close()
+  await assert.rejects(call('lookup', { query: 'present' }), { code: 'ERR_INVALID_STATE' })
+})
+
+test('what somebody else changes while one decides is not overruled', async (t) => {
+  const memory = memoryOf(t), fee = await memory.remember({ ...home, content: 'The fee is ten.' }), call = writer(memory, { approve: async () => { await memory.amend(fee.id, { taskKey: 'me', note: 'and stays so' }); return true } })
+  const said = await call('end', { id: fee.id, revision: 0, reason: 'It is six.' })
+  assert.deepEqual([said.status, said.revisions[0].revision, (await memory.expand(fee.id)).items[0]?.validity], ['changed', 1, undefined])
+})
+
+test('a model can note what is unsettled, and look back on one thing', async (t) => {
+  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), note = matterTool(book, { ...home, stamp: { by: 'Mei' } }), back = retraceTool(memory, { taskKey: 'me', limit: 2 })
+  const { id, from } = JSON.parse(await note.run({ matter: ' Give Lin the book back. ', from: '2026-03-06' }))
+  assert.deepEqual([from, (await book.all({ taskKey: 'me' })).map((m) => [m.id, m.content, m.by, m.opens])], ['2026-03-06', [[id, 'Give Lin the book back.', 'Mei', new Date(2026, 2, 6)]]])
+  for (const [given, error] of [[{}, /say in 'matter' what is unsettled/], [{ matter: 'Ring Otto.', from: 'soon' }, /'from' is 'soon'/], [{ matter: 'Ring Otto.', from: '2026-02-30' }, /is no day such as/]] as const) assert.match(JSON.parse(await note.run(given)).error, error)
+  assert.equal((await book.all({ taskKey: 'me' })).length, 1)
+  // it is over when somebody approves that, as with any entry
+  assert.equal((await writer(memory, { approve: () => true })('end', { id, revision: 0, reason: 'He has it.' })).status, 'ended')
+  assert.deepEqual(await book.all({ taskKey: 'me' }), [])
+
+  const told: number[] = []
+  for (const [i, content] of ['I fear I forget my lines.', 'The rehearsal went well.', 'I look forward to it.'].entries()) told.push((await memory.remember({ ...home, content, story: 'the play', at: new Date(Date.UTC(2025, 10, 2 + i, 12)) })).id)
+  assert.deepEqual((await back.run({ topic: 'the play' })).split('\n').slice(1).map((l) => l.slice(0, 12)), ['- 2025-11-03', '- 2025-11-04', '… and 1 more'])
+  assert.ok((await back.run({ id: told[0] })).includes('I fear I forget my lines.'))
+  assert.deepEqual([JSON.parse(await back.run({ topic: 'moon' })), JSON.parse(await back.run({}))], [{ found: 'nothing that is kept belongs to this' }, { error: "say in 'topic' what to look back on, or give the 'id' of an entry" }])
+})

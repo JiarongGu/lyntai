@@ -22,7 +22,8 @@ test('a channel can wait for something before the memory is read, and one that f
   const broken: Channel = { name: 'broken', find: () => { throw new Error('broken') } }
   const memory = memoryOf(t, { channels: [words(), slow, broken], onModelError: (error, during) => told.push(`${during}: ${(error as Error).message}`) })
   const { id } = await memory.remember({ ...home, content: 'The oven is on.' })
-  assert.deepEqual([ids((await memory.recall({ taskKey: 'me', query: 'stove' })).items), ids((await memory.recall({ taskKey: 'me', query: 'oven' })).items)], [[id], [id]])
+  const [stove, oven] = [await memory.recall({ taskKey: 'me', query: 'stove' }), await memory.recall({ taskKey: 'me', query: 'oven' })]
+  assert.deepEqual([ids(stove.items), stove.channels, ids(oven.items), oven.channels], [[id], ['words', 'elsewhere'], [id], ['words']], 'and it is said which of them could look')
   assert.deepEqual(told, ['find: broken', 'find: down', 'find: broken'])
 })
 
@@ -108,6 +109,7 @@ test('how much of each is for you to say, and what cannot be is refused', async 
   assert.ok((await small.expand(5, { lens: 'wander', charBudget: 5000, hops: 2 })).items.every((i) => !i.reach || i.reach.steps === 1))
   await assert.rejects(small.remember({ ...home, content: 'x'.repeat(501) }), /501 characters, and 500 are the most/)
   assert.ok((await small.count('me')).entries === 20 && (await small.count('me')).faded > (await usual.count('me')).faded)
+  assert.deepEqual([(await small.count('me', undefined, 0.9)).faded, (await small.count('me', 'home', 0.05)).faded], [(await small.count('me')).faded, 0], 'or below whatever you ask for')
   assert.ok(await small.prune('me') > 0)
   assert.throws(() => openMemory(':memory:', { sizes: { page: 0 } }), /page is 1 or more/)
   assert.throws(() => openMemory(':memory:', { sizes: { faded: 2 } }), /faded is between 0 and 1/)
@@ -328,6 +330,14 @@ test('how much a recall leaves behind can be less, and a way that was chosen can
     return (await memory.recall({ taskKey: 'me', query: 'boiler hums', lens: 'lookup' })).items.filter((i) => i.retrievability === 1).length
   }
   assert.deepEqual([await fresh({}), await fresh({ learning: { most: 1 } }), await fresh({ learning: { most: 1 }, lenses: { lookup: lookup() } })], [3, 1, 1])
+  // what is found together is tied, as firmly as is said; a lens may have it weigh less, and never more
+  const tied = async (weight?: number, own?: number) => {
+    const memory = memoryOf(t, { ...(weight === undefined ? {} : { learning: { weight } }), lenses: { mine: { learns: { weight: own } } } })
+    for (const content of ['The boiler hums.', 'The boiler is old.']) await memory.remember({ ...home, content })
+    for (let i = 0; i < 2; i++) await memory.recall({ taskKey: 'me', query: 'boiler', lens: 'mine' })
+    return (await memory.ties([1], ['recalled-with'])).map((l) => l.weight)
+  }
+  assert.deepEqual([await tied(), await tied(0.5), await tied(1, 0.25), await tied(0.5, 3)], [[2, 2], [1, 1], [0.5, 0.5], [1, 1]])
 
   const weight = async (learning: MemoryOptions['learning'], choose: boolean) => {
     const memory = memoryOf(t, { learning }), play = await memory.remember({ ...home, content: 'I fear I forget my lines.' }), trip = await memory.remember({ ...home, content: 'We missed the ferry.' })

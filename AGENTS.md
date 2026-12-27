@@ -18,14 +18,14 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 
 ## What follows from that
 
-- The .NET library's behaviour is the design. Nothing is left out for being written in Node, or because no use for it comes to mind: what is not here
+- The .NET library's behaviour is the design. It was gone through by the list of its public API (`tests/Lyntai.Tests/Api/Baselines/Lyntai.Core.txt` there), parameter by parameter, for a name that is there says nothing of what it takes. Nothing is left out for being written in Node, or because no use for it comes to mind: what is not here
   is named in the README, and to whoever asked for the work, with what cannot be done without it.
 - The writing is Node's: functions, options and plain data where the library has containers, builders and an interface for each policy.
 - **Every part of the core can be exchanged without a change to it.** `src/policies/` has one file for each: what the part is, and those that come with the package.
   `src/memory.ts` knows these by what they are alone, never by which one it has. A rule that is a matter of taste belongs there, as a default with its reason beside it. An option that the .NET
   library does not have needs a use that can be named.
 - **The core knows of no file and no SQL.** `src/store.ts` says what it asks of whoever keeps the data; `src/sqlite/` is the one that comes with the package.
-- **Nothing in the core knows of what stands on it.** `src/dreaming/`, `src/retrace.ts`, `src/matters.ts`, `src/feelings.ts` and `src/companions.ts` use what `Memory` gives to everybody, and import nothing of
+- **Nothing in the core knows of what stands on it.** `src/dreaming/`, `src/retrace.ts`, `src/matters.ts`, `src/feelings.ts`, `src/companions.ts`, `src/telling.ts` and `src/tools.ts` use what `Memory` gives to everybody, `src/carry.ts` what a `MemoryStore` does, and import nothing of
   one another. When one of them needs something, it is given to everybody, and said in terms of entries, ties and notes. `test/attached.test.ts` attaches one more of that sort.
 - **No kind of entry is known to the core by name.** An entry has a kind, ties, what it came from and when it held; a feeling or a promise is one use of these.
 - **Its order is not bettered by the way of an exam.** Defaults are the .NET library's, wherever it measured them, but for one: `lookup` hands out originals, for that is what a library does. Another one comes with readings on more than one set of questions, and
@@ -39,6 +39,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 - An entry goes on changing after something was read of it. So whoever writes later than it read says which `revision` it saw, within one `change`.
 - What an application writes is never taken for something the memory noted: a key of its metadata that looks like one of ours is kept under another name, by `keptAs`.
 - Why something was replaced or ended stands with what gave way, and is told with it to whoever finds what holds now. It is somebody's word: nobody makes one up, and it says why and changes nothing else. A model that gives none has given none.
+- A language model proposes, and somebody else decides: by `src/tools.ts` it writes what it heard, and ends or replaces nothing unless `approve` says so, to the entry as it was read. Whose memory it is and what is noted of a write are never among what a model can give.
+- What is told in a prompt is one line for each entry, by `oneLine`, whatever is in it.
 - `where` says what is shown, never where a reading may go. What may not be told takes no place from what may: it is read further until there are as many that may.
 - Table and column names in `src/sqlite/schema.ts` are the .NET library's, so its files open here; what is our own is said there. Add columns; never rename one or give it another meaning. What is in the
   file and is no entry stands under the engine that `ownOf` names, or in a table of its own, so that a program that does not know it never sees it.

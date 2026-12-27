@@ -27,6 +27,8 @@ export interface Learning {
   most: number
   /** How many of what a recall returned are tied to one another for having been found together. */
   together: number
+  /** What such a tie weighs, and how much heavier it is each time. */
+  weight: number
   /** Whether opening an entry that you chose makes the tie weigh more that led there: of a walk what you `choose`, else what you say in `via`. */
   walked: boolean
 }

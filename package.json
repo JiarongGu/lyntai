@@ -37,6 +37,18 @@
     "./companions": {
       "types": "./dist/companions.d.ts",
       "default": "./dist/companions.js"
+    },
+    "./telling": {
+      "types": "./dist/telling.d.ts",
+      "default": "./dist/telling.js"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.ts",
+      "default": "./dist/tools.js"
+    },
+    "./carry": {
+      "types": "./dist/carry.d.ts",
+      "default": "./dist/carry.js"
     }
   },
   "types": "./dist/index.d.ts",

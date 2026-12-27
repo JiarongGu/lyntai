@@ -75,6 +75,8 @@ export interface Dream {
   direction: string
   fold?: true
   found: Finding[]
+  /** What the check would not let pass, to see how strict it is with what you keep. Nothing becomes of it, unless you put one of these into `found`. */
+  refused: Finding[]
   /** The entries it read for the first time. None are left when it is empty. */
   read: number[]
   /** What earlier dreams wrote and holds no longer, whose originals it has read once more: once it is accepted these are gone. */
@@ -134,6 +136,18 @@ export function dreamOf({ metadata = {} }: Pick<MemoryItem, 'metadata'>): DreamM
   return id === undefined ? undefined : { id: Number(id), direction, ...(form ? { form: form as DreamMark['form'] } : {}), ...has('hunch'), ...has('confirmed'), ...has('general'), ...(reason ? { reason } : {}) }
 }
 
+/** For `lyntai/carry`: what dreams noted names entries by their numbers, and this says which they have now. */
+export const dreamNumbers = {
+  note(name: string, value: string, numberOf: (id: number) => number | undefined): string | undefined {
+    if (!name.startsWith(notes)) return undefined
+    const { read, wrote, made = {}, tied, confirmed, corrected, ...record } = JSON.parse(value) as DreamRecord, all = (ids: number[] = []) => ids.flatMap((id) => numberOf(id) ?? [])
+    return JSON.stringify({
+      ...record, read: all(read), wrote: all(wrote), made: Object.fromEntries(Object.entries(made).flatMap(([id, from]) => { const is = numberOf(Number(id)); return is === undefined ? [] : [[is, all(from)]] })),
+      tied: tied.flatMap(([from, to, tie]) => { const ends = all([from, to]); return ends.length === 2 ? [[...ends, tie]] : [] }), confirmed: all(confirmed), corrected: all(corrected),
+    })
+  },
+}
+
 export type Dreaming = ReturnType<typeof dreaming>
 
 /** Dreams over a memory. What is said here goes for every dream that does not say otherwise. */
@@ -166,9 +180,9 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     // what is told still is not said again, nor what was found wrong
     const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content))
     const proposed = user === undefined ? [] : findingsIn(await ask({ system, user }), reading, fold).filter((f) => f.what === 'verdict' || !before.has(f.text))
-    const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed
+    const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed, refused = proposed.filter((p) => !found.some((f) => 'text' in f && 'text' in p && f.text === p.text))
     if (check && !fold) found.push(...await reviewed(checkedBy!, reading, found))
-    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
+    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, refused, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
   }
 
   /** Writes what a dream found and notes what it read, so that the next one reads on. With nothing left in `found` it notes that alone. */

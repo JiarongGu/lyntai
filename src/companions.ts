@@ -66,6 +66,25 @@ const accountOf = (item: Pick<MemoryItem, 'metadata' | 'occurrence'>): Account =
 const citedIn = (recheck = ''): { id: number; seen: string }[] => recheck.split('\n').flatMap((line) => { const [is, id, seen] = line.split(' '); return is === mark && seen ? [{ id: Number(id), seen }] : [] })
 const stateOf = (words: Saying[]): string => (words.length === 0 ? 'erased' : `${words.at(-1)!.id}${words.at(-1)!.stands ? '' : '-withdrawn'}`)
 
+/**
+ * For `lyntai/carry`: an understanding names by their numbers what it rests on, and this says which they have now. Carry the shared words first, and give the `numbers` of that to the task of each companion. A saying that was
+ * not carried is told as one that was erased.
+ */
+export const companionNumbers = {
+  entry(item: Pick<MemoryItem, 'metadata' | 'recheck' | 'occurrence'>, numberOf: (id: number) => number | undefined): { metadata: Record<string, string>; recheck: string } | undefined {
+    const cited = citedIn(item.recheck), account = accountOf(item), is = (id: number) => numberOf(id) ?? 0, all = (ids: number[]) => ids.flatMap((id) => numberOf(id) ?? [])
+    if (cited.length === 0) return undefined
+    const { took, because, before, kept, ...rest } = account
+    return {
+      recheck: cited.map(({ id, seen }) => `${mark} ${is(id)} ${seen.replace(/^\d+/, (was) => String(is(Number(was))))}`).join('\n'),
+      metadata: { ...item.metadata, understanding: JSON.stringify({
+        ...rest, ...(took ? { took: Object.fromEntries(Object.entries(took).map(([id, what]) => [is(Number(id)), what])) } : {}), ...(because ? { because: all(because) } : {}), ...(before === undefined ? {} : { before: is(before) }),
+        ...(kept ? { kept: kept.map((k) => ({ ...k, ...(k.because ? { because: all(k.because) } : {}) })) } : {}),
+      }) },
+    }
+  },
+}
+
 /** The words everybody heard, in a task that no companion and no project uses. */
 export function sharedWords(memory: Memory, taskKey: string) {
   const own = async (id: number) => (await memory.entries({ taskKey, ids: [id] }))[0]
