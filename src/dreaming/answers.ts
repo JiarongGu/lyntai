@@ -16,19 +16,23 @@ export function recordsOf({ rows }: Reading): string | undefined {
   if (new Set(rows.map((r) => r.item.content)).size < 2) return undefined
   const number = new Map(rows.map((r, i) => [r.item.id, i + 1])), isMixed = new Set(rows.map((r) => r.item.scope)).size > 1
   const numbers = (ids: number[]) => ids.flatMap((id) => number.get(id) ?? []).sort((a, b) => a - b)
-  return rows.map(({ item, linked, originals }, i) => JSON.stringify(originals
+  return rows.map(({ item, linked, known, originals }, i) => JSON.stringify(originals
     ? { source: i + 1, dream: true, from: numbers(originals), text: item.content }
-    : { source: i + 1, ...lineOf(item), scope: isMixed ? item.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
+    : { source: i + 1, known, ...lineOf(item), scope: isMixed ? item.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
 }
 
-/** The findings in an answer, each resting on entries that were read. */
-export function findingsIn(reply: string, { rows }: Reading, isFold: boolean): Finding[] {
-  const { changes } = objectIn(reply, 'changes')
-  if (!Array.isArray(changes)) throw new Error('the model did not answer with changes')
+/** A text without the passages it names in brackets as what bears it out, which a small model does though it is told not to: those are numbers of one night, and by day they would name other entries. */
+const withoutNumbers = (text: string, cited: number[]): string =>
+  text.replace(/\s*[(（](?:(?:records?|passages?|sources?)\s+)?(\d+(?:\s*[,，、]\s*\d+)*)[)）]/gi, (all, numbers: string) => (numbers.split(/\D+/).every((n) => cited.includes(Number(n))) ? '' : all))
+
+/** The findings a model answers with, each resting on entries that were read. */
+export async function proposedBy(ask: Ask, prompt: Parameters<Ask>[0], { rows }: Reading, isFold: boolean): Promise<Finding[]> {
+  const changes = await listFrom(ask, prompt, 'changes')
   const texts = new Set(rows.map((r) => r.item.content)), found: Finding[] = []
   for (const change of changes.filter((c): c is Raw => c !== null && typeof c === 'object')) {
-    const { kind, evidence, revises, promote, reason } = change, text = typeof change.text === 'string' ? change.text.trim() : ''
-    const cited = Array.isArray(evidence) ? [...new Set(evidence.map((e) => rows[Number((e as Raw | null)?.source ?? e) - 1]))] : []
+    const { kind, evidence, revises, promote } = change, numbers = Array.isArray(evidence) ? evidence.map((e) => Number((e as Raw | null)?.source ?? e)) : []
+    const [text, reason] = [change.text, change.reason].map((said) => (typeof said === 'string' ? withoutNumbers(said, numbers).trim() : '')) as [string, string]
+    const cited = [...new Set(numbers.map((n) => rows[n - 1]))]
     if (!text || texts.has(text) || cited.includes(undefined)) continue
     const sources = cited as Reading['rows'], parents = sources.filter((r) => r.originals), from = [...new Set(sources.flatMap((r) => r.originals ?? [r.item.id]))]
     if (new Set(sources.map((r) => r.item.content)).size < 2) continue
@@ -42,7 +46,7 @@ export function findingsIn(reply: string, { rows }: Reading, isFold: boolean): F
       if (revises !== undefined && revises !== null && !revised) continue
       const builtOn = parents.filter((r) => r !== revised).map((r) => r.item.id)
       found.push({
-        what: 'entry', form: kind, text, from, ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim() } : {}), ...(kind === 'rule' && promote === true ? { general: true } : {}),
+        what: 'entry', form: kind, text, from, ...(reason ? { reason } : {}), ...(kind === 'rule' && promote === true ? { general: true } : {}),
         ...(builtOn.length > 0 ? { builtOn } : {}), ...(revised ? { revises: revised.item.id } : {}),
       })
     }
@@ -53,11 +57,13 @@ export function findingsIn(reply: string, { rows }: Reading, isFold: boolean): F
     && (f.what !== 'entry' || ((f.revises === undefined || revised.indexOf(f.revises) === i) && !f.builtOn?.some((id) => revised.includes(id)))))
 }
 
-const statementsOf = (text: string): string[] => text.split(/(?<=[.!?])\s+|(?<=[。！？])\s*|\n+/).map((s) => s.trim()).filter(Boolean)
+/** A text by its sentences. One that goes on in a small letter has not ended, as after "6 a.m.", nor has one whose quotation closes there: a model counts it as one, and a check that counts otherwise is lost. */
+const statementsOf = (text: string): string[] => text.split(/(?<=[.!?])\s+(?![\s\p{Ll}])|(?<=[。！？])(?![”’」』）])\s*|\n+/u).map((s) => s.trim()).filter(Boolean)
 
 /**
  * Has each finding judged against the words it came from. What contradicts them, or says of one thing what they say of another, is left out, and so is what nobody judged. What says more
- * than they do is a hunch. A link may be no more than an association: it is judged along with others where there is room, and stays unless it is refused.
+ * than they do is a hunch. A link may be no more than an association: it is judged along with others where there is room, and stays unless it is refused. An entry whose answer cannot be
+ * read is asked about a second time.
  */
 export async function checked(ask: Ask, how: 'soft' | 'strict', findings: Finding[], { rows }: Reading, { characters, isFold }: { characters: number; isFold: boolean }): Promise<Finding[]> {
   const items = new Map(rows.map((r) => [r.item.id, r.item])), told = findings.map((finding) => {
@@ -75,22 +81,27 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: Findin
   if (entries.length === 0) return findings
   for (const row of links) if (size(row) <= room()) batches.at(-1)!.push(row)
 
-  const verdicts = new Map<Finding, Raw>()
+  const verdicts = new Map<Finding, Raw>(), isNumber = (n: unknown, { sources }: (typeof told)[number]): boolean => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= sources
+  const isRefused = ({ contradicts, misattributed, wrongSpeaker }: Raw) => contradicts === true || misattributed === true || wrongSpeaker === true
+  /** Whether an answer says anything of what was asked: it refuses it, or says of each statement which of its sources bear it out. */
+  const isAnswer = (row: (typeof told)[number], said: Raw) => row.finding.what === 'link' || isRefused(said) || (said.contradicts === false && said.misattributed === false && (said.wrongSpeaker ?? false) === false
+    && Array.isArray(said.support) && said.support.length === row.statements.length && said.support.every((s) => Array.isArray(s) && s.every((n) => isNumber(n, row))) && (!row.fold || Array.isArray(said.kept)))
   for (const batch of batches) {
-    const { checks } = objectIn(await ask({ system: checking[how](isFold), user: `[${batch.map(({ line }, i) => JSON.stringify({ id: i + 1, ...line })).join(',\n')}]` }), 'checks')
-    if (!Array.isArray(checks)) throw new Error('the model did not answer with checks')
-    for (const [i, { finding }] of batch.entries()) {
-      const own = checks.filter((c): c is Raw => c !== null && typeof c === 'object' && Number((c as Raw).id) === i + 1)
-      if (own.length === 1) verdicts.set(finding, own[0]!)
+    // what comes back unanswered, or as an answer to something else, is asked once more by itself: it would be lost for good, since what it came from has been read
+    for (let left = batch, isAgain = false; left.length > 0; isAgain = true) {
+      const asked = left, checks = await listFrom(ask, { system: checking[how](isFold), user: `[${asked.map(({ line }, i) => JSON.stringify({ id: i + 1, ...line })).join(',\n')}]` }, 'checks')
+      for (const [i, row] of asked.entries()) {
+        const own = checks.filter((c): c is Raw => c !== null && typeof c === 'object' && Number((c as Raw).id) === i + 1)
+        if (own.length === 1 && isAnswer(row, own[0]!)) verdicts.set(row.finding, own[0]!)
+      }
+      left = isAgain ? [] : asked.filter(({ finding }) => finding.what === 'entry' && !verdicts.has(finding))
     }
   }
-  return told.flatMap(({ finding, statements, sources, fold }): Finding[] => {
-    const { contradicts, misattributed, wrongSpeaker = false, support, kept } = verdicts.get(finding) ?? {}
-    if (finding.what !== 'entry') return contradicts === true || misattributed === true || wrongSpeaker === true ? [] : [finding]
-    const isNumber = (n: unknown): boolean => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= sources
-    if (contradicts !== false || misattributed !== false || wrongSpeaker !== false || !Array.isArray(support) || support.length !== statements.length || !support.every((s) => Array.isArray(s) && s.every(isNumber))) return []
-    if (fold && !(Array.isArray(kept) && new Set(kept.filter(isNumber)).size === sources)) return []
-    return [support.every((s) => s.length > 0) ? finding : { ...finding, hunch: true as const }]
+  return told.flatMap((row): Finding[] => {
+    const { finding, sources, fold } = row, said = verdicts.get(finding)
+    if (finding.what !== 'entry') return said && isRefused(said) ? [] : [finding]
+    if (!said || isRefused(said) || (fold && new Set((said.kept as unknown[]).filter((n) => isNumber(n, row))).size !== sources)) return []
+    return [(said.support as unknown[][]).every((s) => s.length > 0) ? finding : { ...finding, hunch: true as const }]
   })
 }
 
@@ -100,12 +111,26 @@ export async function reviewed(ask: Ask, { rows, read }: Reading, found: Finding
   const fresh = rows.filter((r) => !r.originals && read.includes(r.item.id)).map((r) => r.item)
   if (hunches.length === 0 || fresh.length === 0) return []
   const user = JSON.stringify({ targets: hunches.map((h) => ({ text: h.content, reason: h.metadata!['dream.reason'] ?? '', intuitionAt: dayOf(h.written) })), sources: fresh.map((item) => ({ original: true, ...lineOf(item) })) })
-  const { reviews } = objectIn(await ask({ system: reviewing, user }), 'reviews'), verdicts = new Map<number, Finding>()
-  for (const review of (Array.isArray(reviews) ? reviews : []) as (Raw | null)[]) {
+  const verdicts = new Map<number, Finding>()
+  for (const review of await listFrom(ask, { system: reviewing, user }, 'reviews') as (Raw | null)[]) {
     const { target, source, outcome } = review ?? {}, hunch = hunches[Number(target) - 1], original = fresh[Number(source) - 1]
     if (hunch && original && !verdicts.has(hunch.id) && (outcome === 'confirmed' || outcome === 'corrected')) verdicts.set(hunch.id, { what: 'verdict', of: hunch.id, outcome, from: [original.id] })
   }
   return [...verdicts.values()]
+}
+
+/** The list a model was asked for, by its name. One bracket amiss and nothing of an answer can be read, and the next one is sound as a rule: so it is asked a second time, and no more. */
+async function listFrom(ask: Ask, prompt: Parameters<Ask>[0], name: string): Promise<unknown[]> {
+  for (let isAgain = false; ; isAgain = true) {
+    const reply = await ask(prompt)
+    try {
+      const list = objectIn(reply, name)[name]
+      if (Array.isArray(list)) return list
+      throw new Error(`the model answered with '${name}' that is no list: ${reply.slice(0, 80)}`)
+    } catch (error) {
+      if (isAgain) throw error
+    }
+  }
 }
 
 /** Where the object that begins here ends, by its braces outside of any text; -1 when it does not. */

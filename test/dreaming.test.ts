@@ -119,13 +119,70 @@ test('how strictly it is checked is a setting', async (t) => {
     const dream = await dreaming(memory, { ask, ...settings }).dream({ taskKey: 'me' })
     return [dream.found.map((f) => `${f.what === 'verdict' ? '' : f.text.split(' ')[0]}${f.what === 'entry' && f.hunch ? '?' : ''}`), calls.length, dream.refused.map((f) => ('text' in f ? f.text.split(' ')[0] : ''))]
   }
-  assert.deepEqual(await found({}), [['Tea?', 'Mei'], 2, ['Mei', 'Otto', 'Nobody']], 'soft: a detail may be missing, and what says more than was said is a hunch')
-  assert.deepEqual(await found({ check: 'strict' }), [['Tea?'], 2, ['Mei', 'Mei', 'Otto', 'Nobody']], 'and what did not pass can be looked at')
+  assert.deepEqual(await found({}), [['Tea?', 'Mei'], 3, ['Mei', 'Otto', 'Nobody']], 'soft: a detail may be missing, what says more than was said is a hunch, and what nobody judged is asked about once more')
+  assert.deepEqual(await found({ check: 'strict' }), [['Tea?'], 3, ['Mei', 'Mei', 'Otto', 'Nobody']], 'and what did not pass can be looked at')
   assert.deepEqual(await found({ check: false }), [['Mei', 'Tea', 'Mei', 'Otto', 'Nobody'], 1, []])
   await assert.rejects(found({ check: 'hard' as never }), /neither false nor 'soft' nor 'strict'/)
   const checker = model(() => [], { check: () => ({ contradicts: true }) })
   assert.deepEqual((await found({ checkedBy: checker.ask }))[0], [])
   assert.equal(checker.calls.length, 1)
+})
+
+test('an answer that cannot be read, or that answers something else, is asked for once more, and once only', async (t) => {
+  for (const [contents, one, other] of [[said, 'Tea keeps Mei awake. She flies soon.', 'The ferry suits Otto.'], [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船比坐飞机便宜。', '小鹿想坐窗边。'], '喝茶让小梅睡不着。她快要坐飞机了。', '小鹿想坐船。']] as const) {
+    // as a small model did: a bracket amiss, or each statement of one entry as a row of its own and nothing of the next
+    const bracket = '{"changes":[{"kind":"topic","text":"Tea.","evidence":[{"source":1},{"source":2]}]}', rows = JSON.stringify({ checks: [1, 1, 2].map((id) => ({ id, support: [[1]], contradicts: false, misattributed: false, kept: [] })) })
+    const dream = async (slips: Partial<Record<'dream' | 'check' | 'review', string[]>>) => {
+      const memory = memoryOf(t), { ask, calls } = model(() => [{ kind: 'topic', text: one, evidence: cite(1, 2) }, { kind: 'topic', text: other, evidence: cite(3, 4) }]), dreams = dreaming(memory, { ask: async (prompt) => { const sound = await ask(prompt); return slips[calls.at(-1)!.what]?.shift() ?? sound } })
+      await fill(memory, [...contents])
+      return { calls, dream: await dreams.dream({ taskKey: 'me' }).catch(String), unread: async () => (await dreaming(memory, { ask }).dream({ taskKey: 'me' })).read.length }
+    }
+    const told = (d: unknown) => { const { found, refused } = d as Awaited<ReturnType<ReturnType<typeof dreaming>['dream']>>; return [found, refused].map((some) => some.map((f) => 'text' in f && f.text)) }
+    const slipped = await dream({ dream: [bracket], check: [rows] })
+    assert.deepEqual([told(slipped.dream), slipped.calls.map((c) => c.what)], [[[one, other], []], ['dream', 'dream', 'check', 'check']])
+    assert.deepEqual(JSON.parse(slipped.calls.at(-1)!.user).map((row: { id: number; statements: string[] }) => [row.id, row.statements.length]), [[1, 2]], 'only what was not answered is asked about again, and is numbered anew')
+    assert.deepEqual(told((await dream({ check: [rows, rows] })).dream), [[other], [one]])
+    const broken = await dream({ dream: [bracket, bracket] })
+    assert.match(broken.dream as string, /did not answer with a JSON object/)
+    assert.equal(await broken.unread(), 4)
+  }
+})
+
+test('the numbers of one night are in no text that is read by day', async (t) => {
+  const memory = memoryOf(t), { ask } = model(() => [
+    { kind: 'topic', text: 'Mei cannot sleep (1). She drank tea (record 2), at ten (10). 小梅喝了茶（1、2）。', reason: 'she lies awake (passages 1, 2)', evidence: cite(1, 2) }, { kind: 'link', text: 'Both are about travel (1, 3), and cost 40 (4).', evidence: [1, 3] },
+  ])
+  await fill(memory)
+  assert.deepEqual((await dreaming(memory, { ask }).dream({ taskKey: 'me' })).found.map((f) => 'text' in f && [f.text, f.what === 'entry' && f.reason]), [
+    ['Mei cannot sleep. She drank tea, at ten (10). 小梅喝了茶。', 'she lies awake'], ['Both are about travel, and cost 40 (4).', false],
+  ], 'and one that is no passage of its own stays')
+})
+
+test('a text is checked by its sentences, as whoever reads it would count them', async (t) => {
+  const texts = { 'Deliveries come by 6 a.m. on Mondays. The bridge is closed.': 2, 'She said "Stop!" and left. He stayed.': 2, '他说“别来！”就走了。她没走。': 2, '小林说好。周一来！真的？': 3, 'One line\nand another': 2 }, counted: number[] = []
+  const memory = memoryOf(t), { ask } = model(() => Object.keys(texts).map((text) => ({ kind: 'topic', text, evidence: cite(1, 2) })), { check: ({ statements }) => { counted.push(statements.length); return {} } })
+  await fill(memory)
+  await dreaming(memory, { ask }).dream({ taskKey: 'me' })
+  assert.deepEqual(counted, Object.values(texts))
+})
+
+test('what was read on an earlier night is marked so, and other words for what a dream holds already are not told beside it', async (t) => {
+  for (const [contents, first, later, again, more] of [[said, 'Tea keeps Mei awake.', 'Mei drank tea before a flight again, and cannot sleep.', 'Mei lies awake after tea.', 'It was the tea both times.'], [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船便宜。'], '喝茶让小梅睡不着。', '小梅坐飞机前又喝了茶，还是睡不着。', '小梅喝了茶就睡不着。', '两回都是因为喝茶。']] as const) {
+    const memory = memoryOf(t), shown: (Row & { known?: true })[][] = [], { ask } = model((rows) => {
+      shown.push(rows)
+      const of = (text: string) => rows.find((r) => r.text === text)!.source
+      return shown.length === 1 ? [{ kind: 'topic', text: first, evidence: cite(1, 2) }] : [{ kind: 'rule', text: again, evidence: cite(of(contents[0]), of(contents[1])) }, { kind: 'topic', text: more, evidence: cite(of(contents[0]), of(contents[1]), of(later)) }]
+    }), dreams = dreaming(memory, { ask })
+    await fill(memory, [...contents])
+    const { entries: [made] } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
+    await fill(memory, [later])
+    const next = await dreams.dream({ taskKey: 'me' })
+    assert.deepEqual([shown[0]!.some((r) => r.known), shown[1]!.filter((r) => !r.dream).map((r) => [r.text === later, r.known === true])], [false, shown[1]!.filter((r) => !r.dream).map((r) => (r.text === later ? [true, false] : [false, true]))])
+    assert.deepEqual([next.found.map((f) => 'text' in f && f.text), next.refused], [[more], []])
+    // once that one is found wrong, there is room for another
+    await dreams.judge(made!, { taskKey: 'me', outcome: 'wrong' })
+    assert.deepEqual((await dreams.dream({ taskKey: 'me' })).found.map((f) => 'text' in f && f.text), [again, more])
+  }
 })
 
 test('links that come alone cost no check', async (t) => {

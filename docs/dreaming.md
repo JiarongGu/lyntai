@@ -94,7 +94,8 @@ A failed call rejects the iteration. Earlier accepted batches stay committed.
 `ask` receives one JSON record per line in `user`. Use its `source` number in
 `changes[].evidence`. Originals start at 1 in order of `at ?? written`, oldest first,
 then ID for ties. Earlier dreams follow the originals. Even with `end: 'newest'`,
-read the prompt's numbers. They can differ from the database IDs.
+read the prompt's numbers. They can differ from the database IDs, and they hold for
+this request only. `known: true` marks an original that an earlier night read.
 
 Return an object with a `changes` array. Give each change a `kind` (`'topic'`,
 `'rule'`, `'merge'` or `'link'`), new `text` and `evidence` citing at least two
@@ -103,6 +104,10 @@ Return an object with a `changes` array. Give each change a `kind` (`'topic'`,
 A link needs exactly two originals. A merge also requires originals and excludes
 authoritative entries. To revise an earlier dream, cite it and set `revises` to its
 passage number. Include `reason` only when the sources give one.
+
+The built-in prompt asks for whole sentences in the language of the cited records. It
+forbids passage numbers in `text` and remarks on what the records leave out. The model
+sees a small part of the memory, so “no repayment is recorded” can be wrong by daylight.
 
 ### Check each proposal
 
@@ -114,7 +119,7 @@ Entries come before links, and the library can split checks across calls.
 | Field in each check | What to return |
 | --- | --- |
 | `id` | Copy the row ID. It starts at 1 on each check call. Give each entry exactly one check. |
-| `support` | One array per `statements` element, in order. Use **1-based positions in this row's `sources`**. If `hasReason` is true, the last statement is the reason. |
+| `support` | One array per `statements` element, in order. The library splits the text by sentences. Use **1-based positions in this row's `sources`**. If `hasReason` is true, the last statement is the reason. |
 | `contradicts` | `true` if a statement conflicts with the sources, otherwise `false`. |
 | `misattributed` | `true` if a claim belongs to another person, event or case, otherwise `false`. |
 | `wrongSpeaker` | In strict mode report a speaker mix-up with `true`. Defaults to `false`. |
@@ -128,6 +133,11 @@ For the mint and basil row, `[[1, 2]]` supports **one** statement with both sour
 `[[1], [2]]` would support **two** statements separately. `[[1, 3]]` fails because
 this row has no third source. For one unsupported statement, `[[]]` marks a
 **hunch** if the other checks pass. An empty outer array fails the statement count.
+
+**An entry without a usable check gets a second request** that holds only such rows,
+numbered from 1 again. This covers a missing or repeated `id`, a wrong statement count,
+a source number outside the row and missing flags. The library refuses the entry if the
+second check is unusable too.
 
 **Links can pass without a check.** A batch of links alone skips checking. Otherwise
 links use spare room in the last check call. Only a unique matching check with a true
@@ -190,8 +200,8 @@ It returns `{ id, entries, left }`. `night` adds the draft as `batch.dream`.
 
 | Where to look | What happened |
 | --- | --- |
-| Neither `draft.found` nor `draft.refused` | The proposal may have been filtered before checking. Look for repeated text, invalid citations or fewer than two distinct source texts. |
-| `draft.refused` | Look for a contradiction, misattribution or wrong speaker. For an entry, check for a missing or duplicate `id`, missing flags, malformed `support` or incomplete `kept`. |
+| Neither `draft.found` nor `draft.refused` | The proposal may have been filtered before checking. Look for repeated text, invalid citations or fewer than two distinct source texts. The filter also drops an entry if a current dream of this direction, other than a hunch, already rests on all the originals it cites. A revision or a fold passes. |
+| `draft.refused` | Look for a contradiction, misattribution or wrong speaker. For an entry, check for two unusable checks in a row or an incomplete `kept`. |
 | `draft.found` | These findings passed. Check `hunch` and your own filter. Only entry findings produce new entry IDs. |
 | `accepted.left` | Evidence changed before acceptance, a link already existed or folding would remove protected content. |
 
@@ -199,8 +209,10 @@ It returns `{ id, entries, left }`. `night` adds the draft as `batch.dream`.
 the proposal. To diagnose a refusal, compare the request row and reply in your
 `checkedBy` adapter, especially the statement count and source numbers.
 
-If the model call fails or the reply lacks the required JSON object, `dream` rejects.
-For proposals and checks the named field must be an array.
+If a reply lacks the required JSON object or the named field isn't an array, the library
+sends the same request once more. `dream` rejects if the second reply can't be read
+either. A failed model call rejects at once. A rejected `dream` leaves the reading
+position unchanged, so run `night` again.
 
 ### Inspect a finding
 
@@ -233,12 +245,15 @@ Set defaults in `dreaming(memory, { ask, ...settings })` or override them on eit
 | `end` | `'oldest'` | Start with the oldest unread entry. `'newest'` starts at the other end. `'both'` alternates by accepted batch, newest first. |
 | `entries` | 40 | Maximum originals per batch, including context. Minimum setting of 2. |
 | `characters` | 32,000 | Each original costs `content.length + 60`. Larger entries are excluded even from `unread`. Checks can split into several calls. |
-| `wording` | built-in prompt | Replace proposal instructions. Keep the reply format. |
-| `checkedBy` | `ask` | Handle checks and reviews of earlier hunches. |
+| `wording` | built-in prompt | Replace proposal instructions. Keep the reply format. State the language and what to leave out yourself. |
+| `checkedBy` | `ask` | Handle checks and reviews of earlier hunches. A larger model here [catches slips a small one lets through](measurements.md#nights-with-this-package). |
 | `check` | `'soft'` | Allows omitted detail. `'strict'` asks for closer support and requires `kept` for merges. `false` skips checks, hunch detection and review. |
 
 The library scans eligible entries to plan each batch. It can bring back up to three
 previously read neighbors per new entry and revisit earlier dreams with their evidence.
+It finds neighbors by shared words and by ties. In a conversation held in two languages,
+a new line can miss an earlier one about the same thing. A
+[link](api.md#link-and-ties) from the new entry to the old one brings it along.
 Budget extra space for JSON, prompts and earlier dreams. `characters` estimates input,
 and smaller batches repeat instructions more often. With fewer than two distinct
 texts the library skips the proposal call.

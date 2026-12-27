@@ -43,7 +43,7 @@ Run it again. The same two entries are still there. Repeating these writes refre
 | Change the ranking or add semantic search | [Policies and models](docs/policies.md) |
 | Give a model search tools or format a prompt | [Model tools](docs/tools.md) |
 | Run a model overnight, review its work or undo it | [Dreaming](docs/dreaming.md) |
-| Decide whether dreams are worth the tokens | [Measurements from Lyntai for .NET](docs/measurements.md) |
+| Decide whether dreams are worth the tokens | [Nights with real models, and measurements from Lyntai for .NET](docs/measurements.md) |
 | Track open matters, feelings or different interpretations | [Extensions](docs/extensions.md) |
 | Find engine and task names, back up, move or delete data | [SQLite files](docs/files.md) |
 | Open a .NET file read-only or upgrade from 0.1 | [Migration and differences](docs/migration.md) |

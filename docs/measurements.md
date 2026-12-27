@@ -1,8 +1,8 @@
 # Are dreams worth the tokens?
 
-[Run a dream](dreaming.md) · [Read the originals](reading.md)
+[Run a dream](dreaming.md) · [Read the originals](reading.md) · [Nights with this package](#nights-with-this-package)
 
-**These runs used Lyntai for .NET in December 2026.** A reader with a fixed packet
+**The scored runs used Lyntai for .NET in December 2026.** A reader with a fixed packet
 or a small reading budget sometimes answered more questions after dreaming.
 A reader that could search for itself got the same answers and read more tokens.
 On a growing personal memory, no gain over the same session's originals clearly
@@ -11,13 +11,90 @@ exceeded the variation between readings.
 The .NET experiments could show dream text on the page, including in lookup.
 This package's [lookup](dreaming.md#read-the-results) normally uses that text to
 find **originals**. Nobody has repeated these comparisons with this package.
-Its dream and tool tests use stand-ins.
+Its automated tests use stand-ins. The next section describes how it went with real
+models. It has no questions and no score.
 
 For your own trial, start from identical copies. Keep the questions out of generation.
 Compare ordinary retrieval with `derived: 'nothing'` on the same questions, then check
 against a copy that never dreamt. Derived ties can affect retention even when excluded.
 Count supported answers, mistakes, missed citations and abstentions separately.
 Charge the dream once and count repeated context every time the reader sees it.
+
+## Nights with this package
+
+In December 2026 Claude Haiku 5.5, Sonnet 5.6 and Opus 5.6 dreamt over two invented
+chats with this package, using the default settings at medium effort. One chat covers five
+days of a small bakery in English and Chinese (57 messages, four writers). The other covers
+three days of a family in Chinese (26 messages, three writers). Both have corrections with and without a
+reason, jokes, a mix-up put right later and two people with one surname. The author read
+the results against the messages. **No independent reader took part, and the chats are short.**
+
+The first round used version 0.2.0. It turned up faults that are fixed now, and the last
+round repeated the same days. Each cell shows first round → last round. The bakery ran
+twice per model and round, the family once.
+
+| Over all runs of a round | Opus 5.6 | Sonnet 5.6 | Haiku 5.5 |
+| --- | ---: | ---: | ---: |
+| Entries and links, bakery | 79 → 77 | 61 → 62 | 104 → 100 |
+| Entries and links, family | 11 → 18 | 7 → 14 | 13 → 22 |
+| Texts about what the records leave out, bakery | 28 → 0 | 13 → 0 | 12 → 0 |
+| Texts with passage numbers of that night, bakery | 0 → 0 | 0 → 0 | 28 → 0 |
+| Entries refused by the check, both chats | 0 → 1 | 0 → 1 | 3 → 2 |
+
+What the first round showed, and what changed:
+
+- **A new Chinese message brought no earlier one along.** The search measured each match
+  against the best one, which was the new message itself. The family learns on the third
+  day why its plant drops leaves. None of 15 runs before the fix joined that to the first
+  two days. All 3 runs after it did.
+- **Dreams stated gaps.** “No repayment is recorded” stood in the memory after the
+  repayment. The prompt now tells the model that it sees a part, and to leave gaps out.
+- **Haiku wrote passage numbers into the text** and then argued with them the next night.
+  The prompt forbids them now. One of the two last bakery runs with Haiku and a Sonnet
+  check still had 9, so the library also removes a bracketed number that the finding cites.
+- **Dreams repeated each other.** Haiku wrote that Tom can't have walnuts five times in
+  five nights. An entry now needs evidence that no current dream already covers.
+- **The library lost good entries.** Haiku sometimes answers a check with one row per
+  statement, or loses a bracket. The library asks once more now. Across all trial rounds
+  4 of 98 Haiku proposals weren't valid JSON, against 0 of 135 from the other two.
+  Haiku gave 13 unusable checks for 308 entries, the other two none for 651.
+
+### What still goes wrong
+
+- Haiku changes meanings that a plain reader wouldn't. It turned “Ms Lin is coming to
+  dinner that day too” into “came to dinner”, invented a currency and once had Nadia ask
+  for a favor that Tom had offered. Haiku's own check caught that last one in one of three
+  tries. Sonnet and Opus caught it in two of two each. **Use a larger `checkedBy` with Haiku.**
+- The check can refuse a sound entry for a hedge such as “possibly the same dinner”.
+  The author disagreed with 3 of 6 refusals of entries in the last round, counting the
+  runs with Haiku and Sonnet together.
+- A guess and the message that settles it have to share words or a tie. In a separate
+  trial of 36 short nights all 12 right guesses were confirmed. When the correction came in
+  the same language, all 6 wrong guesses gave way. When it came in the other language,
+  none of 6 did. None of the 12 guesses that nobody spoke of was confirmed or called wrong.
+
+No model invented a reason. One message changed Nadia's race without saying why, on days
+when Tom had a bad knee. No dream connected the two as cause and effect. The next day
+`lookup` returned originals only, `wander` led with dreams, and undoing every batch left
+the messages as they were.
+
+### Tokens per night
+
+A night had 7 to 15 new messages and usually took two calls. Counts include about 900
+input tokens per call that the command-line program added. The range spans the ten bakery
+nights of the last round.
+
+| Proposals and checks | Input per night | Output per night | Five nights, average in / out |
+| --- | ---: | ---: | ---: |
+| Opus 5.6 | 5,293–8,368 | 1,958–3,371 | 36,375 / 14,310 |
+| Sonnet 5.6 | 4,806–14,063 | 1,510–5,720 | 40,571 / 17,944 |
+| Haiku 5.5 | 5,392–14,793 | 4,534–28,149 | 44,890 / 73,984 |
+| Haiku 5.5, checked by Sonnet 5.6 | 5,349–8,647 | 4,492–17,068 | 37,606 / 51,289 |
+
+Checks took about half of the input. Haiku spends most of its output on reasoning. At low
+effort it wrote 34,148 output tokens in one trial of five nights, and two of 36 texts
+remarked on gaps again. A night costs more when a correction makes earlier dreams stale,
+because it reads their sources again.
 
 ## Two conversations with a small reader
 

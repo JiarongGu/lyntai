@@ -16,8 +16,8 @@ const nearness: Record<string, number> = { precedes: 0.05, follows: 0.05, 'prece
 const unsaid = ['precedes', 'follows', 'precedes-in-thread', 'follows-in-thread', 'recalled-with', 'resembles', 'shares-subject', 'comes-from', 'led-to']
 
 export interface Reading {
-  /** What it is told of: originals, and earlier dreams, each with the `originals` it was made from. */
-  rows: { item: MemoryItem; linked: number[]; originals?: number[] }[]
+  /** What it is told of: originals, those that were read before among them, and earlier dreams, each with the `originals` it was made from. */
+  rows: { item: MemoryItem; linked: number[]; known?: true; originals?: number[] }[]
   /** Those it reads for the first time, or once more since something made of them holds no longer. */
   read: number[]
   /** Of the earlier dreams that hold no longer, those whose originals it has read once more. */
@@ -88,5 +88,5 @@ export async function nextReading(memory: Memory, which: { taskKey: string; scop
   const chosen = inTime([...rows.values()]), ids = new Set(chosen.map((i) => i.id)), ties = (await memory.ties([...ids])).filter((t) => !unsaid.includes(t.kind) && ids.has(t.from) && ids.has(t.to))
   const linked = (id: number) => [...new Set(ties.flatMap((t) => (t.from === id ? [t.to] : t.to === id ? [t.from] : [])))]
   const read = chosen.filter((i) => fresh.has(i.id)).map((i) => i.id)
-  return { rows: [...chosen.map((item) => ({ item, linked: linked(item.id) })), ...reopened], read, anew, unread: fresh.size - read.length }
+  return { rows: [...chosen.map((item) => ({ item, linked: linked(item.id), ...(fresh.has(item.id) ? {} : { known: true as const }) })), ...reopened], read, anew, unread: fresh.size - read.length }
 }

@@ -15,15 +15,20 @@ link: connect exactly two related originals directly. Include useful links even 
 Cite earlier dreams to summarize again. If later evidence contradicts one, cite it and the new evidence
 and set revises to its number. Only revise dreams. Otherwise omit revises. No outside tools or files.`
 
-/** What that library added once a request for one evening had become a rule; and what is told and answered in a form of our own. */
+/**
+ * What that library added once a request for one evening had become a rule; and what is told and answered in a form of our own. How a text is to be written, and what "known" says, came of
+ * nights with real models (`docs/measurements.md`): they wrote the numbers of one night into what the next one read, and that nothing was said of what had been told elsewhere. The last
+ * paragraph is short and forbids, for a small model passes over what is only explained.
+ */
 export const proposing = `${seventh}
 
 A request, approval or decision for one occasion is no rule unless made standing or repeated on separate occasions: put it in a topic naming
 who asked, for what and until when.
 
 Each line of the user's message is one record, its passage number under "source". "linked" names the records it is connected to already: link
-those again only for something else they have in common. A record marked "dream" is an earlier dream, and "from" names the originals it was made
-from.
+those again only for something else they have in common. A record marked "known" was read on an earlier night, and what was found in it stands:
+use it with one that is new, or for what was not seen in it then. A record marked "dream" is an earlier dream, and "from" names the originals it
+was made from.
 
 The answer has this JSON schema:
 {"type":"object","additionalProperties":false,"required":["changes"],"properties":{
@@ -34,7 +39,12 @@ The answer has this JSON schema:
       "text":{"type":"string"},"reason":{"type":"string"},
       "evidence":{"type":"array","items":{"type":"object","additionalProperties":false,
         "required":["source"],"properties":{"source":{"type":"integer"}}}}
-}}}}}`
+}}}}}
+
+Each text is read later by somebody who sees neither these records nor their numbers, and beside others that are not shown here. Write whole
+sentences in the language of the records cited, and begin with who said or did what, never with a heading such as "Tom's week." Never write a
+passage number in text, neither (3) nor record 3. Never write that something is not said, not stated, not named or not confirmed: another record
+may say it. Leave it out.`
 
 /** Said besides where what a dream writes is to take the place of what it was made from. */
 export const folding = '\nEvery entry replaces its sources. Keep each fact and its reason in the text. No links.'

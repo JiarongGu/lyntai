@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Changes, Memory } from '../memory.ts'
 import type { Ask, MemoryItem, Where } from '../types.ts'
-import { checked, findingsIn, recordsOf, reviewed } from './answers.ts'
+import { checked, proposedBy, recordsOf, reviewed } from './answers.ts'
 import { nextReading, type Book } from './reading.ts'
 import { folding, proposing } from './words.ts'
 
@@ -186,9 +186,10 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     if (!(entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const book = await bookOf(taskKey, direction), reading = await nextReading(memory, { taskKey, scope, where, entries, characters, newest: end === 'newest' || (end === 'both' && book.turns % 2 === 0) }, book)
     const user = recordsOf(reading), system = `${wording}${fold ? folding : ''}${wants?.trim() ? `\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : ''}`
-    // what is told still is not said again, nor what was found wrong
-    const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content))
-    const proposed = user === undefined ? [] : findingsIn(await ask({ system, user }), reading, fold).filter((f) => f.what === 'verdict' || !before.has(f.text))
+    // what is told still is not said again, nor what was found wrong; and other words for it are no more, where a dream that holds was made of all that it cites
+    const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content)), sure = book.dreams.filter((d) => !d.metadata?.['dream.hunch'])
+    const isTold = (f: Finding) => f.what === 'entry' && !fold && f.revises === undefined && sure.some((d) => f.from.every((id) => d.from!.includes(id)))
+    const proposed = user === undefined ? [] : (await proposedBy(ask, { system, user }, reading, fold)).filter((f) => f.what === 'verdict' || (!before.has(f.text) && !isTold(f)))
     const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed, refused = proposed.filter((p) => !found.some((f) => 'text' in f && 'text' in p && f.text === p.text))
     if (check && !fold) found.push(...await reviewed(checkedBy!, reading, found))
     return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, refused, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
