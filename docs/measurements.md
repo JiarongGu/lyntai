@@ -28,8 +28,8 @@ days of a small bakery in English and Chinese (57 messages, four writers). The o
 three days of a family in Chinese (26 messages, three writers). Both have corrections with
 and without a reason, jokes, a mix-up put right later and two people with one surname.
 **The reader wasn't independent.** Claude Opus 5.6 invented the chats, made the changes
-below and read the results against the messages. The chats are short. A second model reviewed
-the code and recounted the figures up to version 0.3, and this page includes its corrections.
+below and read the results against the messages. The chats are short. A separate review
+recounted the figures from before version 0.3, and this page includes its corrections.
 
 The first round used version 0.2.0. The last round repeated the same days with the code
 of version 0.3.0. Each cell shows first round → last round. The bakery ran twice per model and

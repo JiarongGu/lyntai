@@ -48,7 +48,7 @@ Run it again. The same two entries are still there. Repeating these writes refre
 | Decide whether dreams are worth the tokens | [Nights with real models, and measurements from Lyntai for .NET](docs/measurements.md) |
 | Track open matters, feelings or different interpretations | [Extensions](docs/extensions.md) |
 | Find engine and task names, back up, move or delete data | [SQLite files](docs/files.md) |
-| Open a .NET file read-only or upgrade from 0.1 | [Migration and differences](docs/migration.md) |
+| Upgrade from 0.2 or 0.1, or open a .NET file read-only | [Migration and differences](docs/migration.md) |
 
 SQLite work runs on the calling thread. A large vector search can block it.
 

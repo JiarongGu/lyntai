@@ -1,6 +1,6 @@
 # Open older files and migrate code
 
-[SQLite and backups](files.md) · [0.1 changes](#upgrade-from-01) · [.NET API differences](#differences-from-lyntai-for-net)
+[SQLite and backups](files.md) · [0.2 changes](#upgrade-from-02) · [0.1 changes](#upgrade-from-01) · [.NET API differences](#differences-from-lyntai-for-net)
 
 ## Open a .NET database read-only
 
@@ -52,6 +52,50 @@ old format.
   The .NET samples kept dreams elsewhere. This package doesn't import those dreams.
   A database created here isn't a supported input to the .NET library.
 
+## Upgrade from 0.2
+
+Version 0.3 reads files from 0.2 directly. **Your data needs no conversion.** The first
+writable open rewrites two things that version 0.2 stored with entry IDs in plain sight. A
+read-only open does the same in memory.
+
+- The reason `entry 12 says otherwise` on a disproved dream becomes `something said later
+  speaks against it`. A generated `'disputes'` link names the entry instead.
+- The references of a [companion's interpretation](extensions.md#shared-words-and-separate-interpretations)
+  move from `metadata.understanding` to `internal`. Version 0.2 can still open the file
+  afterwards, but it no longer finds these references. Back up the file if you may go back.
+
+### Check these places in your code
+
+| If you… | In 0.2 | In 0.3, do this |
+| --- | --- | --- |
+| read `reach.from` or `reach.origin` | Always a number. | It is `undefined` if `where` hides that entry. Check before you open or print it. TypeScript reports these places. |
+| read `from`, `changed`, `validity.supersededBy` or `reach.note` after a call with `where` | Could name a hidden entry. | Hidden IDs and notes are gone. Test `item.changed !== undefined` to learn whether a source changed. An empty array means that only hidden ones did. |
+| use `where` only to pick entries, then follow their references | Worked. | Leave `where` out and filter the returned array. |
+| let a derived entry replace an original, by `supersedes` or by `end` with `by` | Accepted for an original that wasn't one of its sources. | It throws a `RangeError`. End the original with `end(id, { taskKey, reason })` and keep both entries. |
+| show `tellMatters` output to people or compare it | `- Call Mei.` | `- [7] Call Mei.`, so that a model can end it. For the old form pass `matters.map(({ headline, content }) => ({ headline, content }))`. |
+| parse the reason of a corrected hunch | `entry 12 says otherwise` | Call `memory.ties([hunchId], ['disputes'])`. The `from` of the tie is the entry. |
+| read or show `metadata.understanding` of a companion | JSON with IDs. | Use `trace` or `recall` of the companion. The raw text is in `internal`. |
+| build a `Dream` object yourself in TypeScript | No `dropped`. | Add `dropped: []`. Drafts you got from `dream`, even ones saved by 0.2, work as they are. |
+| cache or script replies in `ask` or `checkedBy` | One call per request. | An unreadable reply gets the same request once more, so don't return the bad one from a cache. A batch of checks takes at most four calls. |
+| read the reply of `memory_remember` or `note_unsettled` when the tool has `where` | Always an `id`. | There is a `message` and no `id` if `where` hides the entry just written. |
+| rely on how the tools read dates | `2026-03-02` meant midnight UTC. | It means local midnight. As `at` of `memory_end`, today means now. An impossible date is an error. |
+| count upcoming entries with `sources` | Included. | Only entries that hold now count. List others with `entries({ taskKey, validity: 'history' })`. |
+| implement `MemoryStore` | No `internal`. | Store and return `internal` like `note`. Leave entries that start later out of `origins`. |
+
+### New, and no change needed
+
+- `dream.dropped` lists the proposals that were set aside before the check, with the reason.
+  A new dream can repeat an earlier one in other words. See [Find a missing result](dreaming.md#find-a-missing-result).
+- `remember` takes `internal` for your own bookkeeping. `where` hides it from every result.
+- `matterTool` and `open` of a matter book take `where`. Pass the filter you give to the
+  other tools.
+- A channel's `find` gets an optional `told`. [Custom channels](policies.md#channels-and-lenses) that ignore it
+  work as before.
+- A lookup in Chinese now ranks the visible matches when `where` hides the best one. Dreams use
+  this to find earlier messages about the same thing.
+- The built-in dream prompt and the tool descriptions say more. A `wording` of your own stays as
+  it is. Its records can now carry `known: true`.
+
 ## Upgrade from 0.1
 
 You can [read the file directly](#open-a-net-database-read-only) before conversion.
@@ -60,7 +104,9 @@ and version 0.1 can't use the upgraded file. Both paths preserve stored text,
 attribution, dates, kinds, stories, alternate search terms, open matters,
 isolated kinds and dream results.
 
-| In 0.1 | In 0.2 |
+The table leads to the names of 0.2, which 0.3 kept. Then read [what 0.3 changed](#upgrade-from-02).
+
+| In 0.1 | Since 0.2 |
 | --- | --- |
 | `memory.retrace(query)`, `memory.stories(taskKey)` | [`retrace(memory, query)`, `stories(memory, taskKey)`](reading.md#reconstruct-a-story) from `lyntai/retrace`. |
 | `memory.dream`, `acceptDream`, `undoDream`, `item.dream` | [`dreaming(memory, { ask })`](dreaming.md) exposes `dream`, `accept`, `undo` and single-entry `judge`. Use `dreamOf(item)`. |
