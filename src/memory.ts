@@ -334,10 +334,14 @@ export class Memory {
     return [...new Set(ranked.flatMap((c) => [...(madeOf.get(c.id) ?? []).filter((dream) => dream.weight >= c.weight), c]))]
   }
 
-  /** Those of these entries that a dream wrote from something that has changed since, or to tell of a correction, when the entry it ended tells that. */
+  /**
+   * Those of these entries that a dream wrote from something that has changed since, or to tell of a correction, when the entry it ended tells that. And
+   * those that were put to rest, of whatever day it is asked: what they were made of tells of that day.
+   */
   #stale(nodes: Node[], now: Date): Set<number> {
     const dreamt = nodes.filter((n) => isDreamt(n.kind)), sources = dreamt.length > 0 ? this.#store.sources(dreamt.map((n) => n.id)) : new Map()
-    return new Set(dreamt.filter((n) => (n.metadata?.['dream.what'] === 'correction' && !n.metadata['dream.hunch']) || changedOf(sources.get(n.id) ?? [], now).length > 0).map((n) => n.id))
+    const isAtRest = ({ metadata }: Node) => metadata?.['dream.out'] !== undefined && !metadata['dream.kept']
+    return new Set(dreamt.filter((n) => isAtRest(n) || (n.metadata?.['dream.what'] === 'correction' && !n.metadata['dream.hunch']) || changedOf(sources.get(n.id) ?? [], now).length > 0).map((n) => n.id))
   }
 
   /** How well an entry is still remembered, at the speed the application has it fade at. */
@@ -763,7 +767,7 @@ export class Memory {
         for (const n of next.filter(wanted)) reached.push(n), passed.set(n.id, further)
         at = next.filter((n) => !wanted(n)).map((n) => n.id)
       }
-      const stale = this.#stale(reached, now)
+      const stale = validity === 'history' ? new Set<number>() : this.#stale(reached, now)
       for (const next of reached.filter((n) => held(n) && !stale.has(n.id))) {
         items.push(since(this.#item(next, { full, reach: reachOf(next, steps + passed.get(next.id)!, id) })))
         nodes.push(next)

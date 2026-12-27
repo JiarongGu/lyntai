@@ -158,6 +158,23 @@ test('what held on a day before it was merged is told of that day, also once it 
   assert.deepEqual([await asked(from.getTime() + day), await asked(from.getTime() - day)], [[from], []])
 })
 
+test('what a dream wrote and was put to rest is told of no day, but in history, whatever is left of what it was made of', async (t) => {
+  for (const deletes of [false, true]) {
+    const memory = memoryOf(t), [shut, green, key, lamp] = await write(memory, 'The gate closes at five.', 'The gate is green.', 'Otto has the key.', 'The lamp is on.')
+    const one = await memory.acceptDream(dreamt('one', entry('A green gate, shut at five.', [shut, green]), entry('It is green, and Otto has the key.', [green, key])), replace)
+    if (deletes) await memory.forget('me', one.replaced)
+    const { entries: [made] } = await memory.acceptDream(dreamt('two', entry('Otto has the key, and the lamp is on.', [one.entries[1]!, lamp])))
+    const day = memory.time()
+    // the second entry of the first dream is all that is left of the key, and stays, where that was deleted; what was built on it does not
+    await say(memory, 'The gate is gone.', { supersedes: [one.entries[0]!] })
+    const ids = async (validity: Date | 'history') => (await memory.recall({ ...everything, validity })).items.map((i) => i.id)
+    assert.ok(!(await ids(day)).includes(made!), 'neither of a day on which it still stood')
+    assert.ok((await ids('history')).includes(made!))
+    assert.ok((await memory.expand(lamp, { validity: 'history' })).items.some((i) => i.id === made))
+    assert.ok(!(await memory.expand(lamp, { validity: day })).items.some((i) => i.id === made))
+  }
+})
+
 test('nothing is lost when what was replaced is deleted some time later, whatever has become of it meanwhile', async (t) => {
   const key = 'The key is under the stone.', code = 'The code is on the fridge.', whole = 'The key under the stone, the code on the fridge, and Otto feeds the cat.'
   const memory = memoryOf(t), [a, b] = await write(memory, key, code), x = await say(memory, 'Otto feeds the cat.', { by: 'Otto' })
