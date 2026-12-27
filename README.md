@@ -295,7 +295,8 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **From then on it alone tells what they said, and is told whatever becomes of what else it was made of**, or of a dream it was built on. `dream.kept` says
   so, `changed` names what is over, and no further dream is made of it.
 - **To have somebody's words gone**, `forget` the entry, and with it the one that stands in its place, if there is one. Then nothing is left that a dream made of
-  them, before or after, in the same dream or another. What was merged with them is told by itself again, unless you had deleted that: what nothing else tells
+  them, before or after, in the same dream or another, nor one that took no more than a name from them, though it did not say so, if nobody else says that name. But an entry that
+  alone tells what you had deleted for it stays with such a name: `forget` it as well. What was merged with them is told by itself again, unless you had deleted that: what nothing else tells
   goes along. So does the whole of a merged entry when any of what it was made of is to be forgotten.
 - **Whose words they are counts.** Say by `amend` that another had said one of them, at another time or in another story, and the new entry is told no longer, having been written
   from what was not so: they are themselves again, and are read again. Delete them all the same, and `parts` tells who said which.
@@ -384,6 +385,7 @@ What you `forget` is overwritten, but SQLite leaves a copy behind where it had m
 index. So `close()` has SQLite write the whole file anew once something was forgotten in it. A file in which nothing was is not touched.
 
 With an entry goes what a model had made of it: a name that it gave to others for what they are about, "she" being Mei, is taken from them unless somebody still says it.
+One that the model had made up, and that never stood in the words you forget, stays.
 
 - **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
   second that `close()` waits, whoever next opens and closes the file does it.

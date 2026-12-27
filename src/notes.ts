@@ -130,6 +130,12 @@ export const anewIn = (metadata: Metadata | undefined): { after: number; at: str
 export const partsIn = (metadata: Metadata = {}): Part[] | undefined =>
   metadata['dream.parts'] ? (JSON.parse(metadata['dream.parts']) as Part[]).map((p) => (p.at ? { ...p, at: new Date(p.at) } : p)) : undefined
 
+/** All that was said beside the words of an entry, and why a dream wrote it: not the names under which this is kept, for nobody said those. */
+export function wordsBeside(metadata: Metadata | undefined): string {
+  const { by, source, story, note } = saidIn(metadata), theirs = (all: Metadata | undefined) => Object.entries(all ?? {}).flat()
+  return [by, source, story, note, metadata?.['dream.reason'], ...theirs(theirsIn(metadata)), ...(partsIn(metadata) ?? []).flatMap((p) => [p.by, p.source, p.note, ...theirs(p.metadata)])].filter(Boolean).join('\n')
+}
+
 /** Whether an entry that says no more than this can be found wherever that one is, and tells whose it was. */
 export function standsFor(common: ReturnType<typeof commonOf>, node: Stated): boolean {
   const { by, story } = saidIn(node.metadata)

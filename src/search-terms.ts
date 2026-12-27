@@ -92,6 +92,15 @@ export function piecesOf(text: string): string[] {
   return [...new Set([...plain.split(new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')).filter((word) => [...word].length > 1), ...pairsIn(plain)])]
 }
 
+/**
+ * Of these pieces those that may be a name, of whatever it is: not the little words of a language, which are short and written small. Two characters of a spaceless script
+ * can always be one.
+ */
+export function namesOf(text: string): string[] {
+  const written = narrow(text), stands = (word: string) => written.search(wholeWord(word, true)) >= 0
+  return piecesOf(text).filter((piece) => piece.length > 4 || paired.test(piece) || /\p{N}/u.test(piece) || stands(piece.slice(0, 1).toUpperCase() + piece.slice(1)) || stands(piece.toUpperCase()))
+}
+
 /** Whether a text, in small letters, says one of these: as a word of its own where it is a short one. */
 export const says = (text: string, piece: string): boolean => text.includes(piece) && (piece.length > 2 || paired.test(piece) || wholeWord(piece).test(text))
 

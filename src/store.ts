@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import type { Tick } from './decay.ts'
 import type { Claim } from './claims.ts'
-import { anewIn, dreamKinds, keptAs, listIn, metadataIn, overIn, partsIn, sha256 } from './notes.ts'
+import { anewIn, dreamKinds, keptAs, listIn, metadataIn, overIn, partsIn, sha256, wordsBeside } from './notes.ts'
 import { placesReserved } from './ranking.ts'
 import { indexOf, indexPairs, insist, isReadOnly, openDatabase, ownOf, scrubs, type Standing } from './schema.ts'
 import { bare, narrow, pairsAsked, shortIn, waysToWrite, wordsIn } from './search-terms.ts'
@@ -881,6 +881,12 @@ export class Store {
       WHERE m.key IN ('dream.holds', 'dream.through') AND ${known} AND h.value IN (SELECT value FROM json_each(@ids)) ORDER BY n.id`, { ids: JSON.stringify(ids) }).map((row) => row.id)
   }
 
+  /** What dreams wrote with a word they had read in one of these entries, or in what a dream had made of it, and did not name it for. That was noted when it was written as well. */
+  hearingOf(ids: number[]): Node[] {
+    return this.#all(`${select()} WHERE n.id IN (SELECT w.id FROM lyntai_memory_dreamt w JOIN lyntai_memory_node_meta m ON m.node_id = w.id JOIN json_each(m.value) h
+      WHERE m.key = 'dream.heard' AND h.value IN (SELECT value FROM json_each(@ids))) AND n.engine = @engine ORDER BY n.id`, { ids: JSON.stringify(ids) }).map(nodeOf)
+  }
+
   /** What dreams had replaced, each with the entry they put there; of those dreams alone that had replaced several, all of which are among these. */
   replacedWithin(taskKey: string, ids: number[]): [about: number, by: number][] {
     return this.#all(`SELECT m.value FROM lyntai_memory_node_meta m JOIN lyntai_memory_node n ON n.id = m.node_id WHERE m.key = 'dream.replaced' AND n.engine = @own AND n.task_key = @taskKey
@@ -1171,13 +1177,13 @@ export class Store {
 
   /** All that somebody said in these entries, beside their words as well, and the other words they are found by. */
   wordsOf(ids: number[]): string[] {
-    return this.#all(`SELECT ${allWords} AS words FROM lyntai_memory_node n WHERE ${known} AND n.id IN (SELECT value FROM json_each(@ids))`, { ids: JSON.stringify(ids) }).map((row) => row.words as string).concat(this.cuesOf(ids))
+    return this.#all(`SELECT ${withWords} FROM lyntai_memory_node n WHERE ${known} AND n.id IN (SELECT value FROM json_each(@ids))`, { ids: JSON.stringify(ids) }).map(wordsOfRow).concat(this.cuesOf(ids))
   }
 
   /** The words of a task that somebody said, or that tell what was, one entry after the other. */
   *saidIn(taskKey: string): Generator<{ id: number; words: string }> {
-    yield* this.#prepare(`SELECT CASE WHEN n.standing IN ('cue', 'beside-cue') THEN CAST(substr(n.occurrence, 5) AS INTEGER) ELSE n.id END AS id, ${allWords} AS words FROM lyntai_memory_node n
-      WHERE ${known} AND n.task_key = @taskKey AND COALESCE(n.standing, '') NOT IN ('dreaming', 'gone') AND (NOT ${dreamt} OR ${tellsGone})`).iterate(this.#bound({ taskKey })) as Iterable<{ id: number; words: string }>
+    for (const row of this.#prepare(`SELECT CASE WHEN n.standing IN ('cue', 'beside-cue') THEN CAST(substr(n.occurrence, 5) AS INTEGER) ELSE n.id END AS id, ${withWords} FROM lyntai_memory_node n
+      WHERE ${known} AND n.task_key = @taskKey AND COALESCE(n.standing, '') NOT IN ('dreaming', 'gone') AND (NOT ${dreamt} OR ${tellsGone} OR ${noteOf('n', 'dream.kept')} IS NOT NULL)`).iterate(this.#bound({ taskKey })) as Iterable<Row>) yield { id: row.id, words: wordsOfRow(row) }
   }
 
   /** Whether a dream was accepted in a task. */
@@ -1229,7 +1235,8 @@ export class Store {
 /** Of a subject, that its entry stands among the items. */
 const amongItems = '(SELECT o.standing FROM lyntai_memory_node o WHERE o.id = n.node_id) IS NULL'
 /** All that an entry says, with what was said beside it. */
-const allWords = `n.headline || char(10) || n.content || char(10) || COALESCE(n.metadata, '')`
+const withWords = `n.headline, n.content, n.metadata, ${dreamOf('n.id')} AS dream`
+const wordsOfRow = (row: Row): string => `${row.headline}\n${row.content}\n${wordsBeside(metadataIn(row.metadata, row.dream !== null))}`
 /** Whether something was deleted for an entry that a dream wrote, which tells it now. */
 const tellsGone = `EXISTS (SELECT 1 FROM lyntai_memory_claim c JOIN lyntai_memory_node g ON g.id = c.about WHERE c.entry = n.id AND c.what = 'placed' AND g.standing = 'gone')`
 
