@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { deletedOf, goingWith, retired, settle, withoutDreams, wordOf, type Claim } from './claims.ts'
 import { agePast, continued, faded, retrievability, salienceOf, tickOf, type Burst } from './decay.ts'
+import { byModel } from './deciding.ts'
 import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dream.ts'
 import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withTies, type Telling } from './items.ts'
-import { matcherOf } from './matching.ts'
+import { matcherOf, openingOf } from './matching.ts'
 import { commonOf, dayOf, followUpIn, isDreamt, listIn, markOf, metadataOf, occurrenceOf, overAs, overIn, saidIn, sourceKeys, standsFor, statedBy } from './notes.ts'
-import { placesOf, placesReserved, rank, votesOf, type Candidate, type Place, type Votes } from './ranking.ts'
+import { measured, placesOf, placesReserved, rank, rankingOf, votesOf, type Candidate, type Place, type Votes } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
 import { pairsIn } from './search-terms.ts'
 import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
-  AcceptOptions, Amendment, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
-  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Ranking, Reach, Reading, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
+  AcceptOptions, Amendment, AroundOptions, Ask, Decide, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
+  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, RankedEntry, Ranking, RankingOptions, Reach, Reading, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
 
@@ -39,6 +40,8 @@ const recalledTogether = 5
 const resembling = 0.6
 const nearestToWrite = 6
 const nearestToQuery = 20
+/** How many of the best somebody else than the rule is shown, to say which of them answer. */
+const shownToDecide = 20
 /** Of one subject: how many entries a write is tied to, and how many a query that names it brings. */
 const tiedBySubject = 3
 const broughtBySubject = 5
@@ -105,7 +108,7 @@ export interface MemoryOptions {
    * stood tenth came to the sixth place by 1.1 and to the first by 2, and by `lookup` to the ninth and the third.
    */
   weight?: (entry: MemoryEntry) => number
-  /** What counts for how much when a recall puts what it found in order. */
+  /** Who says what comes first when somebody asks, and by what: `even`, a rule, when left out. A recall may say otherwise for itself. */
   ranking?: Ranking
   /** The metadata key that names a conversation, so that `wander` can follow one. What was ended in it is only passed in `history`. */
   threadKey?: string
@@ -115,8 +118,8 @@ export interface MemoryOptions {
    * says so, and `scrub` does it at a time that suits you, or the next `close` that may.
    */
   scrubOnClose?: boolean | ((bytes: number) => boolean)
-  /** Told when a model function failed, and the memory went on without it. A warning of the process when left out. */
-  onModelError?: (error: unknown, during: 'embed' | 'ask') => void
+  /** Told when a model function failed, or one of yours that ranks, and the memory went on without it. A warning of the process when left out. */
+  onModelError?: (error: unknown, during: 'embed' | 'ask' | 'rank') => void
   /** What time it is, for tests. */
   now?: () => Date
 }
@@ -126,13 +129,10 @@ export interface MemoryOptions {
  * reading alone: then what is missing is made up in memory, nothing is written, and what would write fails.
  */
 export function openMemory(path: string, options: MemoryOptions = {}): Memory {
-  const { engine = 'memory', beside = {}, fades, ranking = {} } = options
+  const { engine = 'memory', beside = {}, fades } = options
   for (const [kind, most] of Object.entries(beside)) if (most !== false && !(most === Infinity || (Number.isInteger(most) && most >= 0))) throw new RangeError(`beside: ${kind} is neither false nor how many`)
   if (typeof fades === 'number') measured('fades', fades)
-  const { nearest, wanderFrom = 'best', ...votes } = ranking
-  if (!['best', 'fresh'].includes(wanderFrom)) throw new RangeError(`ranking.wanderFrom is '${wanderFrom}', which is neither 'best' nor 'fresh'`)
-  for (const [name, vote] of Object.entries(votes)) if (vote !== undefined) measured(`ranking.${name}`, vote)
-  if (nearest !== undefined && !(Number.isInteger(nearest) && nearest > 0)) throw new RangeError(`ranking.nearest is ${nearest}, which is not how many`)
+  deciderIn(rankingOf(options.ranking), options.ask)
   return new Memory(new Store(path, engine, new Map(Object.entries(beside).map(([kind, most]) => [kind, most !== false]))), options)
 }
 
@@ -269,34 +269,68 @@ export class Memory {
   async #find(query: MemoryQuery): Promise<{ recall: MemoryRecall; behind: number[] }> {
     const way = query.kind ? lenses.lookup : wayOf(query.lens)
     whole('limit', query.limit)
+    const ranking = rankingOf(this.#options.ranking, query.ranking), decide = deciderIn(ranking, this.#options.ask)
     if ((query.limit ?? defaultLimit) <= 0) return { recall: { items: [], beside: [] }, behind: [] }
     const vector = query.query?.trim() ? await this.#embed(query.query, 'query') : undefined
-    const { recall, used, behind } = this.#store.reading(() => this.#read(query, way, vector))
+    const decided = decide && query.query?.trim() ? await this.#decided(query, way, vector, ranking, decide) : undefined
+    const { recall, used, behind } = this.#store.reading(() => this.#read(query, way, vector, ranking, decided))
     // what was found is worth having, though another process should keep the file from learning that it was used
     if (way.learns.recall) this.#store.attempt(() => this.#learn(used), 100)
     return { recall, behind }
   }
 
-  #read(query: MemoryQuery, way: Way, vector: Float32Array | undefined): { recall: MemoryRecall; used: Node[]; behind: number[] } {
-    const { validity = 'current', detail, query: said = '' } = query
-    const now = this.#now(), limit = Math.min(query.limit ?? defaultLimit, everyOne), wanted = wantedBy(query.where)
+  /**
+   * Has somebody else than the rule say which of the best that were found answer; no `named` where nothing was found, or nobody answered. The file is not held
+   * meanwhile, so what was `gathered` is of use only as long as nobody wrote to it.
+   */
+  async #decided(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, decide: Decide): Promise<Decided> {
+    const { shown = shownToDecide, passageLength = defaultPassage } = ranking, said = query.query!
+    const { gathered, stamp, found } = this.#store.reading(() => {
+      const { gathered, others } = this.#ordered(query, way, vector, ranking, this.#now()), best = others.slice(0, shown), matcher = matcherOf(said, best.map((c) => c.node))
+      return { gathered, stamp: this.#store.stamp(), found: best.map(({ node, places }): RankedEntry => {
+        const { content } = node, at = (by: Place['by']) => places.find((place) => place.by === by)?.at
+        const passage = content.length <= passageLength ? content : matcher?.passage(content, passageLength)?.text ?? openingOf(content, passageLength)
+        return { ...entryOf(node), passage, places: { words: at('words'), meaning: at('meaning') } }
+      }) }
+    })
+    const known = new Set(found.map((entry) => entry.id))
+    const named = found.length === 0 ? undefined : await this.#orWithout('rank', async () => [...new Set(await decide({ query: said, found }))].filter((id) => known.has(id)))
+    return { gathered, stamp, named }
+  }
+
+  /** What a recall finds, the best first; what is authoritative apart, for it has places of its own. `decided` is what somebody else than the rule has said. */
+  #ordered(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, now: Date, decided?: Decided) {
+    const { validity = 'current', query: said = '' } = query, { verdict = 'first' } = ranking
+    const limit = Math.min(query.limit ?? defaultLimit, everyOne), wanted = wantedBy(query.where)
     const { held, since } = this.#heldOn(query.taskKey, validity, now), reads = (node: Node) => held(node) && wanted(node)
-    const gathered = this.#gather(query, way, limit, vector, reads), admitted = gathered.filter((c) => reads(c.node))
+    const { named = [] } = decided ?? {}, { by = 'rule', shown = shownToDecide } = ranking
+    // whoever decides is to see so many, however few are asked for
+    const most = by === 'rule' ? limit : Math.max(limit, Math.ceil(shown / candidatesPerItem))
+    const gathered = decided && decided.stamp === this.#store.stamp() ? decided.gathered : this.#gather(query, way, most, vector, reads, ranking), admitted = gathered.filter((c) => reads(c.node))
     const behind = gathered.filter((c) => c.relevance > 0 && !wanted(c.node) && held(c.node)).sort((a, b) => b.relevance - a.relevance).map((c) => c.id)
     // who asks for a kind, or for history, sees what no longer rests on anything as well
     const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
-    const votes = this.#votes(vector !== undefined), ranked = this.#dreamsFirst(this.#ranked(found, way.ages, votes))
+    if (verdict === 'vote') for (const [i, id] of named.entries()) found.find((c) => c.id === id)?.places.push({ by: 'verdict', at: i + 1 })
+    const votes = votesOf(ranking, vector !== undefined || (verdict === 'vote' && named.length > 0)), ranked = this.#dreamsFirst(this.#ranked(found, way.ages, votes))
     // a way that starts at what answers best led further, with dreams and without, in all that was measured
-    const best = way === lenses.wander && said.trim() && this.#options.ranking?.wanderFrom !== 'fresh' ? this.#dreamsFirst(this.#ranked(found, false, votes)) : []
+    const best = way === lenses.wander && said.trim() && ranking.wanderFrom !== 'fresh' ? this.#dreamsFirst(this.#ranked(found, false, votes)) : []
     // authoritative entries have places kept for them, after the others, and leave room for what else was found
-    const [authoritative, others] = [true, false].map((exact) => {
+    const [authoritative, ordinary] = [true, false].map((exact) => {
       const isOne = (c: Found) => (c.node.grade === 'authoritative') === exact, first = best.find(isOne), own = ranked.filter(isOne)
       return first ? [first, ...own.filter((c) => c !== first)] : own
     }) as [Found[], Found[]]
+    const chosen = verdict === 'vote' ? [] : named.flatMap((id) => ordinary.find((c) => c.id === id) ?? [])
+    return { gathered, authoritative, others: [...new Set([...chosen, ...ordinary])], chosen, found, behind, limit, wanted, reads, since }
+  }
+
+  #read(query: MemoryQuery, way: Way, vector: Float32Array | undefined, ranking: RankingOptions, decided: Decided | undefined): { recall: MemoryRecall; used: Node[]; behind: number[] } {
+    const { detail, query: said = '' } = query, now = this.#now(), named = decided?.named
+    const { authoritative, others: all, chosen, found, behind, limit, wanted, reads, since } = this.#ordered(query, way, vector, ranking, now, decided)
+    const others = named && ranking.verdict === 'only' ? chosen : all
     const reserved = placesReserved(authoritative.length, others.filter((c) => c.hop === 0).length, limit, authoritative.some((c) => c.places.length > 0))
     const page = [...others.slice(0, limit - reserved), ...authoritative.slice(0, reserved)]
-    const beside = query.kind === undefined ? this.#beside(query, page.map((c) => c.node), vector, reads, now) : []
+    const beside = query.kind === undefined ? this.#beside(query, page.map((c) => c.node), vector, reads, now, ranking) : []
     const matcher = matcherOf(said, [...found.map((c) => c.node), ...beside])
     const itemsOf = (all: { node: Node; relevance?: number; reach?: Reach }[]) => all.map(({ node, relevance, reach }) => ({
       ...since(this.#item(node, { full: detail === 'full', relevance, reach })),
@@ -304,7 +338,10 @@ export class Memory {
       passage: matcher && detail === 'matching' ? matcher.passage(node.content, query.passageLength ?? defaultPassage) : undefined,
     }))
     const recall = this.#told(itemsOf([...page, ...beside.map((node) => ({ node }))]), wanted, query.charBudget, [...page.map((c) => c.node), ...beside], page.length, now)
-    return { recall, used: page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id)), behind }
+    const told = page.map((c) => c.node).filter((n) => recall.items.some((i) => i.id === n.id))
+    if (!named) return { recall, used: told, behind }
+    const answers = named.filter((id) => told.some((n) => n.id === id))
+    return { recall: { ...recall, named: answers }, used: told.filter((n) => answers.includes(n.id)), behind }
   }
 
   /**
@@ -330,10 +367,6 @@ export class Memory {
     const { weight } = this.#options
     if (weight) for (const c of found) c.weight = measured('weight', weight(entryOf(c.node)))
     return rank(found, ages, votes, (c) => c.weight)
-  }
-
-  #votes(byMeaning: boolean): Votes {
-    return votesOf(this.#options.ranking ?? {}, byMeaning)
   }
 
   /** Puts what a dream made, where it matches, before the first of what it was made from, unless the application weighs it less. */
@@ -370,7 +403,7 @@ export class Memory {
   }
 
   /** Of each kind that stands beside the items, what came from these entries or matches the query, the best first. */
-  #beside(query: Pick<MemoryQuery, 'taskKey' | 'scope' | 'query' | 'lens'>, items: Node[], vector: Float32Array | undefined, reads: (node: Node) => boolean, now: Date): Node[] {
+  #beside(query: Pick<MemoryQuery, 'taskKey' | 'scope' | 'query' | 'lens'>, items: Node[], vector: Float32Array | undefined, reads: (node: Node) => boolean, now: Date, ranking: RankingOptions): Node[] {
     const { taskKey, scope, query: said, lens } = query
     return this.#store.besideKinds(taskKey).flatMap((kind) => {
       const most = Math.min(this.#options.beside?.[kind] || (this.#options.beside?.[kind] === undefined ? besideItems : 0), everyOne)
@@ -378,7 +411,7 @@ export class Memory {
       const window = most * candidatesPerItem
       const matched = said?.trim() ? this.#byWords(taskKey, scope, said, window, kind).filter((s) => s.matched) : []
       const best = matched.reduce((weight, s) => Math.max(weight, s.wordWeight!), 0)
-      const channels: Record<Place['by'], Node[]> = {
+      const channels: Record<Exclude<Place['by'], 'verdict'>, Node[]> = {
         words: matched.filter((s) => s.wordWeight! >= best / 2),
         meaning: vector ? this.#alike(vector, taskKey, scope, window, kind).filter((s) => s.relevance >= resembling) : [],
         ties: this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: window, total: window, of: kind }),
@@ -390,7 +423,7 @@ export class Memory {
           found.get(node.id)!.places.push({ by, at: i + 1 })
         }
       }
-      const ranked = this.#ranked([...found.values()], true, this.#votes(vector !== undefined)).map((c) => c.node), stale = this.#stale(ranked, now)
+      const ranked = this.#ranked([...found.values()], true, votesOf(ranking, vector !== undefined)).map((c) => c.node), stale = this.#stale(ranked, now)
       return ranked.filter((n) => !stale.has(n.id)).slice(0, most)
     })
   }
@@ -786,7 +819,7 @@ export class Memory {
       frontier = reached.map((n) => n.id)
     }
     if (learns && !node.standing && wanted(node)) this.#store.attempt(() => this.#learn([node]), 100)
-    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => held(n) && wanted(n), now)
+    const beside = kinds ? [] : this.#beside({ taskKey: node.taskKey }, [node], undefined, (n) => held(n) && wanted(n), now, rankingOf(this.#options.ranking))
     return this.#told([...items, ...beside.map((n) => this.#item(n, { full }))], wanted, options.charBudget, [...nodes, ...beside], items.length, now)
   }
 
@@ -887,12 +920,12 @@ export class Memory {
   }
 
   /** Reads more candidates for as long as entries outside the reading fill the places of those inside it. */
-  #gather(query: MemoryQuery, way: Way, limit: number, vector: Float32Array | undefined, reads: (node: Node) => boolean): Found[] {
+  #gather(query: MemoryQuery, way: Way, limit: number, vector: Float32Array | undefined, reads: (node: Node) => boolean, ranking: RankingOptions): Found[] {
     const { taskKey, scope, kind } = query
     // what the application asks for by a function may be a few among many, and is looked for to the end
     const wanted = limit * candidatesPerItem, most = query.where ? everyOne * candidatesPerItem : maxCandidates
     const read = (seeds: Seed[]) => seeds.filter(reads)
-    const nearest = this.#options.ranking?.nearest ?? Math.min(nearestToQuery, wanted)
+    const nearest = ranking.nearest ?? Math.min(nearestToQuery, wanted)
     let near = vector && this.#alike(vector, taskKey, scope, nearest, kind)
     if (vector && query.where) {
       for (let looked = nearest; near!.length >= looked && read(near!).length < nearest;) near = this.#alike(vector, taskKey, scope, looked *= 4, kind)
@@ -1042,7 +1075,7 @@ export class Memory {
     return subjectPrompt(content, this.#store.subjects(taskKey, scope, 24), recent)
   }
 
-  async #orWithout<T>(during: 'embed' | 'ask', call: () => Promise<T>): Promise<T | undefined> {
+  async #orWithout<T>(during: 'embed' | 'ask' | 'rank', call: () => Promise<T>): Promise<T | undefined> {
     try {
       return await call()
     } catch (error) {
@@ -1059,6 +1092,13 @@ interface Channel {
   seeds: Seed[]
 }
 
+/** What somebody else than the rule has said of what was found, and when that was. */
+interface Decided {
+  gathered: Found[]
+  stamp: string
+  named?: number[]
+}
+
 interface Found extends Candidate {
   node: Node
   /** What the application makes of it. */
@@ -1071,10 +1111,12 @@ function notBlank<K extends string>(stated: Partial<Record<K, string>>, names: K
   for (const name of names) if (stated[name]?.trim() === '') throw new TypeError(`${name} is blank`)
 }
 
-/** A number the application gave, which has to be one to be of any use. */
-function measured(name: string, value: number, most = Number.MAX_VALUE): number {
-  if (!(value >= 0 && value <= most)) throw new RangeError(`${name} gave ${value}, which is no number from 0 up`)
-  return value
+/** Who has the last word on what comes first, where that is not the rule. */
+function deciderIn({ by = 'rule', ask }: RankingOptions, own: Ask | undefined): Decide | undefined {
+  if (by !== 'model') return by === 'rule' ? undefined : by
+  const model = ask ?? own
+  if (!model) throw new Error('there is no model to look at what was found: give an ask, to the memory or in the ranking')
+  return byModel(model)
 }
 
 /** How many of something: a whole number, or all there are. */

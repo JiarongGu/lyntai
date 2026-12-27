@@ -1,6 +1,8 @@
 // Reciprocal rank fusion: each signal votes by the place it gives a candidate, never by its raw number, so no signal can
 // drown another because of the scale it happens to have.
 
+import type { Ranking, RankingOptions } from './types.ts'
+
 /** How much a place counts more than the next: hardly, so that what several signals agree on comes before what one of them alone puts first. */
 const flat = 60
 /**
@@ -9,19 +11,54 @@ const flat = 60
  */
 const steep = 5
 
+/** The names for how much words and meaning count. Whoever says one of them wants the rule. */
+const rules: Record<string, RankingOptions> = {
+  even: { words: 1, meaning: 1, by: 'rule' },
+  words: { words: 2, meaning: 1, by: 'rule' },
+  meaning: { words: 1, meaning: 2, by: 'rule' },
+  model: { by: 'model' },
+}
+
+/** What was said of the ranking, by the memory and then by a recall, whose word goes before; all in numbers, and refused where it makes no sense. */
+export function rankingOf(...said: (Ranking | undefined)[]): RankingOptions {
+  const all: RankingOptions = {}
+  for (const one of said) {
+    const options = typeof one === 'function' ? { by: one } : typeof one === 'string' ? rules[one] : one ?? {}
+    if (!options) throw new RangeError(`there is no ranking '${one}'`)
+    Object.assign(all, Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)))
+  }
+  const { by = 'rule', wanderFrom = 'best', verdict = 'first' } = all
+  for (const name of ['words', 'meaning', 'fresh', 'near', 'k'] as const) if (all[name] !== undefined) measured(`ranking.${name}`, all[name])
+  for (const name of ['nearest', 'shown', 'passageLength'] as const) {
+    if (all[name] !== undefined && !(Number.isInteger(all[name]) && all[name] > 0)) throw new RangeError(`ranking.${name} is ${all[name]}, which is not how many`)
+  }
+  if (typeof by !== 'function' && by !== 'rule' && by !== 'model') throw new RangeError(`ranking.by is '${by}', which is neither 'rule' nor 'model' nor a function`)
+  if (wanderFrom !== 'best' && wanderFrom !== 'fresh') throw new RangeError(`ranking.wanderFrom is '${wanderFrom}', which is neither 'best' nor 'fresh'`)
+  if (verdict !== 'first' && verdict !== 'vote' && verdict !== 'only') throw new RangeError(`ranking.verdict is '${verdict}', which is neither 'first' nor 'vote' nor 'only'`)
+  return all
+}
+
+/** A number the application gave, which has to be one to be of any use. */
+export function measured(name: string, value: number, most = Number.MAX_VALUE): number {
+  if (!(value >= 0 && value <= most)) throw new RangeError(`${name} gave ${value}, which is no number from 0 up`)
+  return value
+}
+
 /** What each signal counts for. */
 export interface Votes {
   words: number
   meaning: number
   fresh: number
   near: number
+  /** Whoever else is asked, where that is a vote. */
+  verdict: number
   k: number
 }
-/** One each, unless the application says otherwise. `both` is whether an entry can be found by meaning as well as by its words. */
-export const votesOf = ({ words = 1, meaning = 1, fresh = 1, near = 1, k }: Partial<Votes>, both: boolean): Votes => ({ words, meaning, fresh, near, k: k ?? (both ? steep : flat) })
+/** One each, unless the application says otherwise. `several` is whether anything but its words says of an entry how well it answers. */
+export const votesOf = ({ words = 1, meaning = 1, fresh = 1, near = 1, k }: RankingOptions, several: boolean): Votes => ({ words, meaning, fresh, near, verdict: 1, k: k ?? (several ? steep : flat) })
 
 export interface Place {
-  by: 'words' | 'meaning' | 'ties'
+  by: 'words' | 'meaning' | 'ties' | 'verdict'
   at: number
 }
 

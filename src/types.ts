@@ -124,13 +124,43 @@ export interface MemoryQuery {
   /** `current` when left out. */
   validity?: Reading
   lens?: Lens
+  /** Who says what comes first, for this one. */
+  ranking?: Ranking
 }
 
 /**
- * What counts for how much when a recall puts what it found in order. An entry is found by its words, and with an `embedder` by its meaning; how fresh it is and how
- * near by its ties counts too, but for `lookup`. Each of these gives it a place, and a place is worth the more the better it is.
+ * Who says what comes first when somebody asks, and by what. By name:
+ *
+ * - `even`, when left out: the rule alone, where the words and the meaning count the same.
+ * - `words`: the words count twice. What they put in front stays there, and fewer answers are found on the whole. For names, numbers and quotations.
+ * - `meaning`: the meaning counts twice. More is found that was asked for in other words, and some of what the words had in front falls back.
+ * - `model`: a language model looks at the best the rule has found and says which of them answer. By far the most came first with it. It is a call for every
+ *   question, and the recall waits for it.
+ *
+ * Or a function of yours says it in place of the model; or `RankingOptions` say all of it in numbers. What a recall says of it goes before what `openMemory`
+ * was told, and what it leaves out is as told there. Where nothing is asked, only the rule counts.
  */
-export interface Ranking {
+export type Ranking = 'even' | 'words' | 'meaning' | 'model' | Decide | RankingOptions
+
+/**
+ * Says which of these answer the question, by their ids and the best first; an empty list where none does. Whoever is not named comes after. When it fails,
+ * `onModelError` is told, and the rule stands.
+ */
+export type Decide = (asked: { query: string; found: RankedEntry[] }) => Iterable<number> | Promise<Iterable<number>>
+
+/** An entry as it is put to whoever decides, in the order of the rule. What is `authoritative` is not, and has its places whatever is said. */
+export interface RankedEntry extends MemoryEntry {
+  /** The whole content, or the stretch that matches where that is longer than `passageLength`. */
+  passage: string
+  /** Its place by its words, and by its meaning. Missing where it was not found so. */
+  places: { words?: number; meaning?: number }
+}
+
+/**
+ * An entry is found by its words, and with an `embedder` by its meaning; how fresh it is and how near by its ties counts too, but for `lookup`. Each of these
+ * gives it a place, and a place is worth the more the better it is.
+ */
+export interface RankingOptions {
   /** 1 when left out, as each of the four. Twice as much as another counts for twice as much; 0 has no say in the order. */
   words?: number
   meaning?: number
@@ -151,6 +181,18 @@ export interface Ranking {
    * counts as well how fresh it is: for a memory that is mostly asked for what was used or written lately.
    */
   wanderFrom?: 'best' | 'fresh'
+  /** Who has the last word: the `rule` that all of the above make, when left out; a `model`; or a function of yours. */
+  by?: 'rule' | 'model' | Decide
+  /** The model: the memory's own `ask` when left out. */
+  ask?: Ask
+  /**
+   * What its word is worth. `first` when left out: whom it names comes first, in its order, and the others after. `vote`: it counts as much as the words do, or the
+   * meaning, which costs little where it is right and saves something where it guesses. `only`: whom it does not name is left out.
+   */
+  verdict?: 'first' | 'vote' | 'only'
+  /** How many of the best it is shown: 20 when left out; and how much of each: 400 characters. With 120 of long entries it did more harm than good. */
+  shown?: number
+  passageLength?: number
 }
 
 export interface StoryName {
@@ -315,6 +357,11 @@ export interface MemoryRecall {
    * place among the items and move none.
    */
   beside: MemoryItem[]
+  /**
+   * Those of the items that were named by whoever has the last word on the order, a `model` or a function of yours: they answer, in its opinion, and none does when it is
+   * empty. Missing where nobody was asked, or it failed. With a recall that has it, these alone are remembered better for being found.
+   */
+  named?: number[]
 }
 
 /** The entries of one thing that went on, in the order they happened, each whole and whether or not it still holds. */

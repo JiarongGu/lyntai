@@ -345,7 +345,7 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: DreamF
 }
 
 /** The object in an answer that has one of these parts. It may stand among other words, with braces of their own. */
-function objectIn(reply: string, parts: string[]): Raw {
+export function objectIn(reply: string, parts: string[]): Raw {
   for (let start = reply.indexOf('{'); start >= 0; start = reply.indexOf('{', start + 1)) {
     const end = endOf(reply, start)
     if (end < 0) continue

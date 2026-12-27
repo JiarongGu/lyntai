@@ -255,6 +255,12 @@ export class Store {
     this.#db.exec(`PRAGMA temp_store = ${this.#bytes() > copiedInMemory ? 'FILE' : 'MEMORY'}; VACUUM`)
   }
 
+  /** Is another once anything was written, here or by another process. */
+  stamp(): string {
+    const { version, changes } = this.#get('SELECT data_version AS version, total_changes() AS changes FROM pragma_data_version', {})!
+    return `${version}/${changes}`
+  }
+
   /** Runs `work` over one state of the file, whatever another process does meanwhile. Waits for nobody. */
   reading<T>(work: () => T): T {
     return this.transaction(work, 'BEGIN')

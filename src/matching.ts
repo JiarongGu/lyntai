@@ -77,6 +77,9 @@ function passageOf(content: string, terms: Term[], length: number): Passage | un
   return cut(content, matched[0]!.start, Math.max(...matched.map((h) => h.end)), length)
 }
 
+/** As much of the start of a content as fits, for one that holds none of the query's words. */
+export const openingOf = (content: string, length: number): string => cut(content, 0, 0, length).text
+
 /** Widens a match to `length`, a third of the room before it, and tidies the edges to a line or a word where one is near. */
 function cut(content: string, matchStart: number, matchEnd: number, length: number): Passage {
   const room = Math.max(0, length - (matchEnd - matchStart))

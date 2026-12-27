@@ -54,45 +54,80 @@ or everything after `model` changed.
 A write is in the file before a model is asked, so a model cannot lose it. `remember` resolves when the models have answered:
 give them a time limit of your own, or do not wait for it.
 
-### Words and meaning
+### What comes first
 
-With an `embedder` an entry is found in two ways, and what comes first goes by its place in either. What suits one memory does not suit another, so you can say what counts:
+An entry is found by its words, and with an `embedder` by its meaning as well. Who puts in order what was found, and by what, is `ranking`. It is given to `openMemory` for all, or to
+one `recall` or `walk`, which then goes before:
+
+| `ranking` | who decides | what for |
+|---|---|---|
+| `'even'`, when you say nothing | a rule: the words and the meaning count the same | any question; it asks nobody and waits for nobody |
+| `'words'` | the rule, with the words counting twice | names, numbers and quotations: what the words put in front stays there |
+| `'meaning'` | the rule, with the meaning counting twice | what is asked in other words than it was said in |
+| `'model'` | your language model, `ask`, looks at the twenty best and says which of them answer | where it matters most what comes first, and a call for each question may be waited for |
+| a function | you: a reranker, say, or a rule of your own | |
+| an object | any of these, in numbers | |
 
 ```js
-const memory = openMemory('memory.db', {
+await memory.recall({ taskKey: 'home', query: 'ERR-4012', ranking: 'words' })
+
+const { items, named } = await memory.recall({ taskKey: 'home', query: 'who can fix the boiler', ranking: 'model' })
+named   // those that answer, in the opinion of the model: empty when none does
+
+// a model that scores, for instance: ids, the best first, and whoever is left out comes after
+const byScore = async ({ query, found }) => {
+  const scores = await rerank(query, found.map((entry) => entry.passage))
+  return found.map(({ id }, i) => ({ id, score: scores[i] })).sort((a, b) => b.score - a.score).slice(0, 10).map(({ id }) => id)
+}
+
+const strict = openMemory('memory.db', {
   embedder,
   ranking: {
-    words: 1, meaning: 1,   // how much each counts; so do fresh and near, but for `lookup`
-    k: 5,                   // small: what is first by either stays in front. Large: what both find comes first, wherever they have it
-    nearest: 20,            // how many are looked at for being near in meaning
+    words: 1, meaning: 1,                    // the rule: how much each counts, and so do fresh and near, but for `lookup`
+    k: 5, nearest: 20,                       // how much the first places count beside the later ones, and how many are looked at for their meaning
+    by: byScore,                             // who has the last word: 'rule', 'model', or a function
+    verdict: 'only',                         // whom it names comes 'first', or counts as one 'vote' more, or 'only' these are told
+    shown: 20, passageLength: 400,           // how many of the best it is shown, and how much of each
   },
 })
 ```
 
-These are what you get when you say nothing. `k` was 60, as is usual, and then an entry that held the very words asked for could come after fourteen that were in the
-middle by both. Measured over questions of which it is known what answers them; in each field how many of a hundred had an answer first, among the first five and
-among the first ten, by `lookup` where nothing else is said:
+What was measured, over questions of which it is known what answers them; in each field how many of a hundred had an answer first, among the first five and among the first ten.
+By the rule, with `lookup`:
 
-| | `k: 60` | `k: 5` |
-|---|---|---|
-| ten long conversations, 1,531 questions, embeddinggemma | 42.1, 69.4, 80.9 | 43.0, 73.2, 82.4 |
-| the same, Qwen3-Embedding-0.6B | 37.9, 65.0, 74.4 | 38.8, 65.6, 74.2 |
-| 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 29.6, 67.0, 76.8 | 30.4, 67.9, 78.7 |
-| the same, Qwen3-Embedding-0.6B | 36.8, 73.0, 80.4 | 36.8, 74.7, 80.9 |
-| two of the conversations translated into Chinese, 230 questions, embeddinggemma | 46.1, 70.9, 81.3 | 44.8, 70.4, 80.0 |
-| the same, Qwen3-Embedding-0.6B | 33.5, 58.3, 68.3 | 33.5, 60.9, 67.8 |
-| the ten conversations, embeddinggemma, without a lens | 29.8, 65.6, 73.0 | 42.4, 71.4, 80.1 |
-| the same, by `wander` | 42.1, 65.7, 74.0 | 43.0, 71.3, 80.3 |
-| the two in Chinese, embeddinggemma, without a lens | 33.5, 65.7, 75.7 | 44.3, 70.4, 78.3 |
-| the same, by `wander` | 46.1, 64.8, 73.0 | 44.8, 71.7, 79.1 |
-| of 1,386 times that the words alone put an answer first: below the third place, below the tenth, the worst place | 82, 11, 17th | 32, 0, 7th |
+| | `'even'` | `'words'` | `'meaning'` |
+|---|---|---|---|
+| ten long conversations, 1,531 questions, embeddinggemma | 43.0, 73.2, 82.4 | 39.2, 63.0, 74.7 | 46.0, 76.7, 84.3 |
+| the same, Qwen3-Embedding-0.6B | 38.8, 65.6, 74.2 | 37.0, 59.6, 70.5 | 37.8, 65.7, 75.4 |
+| 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 30.4, 67.9, 78.7 | 31.9, 66.4, 77.2 | 28.5, 66.2, 79.1 |
+| the same, Qwen3-Embedding-0.6B | 36.8, 74.7, 80.9 | 34.5, 70.4, 78.9 | 37.7, 72.6, 81.7 |
+| two of the conversations translated into Chinese, 230 questions, embeddinggemma | 44.8, 70.4, 80.0 | 37.0, 61.7, 73.0 | 46.1, 73.5, 81.3 |
+| the same, Qwen3-Embedding-0.6B | 33.5, 60.9, 67.8 | 33.0, 55.7, 65.2 | 33.0, 55.2, 67.4 |
+| of 2,810 times that the words alone had an answer among the first ten: no more there | 66 | 22 | 142 |
+| of 1,386 times that they had it first: none among the first three | 23 | 1 | 107 |
 
-By `lookup` the first row is a clear gain, and the others are small ones or none; in Chinese it is even. Without a lens and by `wander` it is a gain in both languages.
+With a model that looks, one of nine billion parameters on the computer itself (a variant of Qwen3.5-9B in four bits; embeddinggemma for the vectors), over a part of the same questions. It took some
+two seconds for each, four at a time:
 
-- **Which counts for more depends on the model and on how you ask.** In the conversations `meaning: 2` was better with the one model, in the chats `words: 2` had more answers
-  first with the same, and fewer among the first ten. Try it with questions of your own. `words: 2` also keeps what the words put first in front: of those 1,386 one came below the third place, and it was fifth.
-- **A larger `nearest` is no way to better answers.** With `k: 60` and 100 of them fewer answers were among the first ten in four of the six, by up to seven of a hundred, and more in one, by two. With `k: 5` it was about
-  one more or less.
+| | `'even'` | `'model'` | `verdict: 'vote'` | `verdict: 'only'`, and how many it tells |
+|---|---|---|---|---|
+| the conversations, 192 questions | 38.0, 70.8, 80.2 | 57.3, 81.3, 83.3 | 51.6, 81.3, 83.3 | 57.3, 79.2, 80.2 of 3.2 |
+| the chats, 94 | 26.6, 62.8, 71.3 | 43.6, 71.3, 79.8 | 38.3, 69.1, 79.8 | 43.6, 69.1, 72.3 of 3.5 |
+| in Chinese, 115 | 47.8, 70.4, 79.1 | 61.7, 78.3, 81.7 | 60.0, 77.4, 81.7 | 61.7, 76.5, 78.3 of 3.5 |
+| the conversations without a lens, 96 | 40.6, 68.8, 78.1 | 57.3, 81.3, 81.3 | 54.2, 81.3, 81.3 | 57.3, 78.1, 78.1 of 2.9 |
+| the same, by `wander` | 40.6, 67.7, 79.2 | 58.3, 82.3, 82.3 | 56.3, 81.3, 82.3 | 58.3, 78.1, 78.1 of 3.1 |
+
+- **`'even'` is the default** since it was never the worst of the three, loses little of what either way has in front, and needs no call. Which of the others suits you depends on the
+  embedder and on how you ask: try them with questions of your own.
+- **Nothing that was tried with the rule came near to a model that looks.** `verdict: 'only'` has you read a third as much for about as many answers. But every recall with it waits for a
+  call, and pays for it: so it may be for some of them alone.
+- **It is only as good as who decides.** One that named three of the twenty by chance left 5.6 of a hundred answers first where the rule has 43.0, and 33.6 with `verdict: 'vote'`: take that where
+  you are not sure of it. In the .NET library a model of four billion parameters that was shown 80 headlines did harm, and one that scores, of less than 500 MB, did good.
+- **It has to see enough.** Shown the first 120 characters of long entries, the same model made 9 of 59 questions better and 20 worse. So it is shown 400 of each, and of a longer entry those that match.
+- **When it fails**, `onModelError` is told and the rule stands; `named` is missing then. Without a lens, only what it named is remembered better for having been found.
+- **A small `k` keeps in front what is first by either.** With 60, as is usual, what both had somewhere in the middle came before it: 62 of those 1,386 were not among the first three, and without a
+  lens 29.8 of a hundred had an answer first where it is 42.4 now. A larger `nearest` was no way to better answers.
+- **`weight` is about an entry, whatever is asked**, and is part of the rule. `ranking` is about the question.
 - **A question that only points at something finds it by neither**: "what you told me that evening" holds nothing of what was told. Say what you know besides: `where` narrows
   a recall to a day or to who said it, and `around` tells what else was said there.
 
@@ -129,13 +164,13 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | what a kind is | a word of yours; its entries are like any other | `beside`, and any function below, may go by it |
 | where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#dreams) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
-| what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` for an entry, [`ranking: { words: 2 }`](#words-and-meaning) for a vote |
+| what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` for an entry; for a question [`ranking`](#what-comes-first): how much each counts, or who decides, which may be a model or a function of yours |
 | what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier` or `from` of another, but it bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
 
 A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.
 
-`beside`, `fades`, `weight` and `ranking` are given to `openMemory`. A kind that stands beside the items takes no place from them and moves none:
+`beside`, `fades`, `weight` and `ranking` are given to `openMemory`, and `ranking` to a recall as well. A kind that stands beside the items takes no place from them and moves none:
 
 ```js
 const memory = openMemory('companion.db', {
