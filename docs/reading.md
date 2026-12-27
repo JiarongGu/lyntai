@@ -91,6 +91,8 @@ out, and a tie to it loses its note. `reach.steps` still counts it. An empty `ch
 array means that only hidden sources changed.
 To select entries and keep every reference, filter the returned array instead.
 
+An error in `where` rejects the call. A predicate that returns a promise is an error too.
+
 **Use separate tasks for separate readers' private data.** `where` filters display.
 Generated text can repeat source material. Outside `lookup` a derived entry can appear
 although `where` hides one of its sources.

@@ -558,6 +558,21 @@ test('what where hides is not so much as named beside another, and of a way that
   assert.deepEqual(kinds, [[summaries.id, [shed.id, ring.id]], [summaries.id, [shed.id, ring.id]]])
 })
 
+test('a filter that fails is told of, in whatever script one asks, and never looks like a memory that holds nothing', async (t) => {
+  for (const [content, query] of [['Mei drinks tea.', 'tea'], ['小梅喝茶。', '喝茶']] as const) {
+    const errors: unknown[] = [], memory = memoryOf(t, { onModelError: (error) => errors.push(error) }), tea = await memory.remember({ ...home, content })
+    await memory.remember({ ...home, content: `${content} (2)`, from: [tea.id], derived: true })
+    for (const lens of [undefined, 'lookup', 'wander']) for (const derived of [undefined, 'itself', 'sources', 'nothing'] as const) {
+      const recall = (where: (e: MemoryEntry) => boolean) => memory.recall({ taskKey: 'me', query, lens, derived, where })
+      await assert.rejects(recall(() => { throw new Error('the filter broke') }), /the filter broke/, `${query} ${lens} ${derived}`)
+      await assert.rejects(recall((async () => true) as never), /where gave a promise/)
+      assert.ok((await recall(() => true)).items.length > 0)
+    }
+    await assert.rejects(memory.expand(tea.id, { where: () => { throw new Error('the filter broke') } }), /the filter broke/)
+    assert.deepEqual(errors, [], 'and it is no failure of a model, which the search could do without')
+  }
+})
+
 test('how well an entry answers is measured by the best that may be told, and not by one that is hidden or over', async (t) => {
   for (const [long, near, far, fill] of [
     ['昨晚故意拿一袋面粉放回地下室，今早做出来又塌了；同一个酵种、楼上那袋面粉，好好的。就是潮的事，不怪酵种。', '我看是地下室太潮了，面粉摸着都发黏。', '小林今天送面粉晚了两个小时。', (i: number) => `今天第${i}位客人买了豆浆。`],

@@ -644,8 +644,9 @@ export class Memory {
   /** What the way of reading finds, put in order; what is authoritative apart, for it has places of its own. */
   #ordered({ taskKey, scope, kind, where, validity = 'current', limit = this.#sizes.page, ranking: name, derived: asked }: MemoryQuery, lens: Lens, { said, vector, channels, prepared, failed }: Prepared, now: Date) {
     const as = asked ?? lens.derived ?? 'itself', here = this.#here(now), wanted = limit * this.#sizes.candidates, among = { taskKey, scope, kind }, known = new Map<number, Node>(), judged = new Map<number, boolean>()
+    let broke: { error: unknown } | undefined
     const wants = (n: Node): boolean => {
-      if (!judged.has(n.id)) judged.set(n.id, isWanted(where, n))
+      if (!judged.has(n.id)) try { judged.set(n.id, isWanted(where, n)) } catch (error) { broke = { error }; throw error }
       return judged.get(n.id)!
     }
     const reads = (n: Node): boolean => admits(validity, n.validity, now) && (kind === undefined ? !n.apart : n.kind === kind) && wants(n)
@@ -679,6 +680,8 @@ export class Memory {
         try {
           return channel.find({ query: said, vector, model: this.#options.embedder?.model, among, limit, ...(isOrderAlone ? {} : { told: leading }), prepared: prepared.get(channel), store: this.#store })
         } catch (error) {
+          // a channel asks what may be told, and that is for the application to say: where it fails at it there is no answer, and not an empty one
+          if (broke) throw broke.error
           failed.add(channel.name)
           this.#tell(error, 'find')
           return []
@@ -688,6 +691,8 @@ export class Memory {
       // it is read further for as long as entries that are not to be told fill the places of those that are
       for (let window = most; ; window *= 4) {
         hits = find(window)
+        // nor is that for a channel of anybody's to keep to itself
+        if (broke) throw broke.error
         nodes = load(hits.map((h) => h.id))
         if (as === 'sources') originals.load(nodes)
         const others = nodes.filter((n) => n.grade !== 'authoritative')
