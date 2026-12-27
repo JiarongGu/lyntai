@@ -35,102 +35,6 @@ await memory.recall({ taskKey: 'home', query: 'Mei lives', validity: 'history' }
 memory.close()
 ```
 
-## Models
-
-It calls no model of its own. Pass functions that do:
-
-```js
-const memory = openMemory('memory.db', {
-  embedder: { model: 'bge-m3', embed: async (texts, role) => /* a vector for each text */ },
-  ask: async ({ system, user }) => /* what your language model answers */,
-})
-```
-
-Without `embedder` nothing is found by meaning, only by words ("car" does not find "automobile"), and entries that resemble one
-another are not tied. Without `ask` nobody says what an entry is about, so two entries about one person under two names stay
-apart. All else works the same, and does when a model fails: `onModelError` is told, and `reindex` later embeds what was missed,
-or everything after `model` changed.
-
-A write is in the file before a model is asked, so a model cannot lose it. `remember` resolves when the models have answered:
-give them a time limit of your own, or do not wait for it.
-
-### What comes first
-
-An entry is found by its words, and with an `embedder` by its meaning as well. Who puts in order what was found, and by what, is `ranking`. It is given to `openMemory` for all, or to
-one `recall` or `walk`, which then goes before:
-
-| `ranking` | who decides | what for |
-|---|---|---|
-| `'even'`, when you say nothing | a rule: the words and the meaning count the same | any question; it asks nobody and waits for nobody |
-| `'words'` | the rule, with the words counting twice | names, numbers and quotations: what the words put in front stays there |
-| `'meaning'` | the rule, with the meaning counting twice | what is asked in other words than it was said in |
-| `'model'` | your language model, `ask`, looks at the twenty best and says which of them answer | where it matters most what comes first, and a call for each question may be waited for |
-| a function | you: a reranker, say, or a rule of your own | |
-| an object | any of these, in numbers | |
-
-```js
-await memory.recall({ taskKey: 'home', query: 'ERR-4012', ranking: 'words' })
-
-const { items, named } = await memory.recall({ taskKey: 'home', query: 'who can fix the boiler', ranking: 'model' })
-named   // those that answer, in the opinion of the model: empty when none does
-
-// a model that scores, for instance: ids, the best first, and whoever is left out comes after
-const byScore = async ({ query, found }) => {
-  const scores = await rerank(query, found.map((entry) => entry.passage))
-  return found.map(({ id }, i) => ({ id, score: scores[i] })).sort((a, b) => b.score - a.score).slice(0, 10).map(({ id }) => id)
-}
-
-const strict = openMemory('memory.db', {
-  embedder,
-  ranking: {
-    words: 1, meaning: 1,                    // the rule: how much each counts, and so do fresh and near, but for `lookup`
-    k: 5, nearest: 20,                       // how much the first places count beside the later ones, and how many are looked at for their meaning
-    by: byScore,                             // who has the last word: 'rule', 'model', or a function
-    verdict: 'only',                         // whom it names comes 'first', or counts as one 'vote' more, or 'only' these are told
-    shown: 20, passageLength: 400,           // how many of the best it is shown, and how much of each
-  },
-})
-```
-
-What was measured, over questions of which it is known what answers them; in each field how many of a hundred had an answer first, among the first five and among the first ten.
-By the rule, with `lookup`:
-
-| | `'even'` | `'words'` | `'meaning'` |
-|---|---|---|---|
-| ten long conversations, 1,531 questions, embeddinggemma | 43.0, 73.2, 82.4 | 39.2, 63.0, 74.7 | 46.0, 76.7, 84.3 |
-| the same, Qwen3-Embedding-0.6B | 38.8, 65.6, 74.2 | 37.0, 59.6, 70.5 | 37.8, 65.7, 75.4 |
-| 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 30.4, 67.9, 78.7 | 31.9, 66.4, 77.2 | 28.5, 66.2, 79.1 |
-| the same, Qwen3-Embedding-0.6B | 36.8, 74.7, 80.9 | 34.5, 70.4, 78.9 | 37.7, 72.6, 81.7 |
-| two of the conversations translated into Chinese, 230 questions, embeddinggemma | 44.8, 70.4, 80.0 | 37.0, 61.7, 73.0 | 46.1, 73.5, 81.3 |
-| the same, Qwen3-Embedding-0.6B | 33.5, 60.9, 67.8 | 33.0, 55.7, 65.2 | 33.0, 55.2, 67.4 |
-| of 2,810 times that the words alone had an answer among the first ten: no more there | 66 | 22 | 142 |
-| of 1,386 times that they had it first: none among the first three | 23 | 1 | 107 |
-
-With a model that looks, one of nine billion parameters on the computer itself (a variant of Qwen3.5-9B in four bits; embeddinggemma for the vectors), over a part of the same questions. It took some
-two seconds for each, four at a time:
-
-| | `'even'` | `'model'` | `verdict: 'vote'` | `verdict: 'only'`, and how many it tells |
-|---|---|---|---|---|
-| the conversations, 192 questions | 38.0, 70.8, 80.2 | 57.3, 81.3, 83.3 | 51.6, 81.3, 83.3 | 57.3, 79.2, 80.2 of 3.2 |
-| the chats, 94 | 26.6, 62.8, 71.3 | 43.6, 71.3, 79.8 | 38.3, 69.1, 79.8 | 43.6, 69.1, 72.3 of 3.5 |
-| in Chinese, 115 | 47.8, 70.4, 79.1 | 61.7, 78.3, 81.7 | 60.0, 77.4, 81.7 | 61.7, 76.5, 78.3 of 3.5 |
-| the conversations without a lens, 96 | 40.6, 68.8, 78.1 | 57.3, 81.3, 81.3 | 54.2, 81.3, 81.3 | 57.3, 78.1, 78.1 of 2.9 |
-| the same, by `wander` | 40.6, 67.7, 79.2 | 58.3, 82.3, 82.3 | 56.3, 81.3, 82.3 | 58.3, 78.1, 78.1 of 3.1 |
-
-- **`'even'` is the default** since it was never the worst of the three, loses little of what either way has in front, and needs no call. Which of the others suits you depends on the
-  embedder and on how you ask: try them with questions of your own.
-- **Nothing that was tried with the rule came near to a model that looks.** `verdict: 'only'` has you read a third as much for about as many answers. But every recall with it waits for a
-  call, and pays for it: so it may be for some of them alone.
-- **It is only as good as who decides.** One that named three of the twenty by chance left 5.6 of a hundred answers first where the rule has 43.0, and 33.6 with `verdict: 'vote'`: take that where
-  you are not sure of it. In the .NET library a model of four billion parameters that was shown 80 headlines did harm, and one that scores, of less than 500 MB, did good.
-- **It has to see enough.** Shown the first 120 characters of long entries, the same model made 9 of 59 questions better and 20 worse. So it is shown 400 of each, and of a longer entry those that match.
-- **When it fails**, `onModelError` is told and the rule stands; `named` is missing then. Without a lens, only what it named is remembered better for having been found.
-- **A small `k` keeps in front what is first by either.** With 60, as is usual, what both had somewhere in the middle came before it: 62 of those 1,386 were not among the first three, and without a
-  lens 29.8 of a hundred had an answer first where it is 42.4 now. A larger `nearest` was no way to better answers.
-- **`weight` is about an entry, whatever is asked**, and is part of the rule. `ranking` is about the question.
-- **A question that only points at something finds it by neither**: "what you told me that evening" holds nothing of what was told. Say what you know besides: `where` narrows
-  a recall to a day or to who said it, and `around` tells what else was said there.
-
 ## What there is
 
 | | |
@@ -153,6 +57,80 @@ two seconds for each, four at a time:
 | `scrub` | wipes what is left in the file of what was forgotten, at a time of your choosing: else [`close` does](#what-is-forgotten) |
 | `count`, `reindex`, `close` | |
 
+## Models
+
+It calls no model of its own. Pass functions that do:
+
+```js
+const memory = openMemory('memory.db', {
+  embedder: { model: 'bge-m3', embed: async (texts, role) => /* a vector for each text */ },
+  ask: async ({ system, user }) => /* what your language model answers */,
+})
+```
+
+Without `embedder` nothing is found by meaning, only by words ("car" does not find "automobile"), and entries that resemble one
+another are not tied. Without `ask` nobody says what an entry is about, so two entries about one person under two names stay
+apart. All else works the same, and does when a model fails: `onModelError` is told, and `reindex` later embeds what was missed,
+or everything after `model` changed.
+
+What a model says of an entry goes by what it was shown. Is that forgotten while it answers, no name is kept that nobody else says, and `remember` answers
+`annotated: false`.
+
+A write is in the file before a model is asked, so a model cannot lose it. `remember` resolves when the models have answered:
+give them a time limit of your own, or do not wait for it.
+
+### What comes first
+
+An entry is found by its words, and with an `embedder` by its meaning as well. Who puts in order what was found, and by what, is `ranking`. It is given to `openMemory` for all, or to
+one `recall` or `walk`, which then goes before:
+
+| `ranking` | who decides | what for |
+|---|---|---|
+| `'even'`, when you say nothing | a rule: the words and the meaning count the same | any question; no model is asked to look, and it waits for the `embedder` alone, if there is one |
+| `'words'` | the rule, with the words counting twice | names, numbers and quotations: what the words put in front stays there |
+| `'meaning'` | the rule, with the meaning counting twice | what is asked in other words than it was said in |
+| `'model'` | your language model, `ask`, looks at the twenty best and says which of them answer | where it matters most what comes first, and a call for each question may be waited for |
+| a function | you: a reranker, say, or a rule of your own | |
+| an object | any of these, in numbers | |
+
+```js
+await memory.recall({ taskKey: 'home', query: 'ERR-4012', ranking: 'words' })
+
+const { items, named } = await memory.recall({ taskKey: 'home', query: 'who can fix the boiler', ranking: 'model' })
+named   // those that answer, in the opinion of the model, also where `limit` left no place for them. Empty: none of those it was shown. Missing: nobody has decided
+
+// a model that scores, for instance: ids, the best first, and whoever is left out comes after
+const byScore = async ({ query, found }) => {
+  const scores = await rerank(query, found.map((entry) => entry.passage))
+  return found.map(({ id }, i) => ({ id, score: scores[i] })).sort((a, b) => b.score - a.score).slice(0, 10).map(({ id }) => id)
+}
+
+const strict = openMemory('memory.db', {
+  embedder,
+  ranking: {
+    words: 1, meaning: 1,                    // the rule: how much each counts, and so do fresh and near, but for `lookup`
+    k: 5, nearest: 20,                       // how much the first places count beside the later ones, and how many are looked at for their meaning
+    by: byScore,                             // who has the last word: 'rule', 'model', or a function
+    verdict: 'only',                         // whom it names comes 'first', or counts as one 'vote' more, or 'only' these are told, beside what is `authoritative`
+    shown: 20, passageLength: 400,           // how many of the best it is shown, and how much of each
+  },
+})
+```
+
+- **Begin with `'even'`.** It was never the worst of the three rules, and loses little of what either way has in front. Which of the others suits you depends on the embedder and on
+  how you ask: try them with questions of your own.
+- **A model that looks puts by far the most answers first**, and with `verdict: 'only'` you read a third as much for nearly as many. But every recall with it waits for a call, and
+  pays for it: so it may be for some of them alone. [What was measured](#who-says-what-comes-first) tells how much either gives.
+- **It is only as good as who decides**: one that guesses leaves hardly an answer first. Where you are not sure of it take `verdict: 'vote'`, which costs less then. It has to see
+  enough as well: 400 characters of each entry are the default, and of a longer one those that match.
+- **When nobody has decided, the rule stands as if nobody had been asked**, and `named` is missing: when it failed, or named none of those it was shown, of which `onModelError` is
+  told; or when all it had named were said otherwise while it looked, by another person, say. An entry it was not shown as it is now is never among the `named`.
+- **It is shown what may be told**, and nothing of what `where` hides. What is `authoritative` is not put to it, and has its places whatever is said, with `'only'` too: so look among the items for one that
+  answers before you say that you do not know. Without a lens, only what it named is remembered better for having been found.
+- **`weight` is about an entry, whatever is asked**, and is part of the rule. `ranking` is about the question.
+- **A question that only points at something finds it by neither**: "what you told me that evening" holds nothing of what was told. Say what you know besides: `where` narrows
+  a recall to a day or to who said it, and `around` tells what else was said there.
+
 ## One thing, and your use of it
 
 There is one thing in it: an entry, with ties to others, what it came from and when it held. A promise, a feeling, a recipe and an
@@ -162,10 +140,10 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | | when you say nothing | when you do |
 |---|---|---|
 | what a kind is | a word of yours; its entries are like any other | `beside`, and any function below, may go by it |
-| where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#dreams) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
+| where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#does-it-answer-better) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
 | what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` for an entry; for a question [`ranking`](#what-comes-first): how much each counts, or who decides, which may be a model or a function of yours |
-| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier` or `from` of another, but it bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
+| what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier`, `from` or `parts` of another, nor shown to whoever [decides what comes first](#what-comes-first); but it takes no place from others and bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
 
 A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.
@@ -197,9 +175,7 @@ await notes.remember({ taskKey: 'notes', scope: 'calendar', content: 'Dentist at
 await notes.forget('notes', [beans.id])
 ```
 
-Should what was felt strongly come first? Measured in the .NET library over 5,882 turns of conversation, how strongly something was felt
-told no better than chance whether it was asked for later (an AUC of 0.474, where a guess has 0.5). So nothing here ranks by it. If it is
-otherwise with you, `weight` can.
+Should what was felt strongly come first? It [told nothing](#what-was-felt-strongly) of what was asked for later, so nothing here ranks by it. If it is otherwise with you, `weight` can.
 
 ## Looking back
 
@@ -217,7 +193,7 @@ play.items   // all three, in the order they happened, each in its own words
 const talk = await memory.around(asked.id, { before: 2, after: 5 })            // what was said there, whether or not it belongs to a story
 ```
 
-- **Where nothing of this was ever stated there is no story to tell**: `retrace` by a topic finds nothing, and by an entry that entry alone. Such a memory is
+- **Where nothing of this was ever stated, nor that one entry replaced another, there is no story to tell**: `retrace` by a topic finds nothing, and by an entry that entry alone. Such a memory is
   looked back on with `around`, and with `wander`, which go by what was written before and after.
 - **What belongs together is what you state**: the name of the story, `from`, `supersedes`, a follow-up and its outcome, and later a
   `link` of kind `same-story`. What was made of one story alone is part of it; what was made of several is not. `where` narrows what you
@@ -291,34 +267,13 @@ const { items: tired } = await memory.recall({ taskKey: 'home', query: 'what tir
 ### In what words to ask
 
 - **`wording: 'full'`**, the default, is the prompt of the .NET library's seventh dream, word for word as it was when [measured](#does-it-answer-better), and
-  after it what this package asks and answers in a form of its own. It was held against that prompt alone, [in three rounds](#three-rounds): in the last, the
+  after it what this package asks and answers in a form of its own. It was held against that prompt alone, [in three rounds](#in-what-words-a-dream-is-asked): in the last, the
   only one to go by, it was as good or a little better.
 - **`wording: 'brief'`** asks for a few entries of a sentence or two. Over two such parts, against the prompt the library has now, they were easier to
   find (5 against 3) and more to the point (4.5 against 4), but lost more (3 against 4), were less often right (4 against 4.5) and came with 9 links
   where that gave 41.
 
 These are few parts of one memory, and tell what the dreams are like, not how many questions they answer.
-
-#### Three rounds
-
-In each round Claude Opus 5.6 dreamt over six parts of a private memory, forty entries each, once with either prompt. It also checked what came, and marked it
-twice over, each time in a session of its own that knew nothing of the others: not which set was of which prompt, and the second had the two the other way
-round. In each field first the prompt alone, then the default here. Marks are from 1 to 5, the mean of both times; of the links it says how many were
-found of use the one time and the other:
-
-| round | found better, by parts | to the point | right | loses little | easy to find | links of use |
-|---|---|---|---|---|---|---|
-| 1: two sentences more came after the prompt | 4, 2 | 4.2, 4.1 | 4.8, 4.3 | 4.1, 3.8 | 4.0, 3.9 | 17 and 17 in 23, 10 and 9 in 20 |
-| 2: those taken out, over the same six parts | 2, 4 | 4.3, 4.3 | 4.3, 4.3 | 4.1, 4.3 | 4.0, 4.0 | 24 and 22 in 32, 17 and 15 in 27 |
-| 3: as it is now, over six others | 1, 3; of two they thought differently | 4.1, 4.3 | 4.0, 4.1 | 3.8, 4.0 | 4.0, 4.0 | 17 and 17 in 28, 19 and 20 in 32 |
-
-- **The second round says little.** The two sentences, to write in the records' own key words and to leave out what is in doubt, were taken out because the
-  first round was lost, and then the same parts were read again.
-- **The third was settled beforehand and read once**: parts that nobody had dreamt over in the rounds before, chosen by date and scope. The judges were from
-  52 to 68 in 100 sure of what they found better, so the difference is small.
-- **Between the second and the third what is said of links had changed.** Until then one between two entries that only followed one another in a conversation
-  was thrown away, without the model being told that it would be. Now none is for that; and one sentence, among those that come after the measured prompt,
-  asks to link two that somebody has connected already only for something else they have in common.
 
 ### In the place of the originals
 
@@ -332,7 +287,7 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **A conversation leads on through it**: it stands where they stood, between what was said before them and after.
 - **Once an entry it was made of is over**, such as one it could not take the place of, it is told no longer, and the others are back.
 - **The others can be deleted**, all that were `replaced` in one `forget`, at once or whenever you like. Their words are gone from the file then. The wordings
-  they were found by, and what each had beside its words, the new entry has from the start, and keeps. What stays of themselves is their place: what you wrote
+  they were found by, and what each had beside its words, the new entry has from the start, and keeps, with what you say of one of them later by `amend`. What stays of themselves is their place: what you wrote
   `from` them or tied to them is told of the new entry, a conversation goes on from it, and it answers for a day on which they held. An entry you name alone is
   another matter if it is told by itself again by then: its words will be nowhere. So where a dream had `replaced` one only, delete that at once or look first.
 - **The number of one that was deleted so leads to the new entry**, in `expand`, `around`, `retrace`, `from` and `links`. To replace or end something, name the
@@ -342,6 +297,8 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
 - **To have somebody's words gone**, `forget` the entry, and with it the one that stands in its place, if there is one. Then nothing is left that a dream made of
   them, before or after, in the same dream or another. What was merged with them is told by itself again, unless you had deleted that: what nothing else tells
   goes along. So does the whole of a merged entry when any of what it was made of is to be forgotten.
+- **Whose words they are counts.** Say by `amend` that another had said one of them, at another time or in another story, and the new entry is told no longer, having been written
+  from what was not so: they are themselves again, and are read again. Delete them all the same, and `parts` tells who said which.
 - **What you say of it you say of them**: replaced or ended, it takes them with it, also when the dream is taken back.
 - **Said again, one of them is itself again.** Whoever writes the words of an entry that a dream has put away, by a merge or a correction, has the last word: it
   is the same entry as before, and holds. A message that is only told again with the day it had changes nothing. Once its words are deleted nothing is left to
@@ -353,8 +310,10 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   `found` only notes what was read.
 - **What it wrote says so**: in `dream`, with the entries it is `from`, which `expand` opens with it, and with `hunch` where it is a guess: show that
   wherever you show the entry. `form` is what the model called it, a `rule` for the next time, a `topic` that sums up or a `merge` of what was said twice,
-  `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. It is no longer told once one of those has changed. An accepted correction ends the older entry, as
+  `general` that it holds a rule to be a lasting one, and `reason` why, where the entries say. It is no longer told once one of those has changed, or is said to be by another person. An accepted correction ends the older entry, as
   `supersedes` would, but none that is authoritative or still to be followed up.
+- **What was read may change before you accept.** What rests on an entry that was corrected, ended or said to be another's meanwhile is not written, and that entry is read again. So is, if any it read
+  was deleted, what says a word that nobody else does.
 - **Taken back, it is as if it had not been accepted**, but for what people said since, which stands. It is all one in which order dreams are taken back
   that were built on one another, and whether whole or entry by entry: what an entry is follows from what people said and from the dreams that still stand,
   and nothing is counted back. `undoDream` says whether that was the `whole` of it: what you deleted meanwhile is `missing`, and an entry that alone
@@ -369,36 +328,6 @@ then has as well. A guess takes no place, nor does an entry of which a part hold
   `from` it is then from what it was made of.
 - **`wander` follows the links it saw**, from either end.
 
-### Does it answer better?
-
-Often, and not always. These are the readings of the .NET library in December 2026, each against the originals of its own run:
-
-| who dreamt, who read, and what was counted | from the originals | with dreams |
-|---|---|---|
-| gpt-6.3-astra dreamt over two long conversations; a small model (Qwen2.5 7B) read a page of five and could open two more. Right, of 900 answers, in two trials | 204, 190 | 271, 263 |
-| the same: statements the originals bear out, for each 1,000 tokens read | 0.88, 0.39 | 1.29, 0.59 |
-| the second of them: a full answer lay within its reach, of 810, by `wander` and by `lookup` | 169, 282 | 356, 347 |
-| Claude Opus 5.6 dreamt; two strong models took over somebody's work with a brief and one fixed reading. Right, of 84, for three dreams | 47 and 55 (without the brief 41 and 42) | 80 to 83 |
-| gpt-6.3-astra dreamt over a private memory; Claude Sonnet 5.5 read. Right answers for each 1,000 tokens read, by `lookup` and by `wander` | 1.96, 1.36 | 1.89 to 2.13, 1.45 to 1.76 |
-| the same memory as it grew, dreamt over by Claude Sonnet 5.5 and Opus 5.5 | 1.88 to 1.95 | 1.58 to 1.85 |
-| the same, dreamt over by DeepSeek V4.1 Flash | 1.83 to 1.87 | 1.77 to 1.95 |
-| a strong model that searched for itself, over a small memory. Right and shown, of 36, and tokens read for each question | 35, 1,864 | 36, 2,391 |
-| the fault behind a symptom, found in the notes of 48 past ones | 39 | 30 to 39 |
-
-- **How it is read decides as much as what was dreamt.** The trials that gained had dreams and originals on one page, a dream before what it was
-  made from, as here. With the dreams set apart, and places kept for the originals, there were 191 right where the originals alone had 202, and 0.72
-  statements borne out where they had 0.96; with dreams put in the place of the originals, 211 and 201.
-- **The great gains were with a reader that is handed one page or one reading.** The one that searched on by itself had 35
-  of 36 from the originals already, and read 28% more with dreams.
-- **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258 and 133 to 360 and 187, though they were a
-  smaller share of all that was said.
-- **The test memories were few**: two conversations, one private memory, invented histories. In the first rows a model of the dreamer's family was
-  the judge. The dreams were those of the .NET library. The wording here is that of the second trial in the first rows; with what this package adds to it, no
-  questions have been put to its dreams yet.
-
-So ask your own questions both ways, with and without `where: (entry) => !entry.dream`, before you rely on it. That leaves the dreams out, though
-their words still count in how rare a word is; `beside: { dream: 0 }` keeps them out of that as well.
-
 ## How it behaves
 
 - **A task is a wall.** Nothing is read, tied or corrected across two `taskKey`s. A `scope` only divides a task: in a recall it
@@ -408,22 +337,23 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
 - **`grade: 'authoritative'`** is for what would be wrong to forget. It never fades and comes back whole. Such entries have
   places kept on a page, up to half of it when that much else was found, and stand after the rest however well they match: `score` says how well.
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
-  dream connected included. It starts at what `lookup` puts first: so started, the pages read by `wander` gave more right answers for the same
-  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). Where what is asked for is mostly fresh,
-  `ranking: { wanderFrom: 'fresh' }` may put more answers first: in one memory in daily use 35 of 60 so, and 26 otherwise. With `threadKey`, the
+  dream connected included. It starts at what `lookup` puts first, which [led further](#where-wander-starts); where what is asked for is mostly fresh,
+  `ranking: { wanderFrom: 'fresh' }` may do better. With `threadKey`, the
   metadata key that names a conversation, it follows one as far as its messages still hold, or a dream's entry stands in their place, and from end to end with
   `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
-  rather than with both at once. What was said a moment ago is found as well.
+  rather than with both at once. What was said a moment ago is found as well. A word of two letters is looked for where it is written as a name, with a capital or a digit, such as Go, UK or 5G,
+  or stands beside Chinese or another script without spaces, and so is a character that stands alone; other little words are not.
 - **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters. To an entry that is there
   already `memory.amend(id, { taskKey: 'home', foundBy: ['…'] })` gives them, or a note, a source, a story, who said it and when: what is stated so
-  replaces what was, and the rest stays.
+  replaces what was, and the rest stays. An entry that is of another conversation by its `metadata` now is told there by `around`; `wander` goes on along the way it was written.
 - **The same words in one scope and of one `kind` are one entry, as long as they speak of the time it held.** Said of another time they are another, and so they
   are of another `kind`, or when you leave out the one it has, under the same `occurrence` too: what was felt may be in the words of what was said. Writing
   them again refreshes it: what the write states replaces, what it leaves out stays. Once somebody has ended it they are a new entry, so a fact can come back and
   what held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on
-  a date, or everything. Nothing is guessed from the text.
+  a date, or everything. Nothing is guessed from the text. What is over takes no place from what holds, however much of it there is.
+- **`metadata` is yours**, under whatever names, and comes back as it was given; `{}` takes it away. What the memory notes for itself is never read from it.
 - **It runs on the thread that calls it.** With an embedder a recall compares every vector of the task, about a tenth of a second
   for ten thousand entries. A `where` that few entries fit is held against all of them, over half a second for fifteen thousand; choosing
   what a dream reads takes up to about a second among four thousand.
@@ -435,10 +365,11 @@ Several processes can share it. A write waits up to five seconds for another's a
 Everything is in the one SQLite file. To back it up or move it, `close()` and copy it; while it is open the newest writes are in
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
 
-**Who only reads** opens it as `openMemory('file:memory.db?mode=ro')`. Then nothing is written to it, not even that something was found, and what would change
+**Who only reads** opens it as `openMemory('file:memory.db?mode=ro')`; of any other path `${pathToFileURL(path).href}?mode=ro` makes such a one, whatever signs are in it. Then nothing is written to it, not even that something was found, and what would change
 it is refused. A file that an earlier version of this package wrote, or Lyntai for .NET, tells there what it tells once it was opened for writing: what it lacks is
 made up in memory, for ten thousand entries in some milliseconds, or in about a second where the .NET library was the last to write to it. SQLite makes two files beside it
-even so, `-wal` and `-shm`. Where it may not, and nobody writes to the file meanwhile, `?mode=ro&immutable=1` does without them.
+even so, `-wal` and `-shm`. What others write meanwhile is found, whichever version or library they are of. Where it may not, and nobody writes to the file meanwhile, `?mode=ro&immutable=1` does without them;
+but it does not read a `-wal` that a process left behind when it was killed, and what was written last is missing there without a word. Open the file once as usual after that.
 
 A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused until a later version of that library has opened it: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
@@ -451,6 +382,8 @@ library**: it lacks columns the library needs, so that it finds nothing there, a
 
 What you `forget` is overwritten, but SQLite leaves a copy behind where it had moved a row to another page, and a few letters may stay there, in no row and no
 index. So `close()` has SQLite write the whole file anew once something was forgotten in it. A file in which nothing was is not touched.
+
+With an entry goes what a model had made of it: a name that it gave to others for what they are about, "she" being Mei, is taken from them unless somebody still says it.
 
 - **What was not done is done the next time.** The file notes that something was forgotten. If the program is killed, or another one is writing for more than the
   second that `close()` waits, whoever next opens and closes the file does it.
@@ -482,6 +415,108 @@ index. So `close()` has SQLite write the whole file anew once something was forg
   process opens its first database, for SQLite reads it once.
 - **`close()` leaves a file alone that has other tables than the memory's**, your application's or those of Lyntai for .NET. Call `scrub` there. It refuses, and names the
   table, if one has rows without an `INTEGER PRIMARY KEY`, for they may get other numbers: if nothing goes by these, run `VACUUM` yourself. That is the same, and `scrub` knows of it.
+
+## What was measured
+
+What the defaults rest on. None of it is about your memory: try what matters to you with questions of your own.
+
+### Who says what comes first
+
+Over questions of which it is known what answers them; in each field how many of a hundred had an answer first, among the first five and among the first ten.
+By the rule, with `lookup`:
+
+| | `'even'` | `'words'` | `'meaning'` |
+|---|---|---|---|
+| ten long conversations, 1,531 questions, embeddinggemma | 43.2, 73.3, 82.3 | 39.5, 63.1, 74.7 | 46.1, 76.7, 84.3 |
+| the same, Qwen3-Embedding-0.6B | 39.0, 65.7, 74.3 | 37.1, 59.6, 70.5 | 37.8, 65.8, 75.4 |
+| 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 30.2, 68.1, 78.7 | 31.7, 66.6, 77.2 | 28.5, 66.4, 79.1 |
+| the same, Qwen3-Embedding-0.6B | 36.8, 74.7, 80.9 | 34.3, 70.4, 78.9 | 37.4, 72.6, 81.7 |
+| two of the conversations translated into Chinese, 230 questions, embeddinggemma | 44.8, 70.4, 80.0 | 37.0, 61.7, 73.0 | 46.1, 73.5, 81.3 |
+| the same, Qwen3-Embedding-0.6B | 33.5, 60.9, 67.8 | 33.0, 55.7, 65.2 | 33.0, 55.2, 67.4 |
+| of 2,814 times that the words alone had an answer among the first ten: no more there | 66 | 22 | 142 |
+| of 1,390 times that they had it first: none among the first three | 23 | 1 | 105 |
+
+With a model that looks, one of nine billion parameters on the computer itself (a variant of Qwen3.5-9B in four bits; embeddinggemma for the vectors), over a part of the same questions. It took some
+two seconds for each, four at a time:
+
+| | `'even'` | `'model'` | `verdict: 'vote'` | `verdict: 'only'`, and how many it tells |
+|---|---|---|---|---|
+| the conversations, 192 questions | 38.5, 70.8, 79.7 | 56.3, 81.3, 83.3 | 51.0, 81.3, 83.3 | 56.3, 78.6, 79.7 of 3.2 |
+| the chats, 94 | 26.6, 62.8, 71.3 | 44.7, 72.3, 79.8 | 39.4, 70.2, 79.8 | 44.7, 70.2, 73.4 of 3.5 |
+| in Chinese, 115 | 47.8, 70.4, 79.1 | 61.7, 78.3, 81.7 | 60.0, 77.4, 81.7 | 61.7, 76.5, 78.3 of 3.5 |
+| the conversations without a lens, 96 | 40.6, 68.8, 77.1 | 56.3, 81.3, 81.3 | 54.2, 81.3, 81.3 | 56.3, 78.1, 78.1 of 2.9 |
+| the same, by `wander` | 40.6, 67.7, 78.1 | 57.3, 81.3, 81.3 | 56.3, 80.2, 81.3 | 57.3, 77.1, 77.1 of 3.0 |
+
+- **`'even'`** was never the worst of the three. Nothing that was tried with the rule came near to a model that looks. With `'only'` up to 6.4 of a hundred fewer
+  had an answer among the first ten.
+- **One that guesses**, naming three of the twenty by chance, left 5.6 of a hundred answers first where the rule has 43.2, and 33.8 with `verdict: 'vote'`. In the .NET library a model of
+  four billion parameters that was shown 80 headlines did harm, and one that scores, of less than 500 MB, did good.
+- **Shown the first 120 characters of long entries**, the same model made 9 of 59 questions better and 20 worse.
+- **A small `k` keeps in front what is first by either.** With 60, as is usual, what both had somewhere in the middle came before it: 62 of those 1,390 were not among the first three, and without a
+  lens 29.8 of a hundred had an answer first where it is 42.5 now. A larger `nearest` was no way to better answers.
+- **Short names in a question** were not looked for until these were read again: that changed the page for 37 of the 2,231 questions, and moved no number by more than 0.3 where the rule decides.
+
+### Where wander starts
+
+Started at what `lookup` puts first, the pages read by `wander` gave more right answers for the same reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36
+and 1.70). But in one memory in daily use 35 of 60 questions had an answer first with `ranking: { wanderFrom: 'fresh' }`, and 26 otherwise: what was asked for there was mostly fresh.
+
+### What was felt strongly
+
+Should it come first? Measured in the .NET library over 5,882 turns of conversation, how strongly something was felt
+told no better than chance whether it was asked for later (an AUC of 0.474, where a guess has 0.5). So nothing here ranks by it. If it is
+otherwise with you, `weight` can.
+
+### In what words a dream is asked
+
+In each round Claude Opus 5.6 dreamt over six parts of a private memory, forty entries each, once with either prompt. It also checked what came, and marked it
+twice over, each time in a session of its own that knew nothing of the others: not which set was of which prompt, and the second had the two the other way
+round. In each field first the prompt alone, then the default here. Marks are from 1 to 5, the mean of both times; of the links it says how many were
+found of use the one time and the other:
+
+| round | found better, by parts | to the point | right | loses little | easy to find | links of use |
+|---|---|---|---|---|---|---|
+| 1: two sentences more came after the prompt | 4, 2 | 4.2, 4.1 | 4.8, 4.3 | 4.1, 3.8 | 4.0, 3.9 | 17 and 17 in 23, 10 and 9 in 20 |
+| 2: those taken out, over the same six parts | 2, 4 | 4.3, 4.3 | 4.3, 4.3 | 4.1, 4.3 | 4.0, 4.0 | 24 and 22 in 32, 17 and 15 in 27 |
+| 3: as it is now, over six others | 1, 3; of two they thought differently | 4.1, 4.3 | 4.0, 4.1 | 3.8, 4.0 | 4.0, 4.0 | 17 and 17 in 28, 19 and 20 in 32 |
+
+- **The second round says little.** The two sentences, to write in the records' own key words and to leave out what is in doubt, were taken out because the
+  first round was lost, and then the same parts were read again.
+- **The third was settled beforehand and read once**: parts that nobody had dreamt over in the rounds before, chosen by date and scope. The judges were from
+  52 to 68 in 100 sure of what they found better, so the difference is small.
+- **Between the second and the third what is said of links had changed.** Until then one between two entries that only followed one another in a conversation
+  was thrown away, without the model being told that it would be. Now none is for that; and one sentence, among those that come after the measured prompt,
+  asks to link two that somebody has connected already only for something else they have in common.
+
+### Does it answer better?
+
+Often, and not always. These are the readings of the .NET library in December 2026, each against the originals of its own run:
+
+| who dreamt, who read, and what was counted | from the originals | with dreams |
+|---|---|---|
+| gpt-6.3-astra dreamt over two long conversations; a small model (Qwen2.5 7B) read a page of five and could open two more. Right, of 900 answers, in two trials | 204, 190 | 271, 263 |
+| the same: statements the originals bear out, for each 1,000 tokens read | 0.88, 0.39 | 1.29, 0.59 |
+| the second of them: a full answer lay within its reach, of 810, by `wander` and by `lookup` | 169, 282 | 356, 347 |
+| Claude Opus 5.6 dreamt; two strong models took over somebody's work with a brief and one fixed reading. Right, of 84, for three dreams | 47 and 55 (without the brief 41 and 42) | 80 to 83 |
+| gpt-6.3-astra dreamt over a private memory; Claude Sonnet 5.5 read. Right answers for each 1,000 tokens read, by `lookup` and by `wander` | 1.96, 1.36 | 1.89 to 2.13, 1.45 to 1.76 |
+| the same memory as it grew, dreamt over by Claude Sonnet 5.5 and Opus 5.5 | 1.88 to 1.95 | 1.58 to 1.85 |
+| the same, dreamt over by DeepSeek V4.1 Flash | 1.83 to 1.87 | 1.77 to 1.95 |
+| a strong model that searched for itself, over a small memory. Right and shown, of 36, and tokens read for each question | 35, 1,864 | 36, 2,391 |
+| the fault behind a symptom, found in the notes of 48 past ones | 39 | 30 to 39 |
+
+- **How it is read decides as much as what was dreamt.** The trials that gained had dreams and originals on one page, a dream before what it was
+  made from, as here. With the dreams set apart, and places kept for the originals, there were 191 right where the originals alone had 202, and 0.72
+  statements borne out where they had 0.96; with dreams put in the place of the originals, 211 and 201.
+- **The great gains were with a reader that is handed one page or one reading.** The one that searched on by itself had 35
+  of 36 from the originals already, and read 28% more with dreams.
+- **More was right, and more was made up.** In the first row the claims that nothing bore out rose from 258 and 133 to 360 and 187, though they were a
+  smaller share of all that was said.
+- **The test memories were few**: two conversations, one private memory, invented histories. In the first rows a model of the dreamer's family was
+  the judge. The dreams were those of the .NET library. The wording here is that of the second trial in the first rows; with what this package adds to it, no
+  questions have been put to its dreams yet.
+
+So ask your own questions both ways, with and without `where: (entry) => !entry.dream`, before you rely on it. That leaves the dreams out, though
+their words still count in how rare a word is; `beside: { dream: 0 }` keeps them out of that as well.
 
 ## Thanks
 
