@@ -248,7 +248,11 @@ test('where entries come from is told with how recent each source is', async (t)
   const two = await memory.remember({ ...home, content: 'Two.', source: 'a', at: latest })
   await memory.remember({ ...home, content: 'Three.', source: 'a', at: new Date(2026, 3, 9), validTo: new Date(2026, 0, 1) })
   await memory.remember({ ...home, content: 'So there are two.', from: [two.id], derived: true })
+  // what has yet to begin counts from its day on, as it does for every other reading
+  await memory.remember({ ...home, content: 'Four.', source: 'a', validFrom: new Date(2026, 0, 20) }), await memory.remember({ ...home, content: 'Five.', source: 'b', validFrom: new Date(2026, 0, 20) })
   assert.deepEqual(await memory.sources('me'), [{ scope: 'home', source: 'a', entries: 2, latest }])
+  memory.pass(30 * day)
+  assert.deepEqual((await memory.sources('me')).map((s) => [s.source, s.entries]), [['a', 3], ['b', 1]])
 })
 
 test('what has a recheck comes due until somebody looked, and that is no use of it', async (t) => {

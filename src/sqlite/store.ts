@@ -380,7 +380,7 @@ export class SqliteStore implements MemoryStore {
   origins(taskKey: string, scope: string | undefined, now: Date): MemorySource[] {
     const said = (name: string) => `COALESCE(json_extract(n.metadata, '$."said.${name}"'), json_extract(n.metadata, '$."moment.${name}"'), json_extract(n.metadata, '$.${name}'))`
     return this.#all(`SELECT n.scope, ${said('source')} AS source, COUNT(*) AS entries, MAX(COALESCE(julianday(${said('at')}), julianday(n.created_at))) AS latest
-      FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NULL AND n.derived IS NULL AND (n.valid_to IS NULL OR n.valid_to > @now) AND (n.superseded_at IS NULL OR n.superseded_at > @now)
+      FROM lyntai_memory_node n WHERE ${inTask} AND n.standing IS NULL AND n.derived IS NULL AND (n.valid_from IS NULL OR n.valid_from <= @now) AND (n.valid_to IS NULL OR n.valid_to > @now) AND (n.superseded_at IS NULL OR n.superseded_at > @now)
       GROUP BY 1, 2 ORDER BY 4 DESC`, { taskKey, scope, now: timeText(now) })
       .map((row) => ({ scope: row.scope, source: row.source ?? undefined, entries: row.entries, latest: new Date(Math.round((row.latest - 2440587.5) * 86_400_000)) }))
   }

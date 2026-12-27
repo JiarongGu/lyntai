@@ -291,8 +291,8 @@ export class Memory {
   }
 
   /**
-   * Group non-isolated originals by scope and source, newest group first. SQLite excludes expired entries but can
-   * include future starts.
+   * Group current non-isolated originals by scope and source, newest group first. Expired entries and those that
+   * have yet to begin don't count.
    */
   async sources(taskKey: string, scope?: string): Promise<MemorySource[]> {
     return this.#store.reading(() => this.#store.origins(taskKey, scope, this.#now()))

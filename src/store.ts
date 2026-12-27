@@ -189,6 +189,7 @@ export interface MemoryStore {
   /** Find pruning candidates by age or last write. Exclude protected entries, history and sources. */
   fading(taskKey: string, scope: string | undefined, by: { position: number; past: number; before?: Date }): number[]
   counts(taskKey: string, scope: string | undefined): { links: number; subjects: number }
+  /** Group the originals that hold at this time by scope and source, newest group first. */
   origins(taskKey: string, scope: string | undefined, now: Date): MemorySource[]
 
   keepVector(id: number, model: string, vector: Float32Array, salience?: number): void
