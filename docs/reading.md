@@ -86,9 +86,15 @@ across the file, so another task can affect close rankings.
 Use a synchronous `where(entry)` predicate to filter results. Search can continue through
 a hidden entry to find a visible one. It can widen channel searches to fill the page.
 The filter also applies to earlier versions, explanations and story entries.
+A result names no hidden entry. `from`, `changed`, `supersededBy` and `reach` leave its ID
+out, and a tie to it loses its note. `reach.steps` still counts it. An empty `changed`
+array means that only hidden sources changed.
+To select entries and keep every reference, filter the returned array instead.
+
 **Use separate tasks for separate readers' private data.** `where` filters display.
-References such as `from` and `reach` can still carry IDs, and generated text can repeat
-source material. See [how lookup handles derived entries](dreaming.md#read-the-results).
+Generated text can repeat source material. Outside `lookup` a derived entry can appear
+although `where` hides one of its sources.
+See [how lookup handles derived entries](dreaming.md#read-the-results).
 
 Keep a noisy kind out of normal searches with `apart: { log: true }` at open time.
 Request `kind: 'log'` or use `entries` to read it. The file remembers the setting.

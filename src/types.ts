@@ -115,7 +115,10 @@ export type Reading = 'current' | 'history' | Date
 /** Return headlines, matching passages when available, or full content. */
 export type Detail = 'headline' | 'matching' | 'full'
 
-/** Synchronous display filter. Traversal can still pass through a hidden entry. */
+/**
+ * Synchronous display filter. Traversal can still pass through a hidden entry. The results name no hidden entry, so
+ * filter the returned array yourself if you only want to select and still need every reference.
+ */
 export type Where = (entry: MemoryEntry) => boolean
 
 /** Search options for `recall` and the initial step of `walk`. */
@@ -217,22 +220,26 @@ export interface Validity {
   from?: Date
   /** First instant when this entry is no longer valid. */
   end?: Date
+  /** ID of the replacement. Absent on a result whose replacement `where` hides. */
   supersededBy?: number
   /** Reason recorded on the ended or replaced entry, if supplied. */
   endedReason?: string
 }
 
-/** Path to a result reached by following ties or substituting an original. */
+/**
+ * Path to a result reached by following ties or substituting an original. A path can lead through entries that
+ * `where` hides. It doesn't name them.
+ */
 export interface Reach {
   /** Number of ties from the starting entry. */
   steps: number
-  /** Starting entry ID. */
-  origin: number
-  /** Previous entry ID on the path. */
-  from: number
+  /** Starting entry ID. Absent when `where` hides that entry. */
+  origin?: number
+  /** Previous entry ID on the path. Absent when `where` hides that entry. */
+  from?: number
   kind: string
   weight: number
-  /** Explanation attached to the last tie, if any. */
+  /** Explanation attached to the last tie, if any. Absent when `where` hides the previous entry. */
   note?: string
 }
 
@@ -261,9 +268,12 @@ export interface MemoryItem extends Omit<MemoryEntry, 'content'> {
   retrievability: number
   /** Number of ties. */
   degree: number
-  /** Direct source IDs. */
+  /** Direct source IDs, without those that `where` hides. */
   from?: number[]
-  /** Source IDs whose validity, attribution, day, story or note changed. */
+  /**
+   * Source IDs whose validity, attribution, day, story or note changed. An empty array means that only sources
+   * hidden by `where` changed.
+   */
   changed?: number[]
   /** Replaced entries, starting with direct predecessors. SQLite follows up to 100 levels. */
   earlier?: Earlier[]

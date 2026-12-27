@@ -35,5 +35,8 @@ export async function* walk(
 }
 
 /** Counts the way to an item from where the walk began, rather than from the entry that was opened. */
-const fromTheStart = (item: MemoryItem, { reach: before }: MemoryItem): MemoryItem =>
-  item.reach && before ? { ...item, reach: { ...item.reach, steps: before.steps + item.reach.steps, origin: before.origin } } : item
+function fromTheStart(item: MemoryItem, { reach: before }: MemoryItem): MemoryItem {
+  if (!item.reach || !before) return item
+  const { origin: _, ...way } = item.reach
+  return { ...item, reach: { ...way, steps: before.steps + way.steps, ...(before.origin === undefined ? {} : { origin: before.origin }) } }
+}

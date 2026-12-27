@@ -166,7 +166,8 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
   /** What the dreams of a direction have read and written until now. */
   async function bookOf(taskKey: string, direction: string): Promise<Book & { all: MemoryItem[]; again: Loose[]; turns: number }> {
     const records = (await memory.notes<DreamRecord>(taskKey, notes)).map((n) => n.value).filter((r) => r.direction === direction)
-    const all = await memory.entries({ taskKey, kind, where: (e) => e.derived === true && e.metadata?.['dream.direction'] === direction }), dreamt = new Set(all.map((e) => e.id))
+    // chosen from the list and not by `where`, which would leave out what each was made of as well
+    const all = (await memory.entries({ taskKey, kind })).filter((e) => e.derived === true && e.metadata?.['dream.direction'] === direction), dreamt = new Set(all.map((e) => e.id))
     const standing = all.filter((e) => !e.validity?.end), again = [
       ...standing.filter((e) => e.changed).map((e) => ({ id: e.id, originals: e.from!.filter((id) => !dreamt.has(id)) })),
       ...records.flatMap((r) => Object.entries(r.made ?? {})).filter(([id]) => !dreamt.has(Number(id))).map(([id, originals]) => ({ id: Number(id), originals })),

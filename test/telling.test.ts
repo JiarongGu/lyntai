@@ -31,6 +31,12 @@ test('what is known of an entry goes with it: who said it, whether it holds, wha
   const { items } = await memory.expand(oat.id, { lens: 'wander' })
   assert.ok(tellItems(items).text.includes('by way of [2]: '), 'and an association says how it was come to')
   assert.ok(tellItems(items, { numbers: false }).text.includes('by way of another: ') && !/\[\d/.test(tellItems(items, { numbers: false }).text))
+  // what where hides has no number to be told by
+  await memory.amend(oat.id, { taskKey: 'me', note: 'So far.' }), await memory.amend(shop.id, { taskKey: 'me', note: 'By the door.' })
+  const { items: seen } = await memory.expand(sum.id, { where: (e) => e.derived === true })
+  assert.equal(tellItems(seen).text.split('\n')[1], "- [4] No milk for Mei. (made of others, and nobody's own words; rests on others, which is no longer as it was)")
+  const { items: behind } = await memory.expand(oat.id, { lens: 'wander', where: (e) => e.id !== oat.id })
+  assert.ok(behind.length > 0 && !tellItems(behind).text.includes('[2]') && tellItems(behind).text.includes('by way of another: '))
 })
 
 test('a rule is not pushed out by loose finds, one too long hides no shorter one, and what is left out is said', async (t) => {

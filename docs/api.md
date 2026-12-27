@@ -116,7 +116,7 @@ Each result includes the following fields from `MemoryEntry`.
 | `by?`, `at?`, `source?`, `story?`, `kind?`, `occurrence?`, `metadata?`, `note?` | Details supplied on the entry. |
 | `apart?`, `derived?` | Present as `true` when applicable. |
 | `recheck?`, `confirmed?` | Review instruction and last confirmation date. |
-| `validity?` | `{ from?, end?, supersededBy?, endedReason? }`. The successor is an ID. |
+| `validity?` | `{ from?, end?, supersededBy?, endedReason? }`. The successor is an ID, absent if `where` hides it. |
 
 `MemoryEntry.content` is always available to `where`. On a `MemoryItem` the following
 fields depend on how you read it.
@@ -127,9 +127,9 @@ fields depend on how you read it.
 | `passage?` | `{ text, start, contentLength }` with a zero-based offset. A match outside the content may have no passage. |
 | `score?` | Weighted word coverage from 0 to 1. Rare words count more. |
 | `relevance`, `retrievability`, `degree` | Match signal, retention from 0 to 1, and tie count. A tie or subject alone gives zero relevance. A substituted original can inherit the match signal. |
-| `from?`, `changed?` | Source IDs and the subset that ended or changed attribution, day, story or note. |
+| `from?`, `changed?` | Source IDs and the subset that ended or changed attribution, day, story or note. Neither lists a source that `where` hides. An empty `changed` means that only hidden ones changed. |
 | `earlier?` | Replaced entries, direct predecessors first, up to 100 levels in SQLite. Each has `id`, `headline`, `at`, `end`, optional `reason` and, for full results, `content`. |
-| `reach?` | `{ origin, steps, from, kind, weight, note? }` describes the starting ID, distance and last tie. |
+| `reach?` | `{ steps, origin?, from?, kind, weight, note? }` describes the distance, starting ID and last tie. An ID that `where` hides is absent, and so is the note of a tie to it. |
 | `links?`, `linkedBy?` | Outgoing and incoming links within the result. Incoming links name `from`. A reciprocal link appears in `links`. |
 
 ## expand and walk

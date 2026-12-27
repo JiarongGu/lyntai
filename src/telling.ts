@@ -49,7 +49,7 @@ export function tellItems(items: MemoryItem[], { characters = 4000, exact = 1000
 
 /** One entry on one line, with what is known of it. */
 function lineOf(item: MemoryItem, numbers: boolean, remark: string | undefined): string {
-  const { by, at, validity, earlier: [before] = [], links = [], linkedBy = [], reach, from = [], changed = [], note } = item, other = (id: number) => (numbers ? `[${id}]` : 'another'), others = (ids: number[]) => (numbers ? ids.map(other).join(', ') : 'others')
+  const { by, at, validity, earlier: [before] = [], links = [], linkedBy = [], reach, from = [], changed, note } = item, other = (id: number | undefined) => (numbers && id !== undefined ? `[${id}]` : 'another'), others = (ids: number[]) => (numbers && ids.length > 0 ? ids.map(other).join(', ') : 'others')
   const who = [by, at && dayOf(at)].filter(Boolean).join(', '), why = (text: string | undefined) => (text ? `: ${text}` : '')
   const notes = [
     note,
@@ -59,7 +59,7 @@ function lineOf(item: MemoryItem, numbers: boolean, remark: string | undefined):
     before && `until ${dayOf(before.end)} it was "${before.content ?? before.headline}"${why(before.reason)}`,
     // as the word of whoever wrote it, for which of the two is right is not known
     ...links.map((l) => `it ${l.kind} ${other(l.to)}${why(l.note)}`), ...linkedBy.map((l) => `${other(l.from)} ${l.kind} it${why(l.note)}`),
-    changed.length > 0 && `rests on ${others(changed)}, which is no longer as it was`,
+    changed && `rests on ${others(changed)}, which is no longer as it was`,
     remark,
   ].filter((n): n is string => typeof n === 'string' && n !== '')
   return oneLine(`${who ? `${who}: ` : ''}${item.content ?? item.passage?.text ?? item.headline}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`)

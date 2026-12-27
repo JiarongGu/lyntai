@@ -509,6 +509,35 @@ test('what where hides is in nothing that is told of another', async (t) => {
   }
 })
 
+test('what where hides is not so much as named beside another, and of a way that leads through it is told only that there is one', async (t) => {
+  const memory = memoryOf(t), where = (e: MemoryEntry) => !e.metadata?.secret, secret = { metadata: { secret: 'yes' } }
+  const gift = await memory.remember({ ...home, content: 'A present for Mei.', ...secret }), shed = await memory.remember({ ...home, content: 'The shed is locked.', from: [gift.id] }), key = await memory.remember({ ...home, content: 'The key is in the hall.' })
+  const sum = await memory.remember({ ...home, kind: 'summary', content: 'Shed and key, in short.', from: [gift.id, shed.id], derived: true }), moved = await memory.remember({ ...home, content: 'The key is with the present.', supersedes: [key.id], ...secret })
+  const ring = await memory.remember({ ...home, content: 'Silver polish.', links: [{ to: gift.id, kind: 'is-for', symmetric: true, note: 'it is a ring' }] })
+  const told = async (id: number, how: object = { where }) => (await memory.expand(id, { hops: 0, ...how })).items[0]!
+  assert.deepEqual([(await told(shed.id)).from, (await told(sum.id)).from, (await told(key.id)).validity?.supersededBy, (await told(key.id)).validity?.end !== undefined], [undefined, [shed.id], undefined, true])
+  assert.deepEqual([(await told(shed.id, {})).from, (await told(sum.id, {})).from, (await told(key.id, {})).validity?.supersededBy], [[gift.id], [gift.id, shed.id], moved.id])
+  assert.deepEqual((await memory.entries({ taskKey: 'me', where })).map((i) => i.from), [undefined, undefined, [shed.id], undefined])
+
+  // found through it, or come to from it, an entry says how far that was and by what kind of tie, and neither from where nor what was said of it
+  const way = (items: { id: number; reach?: object }[], id: number) => items.find((i) => i.id === id)?.reach
+  assert.deepEqual(way((await memory.recall({ taskKey: 'me', query: 'present', where })).items, ring.id), { steps: 1, kind: 'is-for', weight: 1 })
+  assert.deepEqual(way((await memory.recall({ taskKey: 'me', query: 'present' })).items, ring.id), { steps: 1, origin: gift.id, from: gift.id, kind: 'is-for', weight: 1, note: 'it is a ring' })
+  assert.deepEqual(way((await memory.expand(shed.id, { hops: 2, where, kinds: ['comes-from', 'is-for'] })).items, ring.id), { steps: 2, origin: shed.id, kind: 'is-for', weight: 1 })
+  for (const lens of [undefined, 'lookup', 'wander']) {
+    const all = []
+    for await (const { items } of memory.walk({ taskKey: 'me', query: 'shed key polish', lens, where })) all.push(...items)
+    assert.ok(all.length > 0 && all.every((i) => ![i.reach?.from, i.reach?.origin, i.validity?.supersededBy, ...i.from ?? [], ...i.changed ?? []].some((id) => id === gift.id || id === moved.id)), lens)
+  }
+  // that what it was made of is otherwise by now is told all the same
+  await memory.amend(gift.id, { taskKey: 'me', note: 'It is given.' })
+  assert.deepEqual([(await told(sum.id)).changed, (await told(sum.id, {})).changed], [[], [gift.id]])
+  // and what is only of another kind than was asked for is no secret
+  const summaries = await memory.remember({ ...home, kind: 'summary', content: 'Polish and shed.', from: [shed.id, ring.id], derived: true }), kinds = []
+  for await (const { items } of memory.walk({ taskKey: 'me', query: 'polish', kind: 'summary', derived: 'itself' })) kinds.push(...items.map((i) => [i.id, i.from]))
+  assert.deepEqual(kinds, [[summaries.id, [shed.id, ring.id]], [summaries.id, [shed.id, ring.id]]])
+})
+
 test('how well an entry answers is measured by the best that may be told, and not by one that is hidden or over', async (t) => {
   for (const [long, near, far, fill] of [
     ['昨晚故意拿一袋面粉放回地下室，今早做出来又塌了；同一个酵种、楼上那袋面粉，好好的。就是潮的事，不怪酵种。', '我看是地下室太潮了，面粉摸着都发黏。', '小林今天送面粉晚了两个小时。', (i: number) => `今天第${i}位客人买了豆浆。`],

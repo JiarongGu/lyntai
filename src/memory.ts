@@ -14,7 +14,7 @@ import { placesOf, usualRanking, type Candidate, type Ranking } from './policies
 import { sizesOf, type Sizes } from './policies/sizes.ts'
 import { associations, byKind, type Traversal } from './policies/traversal.ts'
 import type { Verify } from './policies/verification.ts'
-import type { MemoryStore, Neighbour, Node, Tie } from './store.ts'
+import type { MemoryStore, Neighbour, Node, Source, Tie } from './store.ts'
 import type {
   Amendment, AroundOptions, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryQuery, MemoryRecall, MemorySource,
   MemoryTie, MemoryWrite, Reach, RecallCandidate, UpdateCandidate, WalkOptions, WalkStep, Where, WriteResult,
@@ -255,9 +255,8 @@ export class Memory {
   /** Yield the initial recall, then expand selected entries until no new information appears or you stop iterating. */
   walk(query: MemoryQuery, options: WalkOptions = {}): AsyncGenerator<WalkStep, void> {
     // what the walk opens of itself is not remembered better for it; what you choose is
-    const learns = options.choose !== undefined && this.#learns(this.#lens(query.lens)).expand, { taskKey, validity, lens, detail, kind } = query
-    const where = kind === undefined ? query.where : (entry: MemoryEntry) => entry.kind === kind && (query.where?.(entry) ?? true)
-    return walk(() => this.recall(query), ({ id, reach }) => this.#expand(id, { taskKey, validity, lens, where, via: reach, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns, query.derived === 'nothing'), options)
+    const learns = options.choose !== undefined && this.#learns(this.#lens(query.lens)).expand, { taskKey, validity, lens, detail, kind, where } = query
+    return walk(() => this.recall(query), ({ id, reach }) => this.#expand(id, { taskKey, validity, lens, where, kind, via: reach, hops: options.hops, detail: detail === 'full' ? 'full' : 'headline' }, learns, query.derived === 'nothing'), options)
   }
 
   /** List full entries in event order without searching. Includes history and isolated kinds by default. */
@@ -664,7 +663,7 @@ export class Memory {
       if (missing.length > 0) for (const node of this.#store.get(missing)) known.set(node.id, node)
       return ids.flatMap((id) => known.get(id) ?? [])
     }
-    const found = new Map<number, Found>(), add = (node: Node, hop: number, relevance: number, reach?: Reach) => found.set(node.id, { entry: node, places: {}, measures: {}, relevance, retrievability: this.#remembered(node, here), hop, salience: node.salience, degree: node.degree, madeOf: [], reach })
+    const found = new Map<number, Found>(), add = (node: Node, hop: number, relevance: number, reach?: Way) => found.set(node.id, { entry: node, places: {}, measures: {}, relevance, retrievability: this.#remembered(node, here), hop, salience: node.salience, degree: node.degree, madeOf: [], reach })
 
     for (const channel of channels) {
       const most = Math.min(channel.most ?? Infinity, wanted)
@@ -691,7 +690,7 @@ export class Memory {
         const others = nodes.filter((n) => n.grade !== 'authoritative')
         if (others.length < window || new Set(others.flatMap((n) => tells(n).map((o) => o.node.id))).size >= most) break
       }
-      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Reach }>(), groups = nodes.map((by) => ({ by, all: tells(by) }))
+      const relevance = new Map(hits.map((h) => [h.id, h.relevance])), told = new Map<number, { node: Node; by: Node; after: number; reach?: Way }>(), groups = nodes.map((by) => ({ by, all: tells(by) }))
       let at = new Map(hits.map((h, i) => [h.id, i]))
       // the sources of one entry stand by how well each answers itself, however far down that is
       if (groups.some(({ all }) => all.length > 1 && all.filter(({ node }) => !at.has(node.id)).length > 1)) at = new Map(find(Infinity, true).map((h, i) => [h.id, i]))
@@ -786,18 +785,20 @@ export class Memory {
     }
   }
 
-  #expand(id: number, options: ExpandOptions, learns: boolean, saidOnly = false): MemoryRecall {
-    const lens = this.#lens(options.lens), { validity = 'current', kinds, where, detail, hops = 1, taskKey } = options
+  #expand(id: number, options: ExpandOptions & { kind?: string }, learns: boolean, saidOnly = false): MemoryRecall {
+    const lens = this.#lens(options.lens), { validity = 'current', kinds, where, kind, detail, hops = 1, taskKey } = options
+    // one that is of another kind is not asked for, but it is no secret either: only what `where` hides goes unnamed
+    const wants = (n: Node) => (kind === undefined || n.kind === kind) && isWanted(where, n)
     const { items, opened } = this.#store.reading(() => {
       const [node] = this.#store.get([id]), now = this.#now(), here = this.#here(now)
       if (!node || (taskKey !== undefined && taskKey !== node.taskKey)) return { items: [], opened: [] }
-      const rows: Row[] = isWanted(where, node) ? [{ node, relevance: 1, full: true }] : [], seen = new Set([id]), traversal = kinds ? byKind() : lens.traversal ?? this.#parts.traversal
-      const reads = (n: Node) => admits(validity, n.validity, now) && !n.apart && isWanted(where, n), originals = new Originals(this.#store, (sources) => validity !== 'history' && this.#isLoose(sources, now))
+      const rows: Row[] = wants(node) ? [{ node, relevance: 1, full: true }] : [], seen = new Set([id]), traversal = kinds ? byKind() : lens.traversal ?? this.#parts.traversal
+      const reads = (n: Node) => admits(validity, n.validity, now) && !n.apart && wants(n), originals = new Originals(this.#store, (sources) => validity !== 'history' && this.#isLoose(sources, now))
       // what was derived opens with all it was made of, by any lens and whether or not that still holds
       if (node.derived && !kinds && hops > 0) {
         for (const { node: source } of this.#store.sources([id]).get(id) ?? []) {
           seen.add(source.id)
-          if (isWanted(where, source)) rows.push({ node: source, reach: { steps: 1, origin: id, from: id, kind: 'comes-from', weight: 1 } })
+          if (wants(source)) rows.push({ node: source, reach: { steps: 1, origin: id, from: id, kind: 'comes-from', weight: 1 } })
         }
       }
       let frontier = [id]
@@ -818,7 +819,8 @@ export class Memory {
       this.#tellUsed(this.#store.attempt(() => {
         const used = this.#learn(opened, { most: 1, together: 0, weight: 1 })
         // a tie that is there, and none is made by this
-        if (isWalked && this.#store.ties([id], [via.kind]).some((t) => t.from === via.from && t.to === id)) this.#store.tie({ from: via.from, to: id, kind: via.kind, adds: true, position: this.#here(this.#now()) })
+        const way = isWalked ? this.#store.ties([id], [via.kind]).find((t) => t.from === via.from && t.to === id) : undefined
+        if (way) this.#store.tie({ from: way.from, to: id, kind: way.kind, adds: true, position: this.#here(this.#now()) })
         return used
       }, 100), 'expand')
     }
@@ -850,13 +852,17 @@ export class Memory {
     const ties = ids.length > 1 ? this.#store.ties(ids).filter((t) => among.has(t.from) && among.has(t.to) && !this.#reserved.has(t.kind)) : [], stated = Map.groupBy(ties, (t) => t.from)
     const toEach = Map.groupBy(ties.filter((t) => !stated.get(t.to)?.some((back) => back.to === t.from && back.kind === t.kind)), (t) => t.to)
     const sources = this.#store.sources(ids), earlier = this.#store.earlier(ids), isWhole = (row: Row) => full || row.full === true || row.node.grade === 'authoritative', wordings = this.#store.wordings(rows.filter(isWhole).map((row) => row.node.id))
+    // an entry that `where` hides is not so much as named beside another
+    const beside = rows.flatMap(({ node, reach }) => [node.validity?.supersededBy, reach?.from, reach?.origin].filter((id) => id !== undefined)), hidden = new Set(where ? this.#store.get(new Set(beside)).filter((n) => !isWanted(where, n)).map((n) => n.id) : [])
     return rows.map((row) => {
-      const { node, relevance = 0, reach, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, ends: _e, restated: _r, content, ...entry } = node
-      const from = sources.get(node.id) ?? [], changed = from.filter((s) => isOtherwise(s.node, s.seen, now)).map((s) => s.node.id)
+      const { node, relevance = 0, score, passage } = row, whole = isWhole(row), { position: _, stability: _s, difficulty: _d, salience: _u, strength: _w, tiedAt: _t, said: _i, ends: _e, restated: _r, content, ...entry } = node
+      const all = sources.get(node.id) ?? [], from = all.filter((s) => isWanted(where, s.node)), isChanged = (s: Source) => isOtherwise(s.node, s.seen, now), changed = all.some(isChanged) ? from.filter(isChanged).map((s) => s.node.id) : undefined
+      const reach = row.reach && wayTold(row.reach, hidden)
+      if (entry.validity?.supersededBy !== undefined && hidden.has(entry.validity.supersededBy)) { const { supersededBy: _b, ...validity } = entry.validity; entry.validity = validity }
       const before = (earlier.get(node.id) ?? []).filter((n) => n.validity?.end && n.taskKey === node.taskKey && isWanted(where, n)).map((n): Earlier => ({ id: n.id, headline: n.headline, content: whole ? n.content : undefined, at: whenOf(n), end: n.validity!.end!, ...(n.validity!.endedReason === undefined ? {} : { reason: n.validity!.endedReason }) }))
       return {
         ...entry, content: whole ? content : undefined, passage, score, relevance, retrievability: this.#remembered(node, here), reach,
-        from: from.length > 0 ? from.map((s) => s.node.id) : undefined, changed: changed.length > 0 ? changed : undefined, earlier: before.length > 0 ? before : undefined,
+        from: from.length > 0 ? from.map((s) => s.node.id) : undefined, changed, earlier: before.length > 0 ? before : undefined,
         foundBy: whole ? wordings.get(node.id) : undefined, links: stated.get(node.id)?.map(({ to, kind, note }) => ({ to, kind, ...(note === undefined ? {} : { note }) })),
         ...(toEach.has(node.id) ? { linkedBy: toEach.get(node.id)!.map(({ from, kind, note }) => ({ from, kind, ...(note === undefined ? {} : { note }) })) } : {}),
       }
@@ -986,14 +992,17 @@ interface Prepared {
 /** What is told, and how one comes to it from what was found, where that is another. */
 type Told = Pick<Original, 'node'> & Partial<Original>
 
+/** The way to an entry as it was gone, whatever of it may be told. */
+type Way = Reach & { from: number; origin: number }
+
 interface Found extends Candidate {
-  reach?: Reach
+  reach?: Way
 }
 
 interface Row {
   node: Node
   relevance?: number
-  reach?: Reach
+  reach?: Way
   score?: number
   passage?: MemoryItem['passage']
   full?: boolean
@@ -1005,7 +1014,13 @@ const tieOf = ({ from, to, kind, weight, note, derived }: Tie): MemoryTie => ({ 
 /** Whether somebody has ended it as such, whatever may have taken its place besides. */
 const hasOwnEnd = ({ validity, ends }: Node): boolean => validity?.endedReason !== undefined && !ends.reasonCame
 
-const reachOf = ({ from, kind, weight, note }: Neighbour, steps: number, origin: number): Reach => ({ steps, origin, from, kind, weight, ...(note === undefined ? {} : { note }) })
+const reachOf = ({ from, kind, weight, note }: Neighbour, steps: number, origin: number): Way => ({ steps, origin, from, kind, weight, ...(note === undefined ? {} : { note }) })
+
+/** The way as it is told: that it leads through one that is hidden, and not which, nor what somebody said of the tie to that one. */
+function wayTold({ from, origin, note, ...way }: Way, hidden: Set<number>): Reach {
+  const isKnown = !hidden.has(from)
+  return { ...way, ...(hidden.has(origin) ? {} : { origin }), ...(isKnown ? { from } : {}), ...(isKnown && note !== undefined ? { note } : {}) }
+}
 
 /** The happening an entry is by what is said of it. */
 const happeningOf = ({ by, at, story, source }: Pick<MemoryEntry, 'by' | 'at' | 'story' | 'source'>): string | undefined => occurrenceOf({ by, at, story, source })
