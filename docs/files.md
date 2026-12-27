@@ -6,7 +6,8 @@
 
 `openMemory(path)` can use your application's own SQLite file. The default engine
 is `'memory'`. Separate engines can share the file. Use the same engine name to
-read what another process wrote.
+read what another process wrote. If a search unexpectedly returns an empty page,
+[check both names in the file](#find-engine-names-and-task-keys).
 
 - SQLite runs on the calling thread. A write waits up to 5 seconds for a lock.
   A read can still return results if the attempt to record learning times out
@@ -20,9 +21,39 @@ read what another process wrote.
   learning. Writes fail. Use [a file URL](migration.md#open-a-net-database-read-only)
   for paths with special characters.
 
+## Find engine names and task keys
+
+Run this against an existing SQLite file. It lists each `engine` and `taskKey`
+pair with at least one entry, including history and isolated kinds. Copy both
+values from the same row. Pass `engine` to `openMemory` and `taskKey` to `recall`
+or `entries`. A typo in either can give an empty result.
+
+`lyntai_memory_node` also holds internal rows such as extra search wordings
+under an engine ending in `/own`. The filter skips them. Older files without
+the `standing` column store only entries in this table.
+
+```js
+import { DatabaseSync } from 'node:sqlite'
+
+const db = new DatabaseSync('archive #1.db', { readOnly: true })
+const columns = db.prepare('PRAGMA table_info(lyntai_memory_node)').all()
+const entries = columns.some(c => c.name === 'standing')
+  ? "WHERE standing IS NULL OR standing = 'beside'"
+  : ''
+const names = db.prepare(`
+  SELECT engine, task_key AS taskKey, count(*) AS entries
+  FROM lyntai_memory_node ${entries}
+  GROUP BY engine, task_key ORDER BY engine, task_key
+`).all()
+db.close()
+console.table(names)
+```
+
 ## Move one task
 
 Use `lyntai/carry` with **stores**. These two functions run synchronously.
+Run the example in a fresh directory. It creates two files and imports the
+same data twice to show what happens on a retry.
 
 ```js
 import { openMemory, SqliteStore } from 'lyntai'

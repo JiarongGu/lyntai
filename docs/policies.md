@@ -4,49 +4,69 @@
 
 ## Put pinned entries first
 
-A **channel** finds candidates. A **ranking** orders those candidates. A **lens** is a
-named set of search and learning options. Built-in `lookup` supplies its own ranking.
-Override it too if you want your rule to apply there.
+Run the usual ranking first, then move pinned matches to the front. Keep the
+order within each group. Ordinary recall and `wander` use `usualRanking()`.
+Wrap `lookup().ranking` separately for `lookup` so freshness doesn't reorder its hits.
+
+**A ranking can only move candidates it receives.** Here the jar matches only
+“blue” and ranks behind 12 cups. For a three-item page the word channel starts
+with `limit × sizes.candidates` ordinary matches. The default gives 3 × 4 = 12,
+so the ranking would never see the jar. Raise `sizes.candidates` to 5 for this example.
 
 ```js
 import { lookup, openMemory, usualRanking } from 'lyntai'
 
-const base = usualRanking()
-function pinnedFirst(found, asked) {
-  const order = base(found, asked)
+function pinnedFirst(rank) {
   const pinned = c => c.entry.metadata?.pinned === 'yes'
-  return [...order.filter(pinned), ...order.filter(c => !pinned(c))]
+  return (found, asked) => {
+    const order = rank(found, asked)
+    return [...order.filter(pinned), ...order.filter(c => !pinned(c))]
+  }
 }
 
-const memory = openMemory(':memory:', {
-  ranking: pinnedFirst,
-  lenses: { lookup: { ...lookup(), ranking: pinnedFirst } },
-  rankings: { standard: base },
-})
+const search = lookup()
+const options = {
+  sizes: { candidates: 5 },
+  ranking: pinnedFirst(usualRanking()),
+  lenses: { lookup: { ...search, ranking: pinnedFirst(search.ranking) } },
+  rankings: { byMatch: search.ranking }, // Keep the original for comparison.
+}
+const memory = openMemory(':memory:', options)
 const here = { taskKey: 'home', scope: 'shelf' }
 const jar = await memory.remember({
   ...here, content: 'Blue jar on the left.', metadata: { pinned: 'yes' },
 })
-await memory.remember({ ...here, content: 'Blue cup on the right.' })
+for (let i = 1; i <= 12; i++) {
+  await memory.remember({ ...here, content: `Blue cup number ${i}.` })
+}
 
-const query = { taskKey: 'home', query: 'blue', lens: 'lookup' }
+const query = { taskKey: 'home', query: 'blue cup', lens: 'lookup', limit: 3 }
+const comparison = await memory.recall({ ...query, ranking: 'byMatch' })
 const page = await memory.recall({ ...query, explain: true })
 console.log(page.items[0].id === jar.id) // true
-const comparison = await memory.recall({ ...query, ranking: 'standard' })
+console.log(page.items[1].id === comparison.items[0].id) // true
 memory.close()
 ```
 
-`Ranking` is a synchronous `(found: Candidate[], asked: { limit: number }) => Candidate[]`.
-Return the original candidate objects in the desired order. You can omit weak matches.
-The example preserves the base order within each group. To preserve the original lookup
-order instead, wrap `lookup().ranking`. To add a separate lens, use a new key such as
-`lenses: { shelf: { ...lookup(), ranking: pinnedFirst } }`.
+- **Still missing?** Look for the ID in [`page.candidates`](#explain-a-result).
+  Reducing `limit` to 2 gives just 10 candidates here, so the jar disappears.
+  `sizes: { candidates: Infinity }` lets the word channel consider every match at
+  greater cost. Other channels can have their own caps.
+- **Pinned and `authoritative`?** Recall puts selected authoritative entries in
+  [separate slots](#choose-a-ranking) after all ordinary results, even when pinned.
+  Leave the grade `'associative'` to compete for the first ordinary slot.
+- **Which ranking runs?** A name such as `'byMatch'` on a query selects a function
+  from `rankings`. Otherwise the lens ranking takes priority over the memory-wide
+  `ranking`. A channel with `leads: true` or a verification step can still change the order.
+
+## Write a ranking
+
+A `Ranking` is a synchronous `(found: Candidate[], asked: { limit: number }) => Candidate[]`.
+Return the original candidate objects in the desired order. You can omit weak ordinary
+matches. Let recall apply the page limit after ranking.
 
 A candidate exposes `entry`, channel `places` and `measures`, `relevance`,
 `retrievability`, `hop`, `degree`, `salience` and `madeOf` (direct source IDs).
-A per-query ranking name takes precedence over the lens, which takes precedence over
-the memory default. Leading channels, verification and authoritative slots can still
-affect the final page.
 
 ## MemoryOptions
 
@@ -98,6 +118,10 @@ use `memory.entries({ taskKey, validity: 'current', where: e => e.grade === 'aut
 
 ## Configure an archive or a project
 
+In the archive, promote the exact identifier `D123` over a longer code that also
+matches the search words. In the project, let notes fade with time and keep promises
+at full strength.
+
 ```js
 import {
   byCalendar, fusion, identifiers, openMemory, paced, powerLaw, usualChannels,
@@ -108,18 +132,31 @@ const archive = openMemory(':memory:', {
   ranking: fusion({ fresh: 0, near: 0 }),
   learning: { recall: false, expand: false },
 })
+const work = { taskKey: 'work', scope: 'decisions' }
+await archive.remember({ ...work, content: 'D123 sets the fee.' })
+await archive.remember({ ...work, content: 'D1230 sets the storage fee.' })
+const decision = await archive.recall({ taskKey: 'work', query: 'D123 storage fee' })
+console.log(decision.items[0].headline) // D123 sets the fee.
+archive.close()
+
+let day = 1
 const project = openMemory(':memory:', {
+  now: () => new Date(Date.UTC(2026, 0, day)),
   aging: byCalendar(),
   forgetting: paced(powerLaw(), entry => entry.kind === 'promise' ? 0 : 1),
 })
-await archive.remember({ taskKey: 'work', scope: 'decisions', content: 'D123 sets the fee.' })
-const decision = await archive.recall({ taskKey: 'work', query: 'D123' })
-await project.remember({ taskKey: 'work', scope: 'plans', kind: 'promise', content: 'Send the fee.' })
-archive.close()
+await project.remember({ ...work, kind: 'promise', content: 'Send the fee.' })
+await project.remember({ ...work, content: 'The office takes cash.' })
+day = 21
+const later = await project.entries({ taskKey: 'work' })
+console.log(later.map(item => item.retrievability)) // [1, 0.5]
 project.close()
 ```
 
 ### Channels and lenses
+
+A **channel** finds candidates. A **lens** groups search and learning options under
+a name such as `lookup`.
 
 `channels` and `linking` each replace the entire array. Spread the usual array to extend it.
 Duplicate channel names and competing owners of a tie kind are rejected.
@@ -141,7 +178,8 @@ A `Lens` can override `channels` (a predicate on each channel), `ranking`, `trav
 `derived`, `recallHops`, `expandHops` and `learns`. Omitted policies inherit the memory
 settings. A lens can only reduce learning. Both built-ins skip `subjects` and start with
 zero recall hops. `lookup()` uses `usualRanking({ fresh: 0, near: 0 })`, substitutes
-originals, disables learning and sets `expandHops` to 0. `wander()` uses `everything()`
+originals, disables learning and sets `expandHops` to 0. Opening a derived entry
+can still [show its direct sources](api.md#expand-and-walk). `wander()` uses `everything()`
 and allows learning on chosen opens only.
 
 ### Linking and traversal
@@ -160,8 +198,10 @@ const byPlace = {
 const memory = openMemory(':memory:', { linking: [byPlace] })
 const shelf = { taskKey: 'home', scope: 'shelf', metadata: { place: 'left' } }
 await memory.remember({ ...shelf, content: 'A blue jar.' })
+await memory.remember({ ...shelf, content: 'A green plate.', metadata: { place: 'right' } })
 const cup = await memory.remember({ ...shelf, content: 'A red cup.' })
 const neighbors = await memory.expand(cup.id)
+console.log(neighbors.items.map(i => i.headline)) // ['A red cup.', 'A blue jar.']
 memory.close()
 ```
 
@@ -204,11 +244,8 @@ with `via` or a walk's `choose`.
 - Fading lowers rank. Only an explicit deletion such as `prune` removes an entry.
   `paced(curve, entry => rate)` scales age. Use 1 for normal speed and 0 to prevent fading.
   `novelty({ weight: 1.5, least: 3 })` needs at least three vector neighbors.
-- `powerLaw()` defaults to `initialStability: 20`, `decay: -0.5`, `tiesBoost: 0.5`,
-  `mostBoost: 4`, `tiesHalfLife: 100`, `mostSalience: 4`, `gain: 0`, `mostStability: 2000`.
-  At zero gain, using an entry resets age without permanently extending stability.
-  Growth can amplify ranking errors. For positive gain the FSRS-based `laws` defaults are
-  `hard: 0.08`, `held: 0.4`, `spacing: 1.5`, `change: 3.0194`, `back: 0.001`, `backTo: -4.77`.
+- With the [`powerLaw` defaults](#powerlaw-defaults), using an entry resets its age
+  without permanently extending stability. Increasing `gain` can amplify ranking errors.
 - To fit your own curve, record `onUsed(used, by)` from the start. `by` is `'recall'`
   or `'expand'`. Each record has `id`, prior `retrievability`, `before` (age, stability,
   difficulty, salience, strength and strengthAge), optional `after` and `verified`.
@@ -219,7 +256,7 @@ with `via` or a walk's `choose`.
 ```js
 import { openMemory, subjectsBy } from 'lyntai'
 
-// Stand-ins for a subject labeler and an embedding model.
+// Both notes are about Mei. The example vectors group car and automobile.
 const ask = async ({ system, user }) => JSON.stringify({ subjects: ['Mei'] })
 const embedder = {
   model: 'demo-v1',
@@ -228,8 +265,13 @@ const embedder = {
   },
 }
 const memory = openMemory(':memory:', { embedder, annotate: subjectsBy(ask) })
-const saved = await memory.remember({ taskKey: 'home', scope: 'notes', content: 'Mei has a car.' })
-const semantic = await memory.recall({ taskKey: 'home', query: 'automobile', channels: ['meaning'] })
+const here = { taskKey: 'home', scope: 'notes' }
+const saved = await memory.remember({ ...here, content: 'Mei has a car.' })
+await memory.remember({ ...here, content: 'Mei likes pears.' })
+const semantic = await memory.recall({
+  taskKey: 'home', query: 'automobile', lens: 'lookup', channels: ['meaning'], limit: 1,
+})
+console.log(semantic.items[0].id === saved.id) // true
 memory.close()
 ```
 
@@ -288,3 +330,23 @@ Set individual fields in `sizes`. Defaults come from `usualSizes`.
 | `known` | 24 | Known subjects for annotation |
 | `faded` | 0.05 | Retrievability threshold for counts and pruning |
 | `batch` | 32 | Embedding batch size and relinking batch size |
+
+## powerLaw defaults
+
+Pass individual options to `powerLaw(options)`. Without boosts, retention reaches
+one half when age equals stability.
+
+| Option | Default | Controls |
+| --- | ---: | --- |
+| `initialStability` | 20 | Starting stability before the aging policy adjusts it |
+| `decay` | -0.5 | Tail exponent. Values closer to zero slow the decline. |
+| `tiesBoost` | 0.5 | Strength of the boost from ties |
+| `mostBoost` | 4 | Maximum tie multiplier |
+| `tiesHalfLife` | 100 | Age units for tie strength to halve |
+| `mostSalience` | 4 | Maximum novelty multiplier |
+| `gain` | 0 | Permanent stability growth from use |
+| `mostStability` | 2,000 | Cap on growth |
+
+Positive `gain` enables FSRS-6 coefficients in `options.laws`. The defaults are
+`hard: 0.08`, `held: 0.4`, `spacing: 1.5`, `change: 3.0194`, `back: 0.001` and
+`backTo: -4.77`.

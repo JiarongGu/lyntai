@@ -45,11 +45,10 @@ Run it again. The same two entries are still there. Repeating these writes refre
 | Run a model overnight, review its work or undo it | [Dreaming](docs/dreaming.md) |
 | Decide whether dreams are worth the tokens | [Measurements from Lyntai for .NET](docs/measurements.md) |
 | Track open matters, feelings or different interpretations | [Extensions](docs/extensions.md) |
-| Back up, move or delete data | [SQLite files](docs/files.md) |
+| Find engine and task names, back up, move or delete data | [SQLite files](docs/files.md) |
 | Open a .NET file read-only or upgrade from 0.1 | [Migration and differences](docs/migration.md) |
 
 SQLite work runs on the calling thread. A large vector search can block it.
-Dreaming and model tools have only been tested with stand-ins in this package.
 
 ## Credits and license
 

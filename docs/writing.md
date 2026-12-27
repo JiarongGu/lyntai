@@ -10,19 +10,19 @@ Use `remember` for new words. To correct an entry, keep its `id` and pass it in
 ```js
 import { openMemory } from 'lyntai'
 
-const memory = openMemory(':memory:')
+const memory = openMemory(':memory:', { now: () => new Date('2026-04-01') })
 const here = { taskKey: 'home', scope: 'people' }
 const paris = await memory.remember({
   ...here, content: 'Mei lives in Paris.', source: 'letter, 5 January',
 })
 await memory.remember({
   ...here, content: 'Mei lives in Berlin.',
-  validFrom: new Date('2026-03-02'), supersedes: [paris.id],
+  at: new Date('2026-03-02'), supersedes: [paris.id],
   reason: 'She found work there.',
 })
 
 const question = { taskKey: 'home', query: 'Mei lives', lens: 'lookup' }
-const { items: [berlin] } = await memory.recall({ ...question, validity: new Date('2026-04-01') })
+const { items: [berlin] } = await memory.recall(question)
 const [before] = berlin.earlier
 console.log(berlin.headline) // Mei lives in Berlin.
 console.log(before.headline, before.reason) // Mei lives in Paris. She found work there.
@@ -32,10 +32,20 @@ const then = await memory.recall({ ...question, validity: new Date('2026-02-01')
 memory.close()
 ```
 
-`history.items` includes both entries. `then.items` contains Paris. By default `recall`
-asks what holds now. An entry with no validity bounds holds at every date.
-`validFrom` is inclusive and `validTo` is exclusive. Supply these dates yourself.
-The library never infers a move from the text.
+`recall` asks what holds now. Here the clock says April 1. `history.items` includes
+both entries and `then.items` contains Paris. Berlin starts on March 2, when Mei
+spoke, even though we recorded the move later.
+
+**When does a correction take effect?** Set `validFrom` on the replacement if you
+know the boundary. That instant belongs to the new version. For a new replacement
+with no `validFrom`, the library uses `at` if it is no later than now and no earlier
+than the start of any entry it replaces. Otherwise it uses now, including when you
+omit `at`. A repeat with an existing start keeps it. If the chosen time precedes a
+target's start, the write fails.
+
+An ordinary first write without validity bounds holds at every date. `at` alone
+records an event time. `validFrom` is inclusive and `validTo` is exclusive. For a
+replacement that already expired, supply both bounds so it can start before its end.
 
 The old entry keeps the reason in `validity.endedReason`. The new one shows it in
 `earlier[].reason`, so readers can see why a decision changed before reversing it.
@@ -70,6 +80,8 @@ const match = await memory.recall({
   taskKey: 'home', query: 'stage fright', lens: 'lookup',
   where: entry => entry.days.includes('2026-03-02'),
 })
+const single = await memory.recall({ taskKey: 'home', query: '怯', lens: 'lookup' })
+console.log(single.items[0].id === asked.id) // true, via 怯场
 const talk = await memory.around(asked.id, { before: 2, after: 5 })
 const names = await stories(memory, 'home')
 const [play] = await retrace(memory, { taskKey: 'home', query: 'the play' })

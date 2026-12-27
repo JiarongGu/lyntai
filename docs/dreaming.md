@@ -1,13 +1,14 @@
 # Run a model overnight
 
-[Quick start](../README.md) · [Read the results](#read-the-results) · [Measurements](measurements.md)
+[Quick start](../README.md) · [Model replies](#match-the-reply-to-the-prompt) · [Review](#review-before-writing) ·
+[Settings](#choose-what-to-read) · [Read the results](#read-the-results) · [Measurements](measurements.md)
 
 A dream reads entries, proposes summaries and links, and saves accepted results in
 the same memory. Your application schedules the work. Daytime word search can use
 those results without running the dream model again.
 
-**This package has only run dreams with stand-ins.** The [published measurements](measurements.md)
-come from Lyntai for .NET. Start with a copy and inspect what your own model produces.
+Use `night` to save each batch automatically. Use [`dream` and `accept`](#review-before-writing)
+to inspect a batch first. Leave `fold` off so you can undo it.
 
 ## Run one night and undo a batch
 
@@ -17,8 +18,9 @@ with their respective roles. Return the assistant's text, including the requeste
 Use the same adapter for proposal, checking and review unless you supply `checkedBy`.
 The library provides the prompts. Set timeouts and handle provider errors in your application.
 
-This example uses scripted replies for two specific entries. Replace `complete` with
-your chat call and return the assistant's text from it. Use a file path for persistent memory.
+The scripted replies below summarize the first and third passages and link the other
+two. **The proposal cites passages 1 and 3. The check sees just those two sources
+for the summary, numbered 1 and 2.** Replace `complete` with your chat call for real data.
 
 ```js
 import { openMemory } from 'lyntai'
@@ -27,18 +29,21 @@ import { dreaming, dreamOf } from 'lyntai/dreaming'
 const memory = openMemory(':memory:')
 const taskKey = 'home'
 const here = { taskKey, scope: 'garden' }
-await memory.remember({ ...here, content: 'Mei grows mint.' })
-await memory.remember({ ...here, content: 'Mei grows basil.' })
+// Enter the notes out of order. The proposal prompt lists them by event time.
+const pot = await memory.remember({ ...here, at: new Date(2026, 4, 2), content: 'The pot cracked.' })
+await memory.remember({ ...here, at: new Date(2026, 4, 1), content: 'Mei grows mint.' })
+await memory.remember({ ...here, at: new Date(2026, 4, 3), content: 'Mei grows basil.' })
+await memory.remember({ ...here, at: new Date(2026, 4, 4), content: 'Lin bought a new pot.' })
 
 const replies = [
-  { changes: [{
-    kind: 'topic', text: 'Mei grows mint and basil.',
-    evidence: [{ source: 1 }, { source: 2 }],
-  }] },
-  { checks: [{ id: 1, support: [[1, 2]], contradicts: false, misattributed: false }] },
+  { changes: [
+    { kind: 'topic', text: 'Mei grows mint and basil.', evidence: [1, 3] },
+    { kind: 'link', text: 'Garden pots', evidence: [2, 4] },
+  ] },
+  // One statement needs both sources. The link can pass without its own check.
+  { checks: [{ id: 1, support: [[1, 2]], contradicts: false, misattributed: false, kept: [] }] },
 ]
 async function complete(messages) {
-  // Stand-in for a chat model. The first call proposes a summary, the second checks it.
   return JSON.stringify(replies.shift())
 }
 async function ask({ system, user }) {
@@ -49,37 +54,97 @@ async function ask({ system, user }) {
 }
 
 const dreams = dreaming(memory, { ask })
-const batches = []
+const inspected = []
 for await (const batch of dreams.night({ taskKey, parts: 1 })) {
-  batches.push(batch)
-  console.log(batch.id, batch.entries, batch.left)
+  console.log(batch.id, batch.entries, batch.dream.refused, batch.left)
+  const items = await memory.entries({ taskKey, ids: batch.entries })
+  for (const item of items) console.log(item.content, item.from, dreamOf(item))
+  const links = await memory.ties([pot.id], ['reminds-of'])
+  console.log(links.length) // 2 directions
+  inspected.push({ batch, items, links })
 }
 
-const saved = batches[0]
-if (saved) {
-  const items = await memory.entries({ taskKey, ids: saved.entries })
-  for (const item of items) console.log(item.content, dreamOf(item))
-  // Suppose the reviewer rejects the whole batch.
-  const undone = await dreams.undo(saved.id, { taskKey })
-  console.log(undone) // true
-}
+// Suppose the reviewer wants to undo this batch.
+const [saved] = inspected
+const undone = saved && await dreams.undo(saved.batch.id, { taskKey })
+const after = await memory.ties([pot.id], ['reminds-of'])
 const remaining = await memory.entries({ taskKey })
+console.log(undone, after.length, remaining.length) // true 0 4
 memory.close()
 ```
 
 `night` is an async generator. **Each yielded batch has already been accepted.**
-Keep its `id` with the task key. `entries` contains entry IDs, which are different
-from the batch ID. Undo leaves both garden entries intact.
+Keep its `id` with the task key for `undo`. Use `entries` to open the new entries.
+Links have no entry IDs. Read them with `memory.ties` on either endpoint.
+`undo` removes the batch's derived entries, dependents and generated links, including
+both directions of `reminds-of`. It reverses hunch verdicts and allows rereading.
+With [folding](#fold-only-if-you-can-lose-the-originals) off, it preserves the originals,
+links someone has since stated explicitly and identical text from other batches.
+Unknown or already undone batch IDs return `false`. Batch IDs stay retired.
 
-`parts` defaults to **8**. Iteration stops earlier if there is nothing eligible to read.
-A part can take several model calls. Run another night if `batch.dream.unread` is positive.
+`parts` defaults to **8**. With no eligible entries the loop runs zero times.
+A part can take several model calls. Check `dream.unread` on the last batch to see
+whether another night is needed.
 A failed call rejects the iteration. Earlier accepted batches stay committed.
+
+## Match the reply to the prompt
+
+### Propose entries and links
+
+`ask` receives one JSON record per line in `user`. Use its `source` number in
+`changes[].evidence`. Originals start at 1 in order of `at ?? written`, oldest first,
+then ID for ties. Earlier dreams follow the originals. Even with `end: 'newest'`,
+read the prompt's numbers. They can differ from the database IDs.
+
+Return an object with a `changes` array. Give each change a `kind` (`'topic'`,
+`'rule'`, `'merge'` or `'link'`), new `text` and `evidence` citing at least two
+**distinct source texts**. The prompt asks for
+`evidence: [{ source: 1 }, { source: 3 }]`. The parser also accepts `[1, 3]`.
+A link needs exactly two originals. A merge also requires originals and excludes
+authoritative entries. To revise an earlier dream, cite it and set `revises` to its
+passage number. Include `reason` only when the sources give one.
+
+### Check each proposal
+
+`checkedBy` (by default `ask`) receives a JSON array in `user`. Each row contains
+`id`, `statements`, `sources`, `hasReason`, `fold` and, for a link, `link: true`.
+Return a JSON object with a `checks` array. Match the rows in **this request**.
+Entries come before links, and the library can split checks across calls.
+
+| Field in each check | What to return |
+| --- | --- |
+| `id` | Copy the row ID. It starts at 1 on each check call. Give each entry exactly one check. |
+| `support` | One array per `statements` element, in order. Use **1-based positions in this row's `sources`**. If `hasReason` is true, the last statement is the reason. |
+| `contradicts` | `true` if a statement conflicts with the sources, otherwise `false`. |
+| `misattributed` | `true` if a claim belongs to another person, event or case, otherwise `false`. |
+| `wrongSpeaker` | In strict mode report a speaker mix-up with `true`. Defaults to `false`. |
+| `kept` | When the row says `fold: true`, list the local source numbers whose facts and stated reasons the text preserves. All must be present. Otherwise return `[]`. |
+
+An entry needs explicit `false` values for both `contradicts` and `misattributed`
+to pass. A true `wrongSpeaker` also rejects it.
+
+For each statement list the sources that jointly support it, or `[]` if they don't.
+For the mint and basil row, `[[1, 2]]` supports **one** statement with both sources.
+`[[1], [2]]` would support **two** statements separately. `[[1, 3]]` fails because
+this row has no third source. For one unsupported statement, `[[]]` marks a
+**hunch** if the other checks pass. An empty outer array fails the statement count.
+
+**Links can pass without a check.** A batch of links alone skips checking. Otherwise
+links use spare room in the last check call. Only a unique matching check with a true
+`contradicts`, `misattributed` or `wrongSpeaker` flag rejects a link.
+
+### Review earlier hunches
+
+When earlier hunches and fresh evidence are available, `checkedBy` can also receive
+`{ targets, sources }`. Each array starts at 1 independently. Return, for example,
+`{"reviews":[{"target":1,"source":2,"outcome":"confirmed"}]}` when the second new
+original supports the first hunch in full. Use `"corrected"` for contrary evidence
+or `{"reviews":[]}` when nothing resolves. Give at most one verdict per target.
 
 ## Review before writing
 
-`dream` prepares one batch without accepting it. Discard it to leave the reading
-position unchanged. Or filter `found` and call `accept`. Even an empty `found` advances
-the reading position for unchanged entries.
+Call `dream` to get a draft. Here the checker accepts two statements, flags a guess
+and rejects a speaker mix-up. The application saves only the supported summary.
 
 ```js
 import { openMemory } from 'lyntai'
@@ -89,65 +154,58 @@ const memory = openMemory(':memory:')
 const taskKey = 'home'
 const here = { taskKey, scope: 'people' }
 await memory.remember({ ...here, content: 'Mei likes tea.' })
+await memory.remember({ ...here, content: 'Lin likes apples.' })
 await memory.remember({ ...here, content: 'Mei likes pears.' })
 
 const ask = async () => JSON.stringify({ changes: [
-  { kind: 'topic', text: 'Mei likes tea and pears.', evidence: [1, 2] },
-  { kind: 'link', text: 'Two favorites.', evidence: [1, 2] },
+  { kind: 'topic', text: 'Mei enjoys tea. She likes pears.', evidence: [{ source: 1 }, { source: 3 }] },
+  { kind: 'topic', text: 'Mei might like pear tea.', evidence: [1, 3] },
+  { kind: 'topic', text: 'Lin likes apples and pears.', evidence: [2, 3] },
 ] })
-const checkedBy = async () => JSON.stringify({
-  checks: [{ id: 1, support: [[1, 2]], contradicts: false, misattributed: false }],
-})
+async function checkedBy({ user }) {
+  const [summary, guess, mixup] = JSON.parse(user)
+  console.log(summary.statements, summary.sources.map(s => s.text))
+  return JSON.stringify({ checks: [
+    { id: summary.id, support: [[1], [2]], contradicts: false, misattributed: false, kept: [] },
+    { id: guess.id, support: [[]], contradicts: false, misattributed: false, kept: [] },
+    { id: mixup.id, support: [[]], contradicts: false, misattributed: true, kept: [] },
+  ] })
+}
 const dreams = dreaming(memory, { ask, checkedBy })
 const draft = await dreams.dream({
   taskKey, direction: 'preferences', wants: 'Keep only what Mei likes.',
 })
-draft.found = draft.found.filter(finding => finding.what !== 'link')
-const accepted = await dreams.accept(draft)
-console.log(accepted.entries.length) // 1
+console.log(draft.found.length, draft.refused.length) // 2 1
+const found = draft.found.filter(f => f.what === 'entry' && !f.hunch)
+const accepted = await dreams.accept({ ...draft, found })
+console.log(accepted.entries.length, accepted.left.length) // 1 0
 memory.close()
 ```
 
-## Settings and results
+Discard the draft to leave the reading position unchanged. `accept` records progress
+for unchanged entries even if you remove **all** findings. Accept a draft only once.
+It returns `{ id, entries, left }`. `night` adds the draft as `batch.dream`.
 
-`dreaming(memory, settings)` requires `ask`. All settings can be overridden on a
-`dream(options)` or `night(options)` call.
+### Find a missing result
 
-| Setting | Default | Effect |
-| --- | --- | --- |
-| `check` | `'soft'` | Rejects contradictions and misattributions. Allows missing detail. `'strict'` requests closer support and checks merges for loss. `false` skips checking and hunch review. |
-| `checkedBy` | `ask` | Model for checking proposals and reviewing earlier hunches. |
-| `entries` | 40 | Original entries per batch, minimum 2. Context entries use slots too. |
-| `characters` | 32,000 | Estimated input budget. Each original costs its content length plus 60. An oversized entry is skipped entirely. |
-| `end` | `'oldest'` | Start with the oldest unread entry. `'newest'` prioritizes recent work. `'both'` alternates, newest first. |
-| `wording` | built-in proposal prompt | Replace the instructions. Preserve the requested reply format. |
-
-For each call, pass `taskKey` and optionally `scope`, `direction` (default `'default'`),
-`wants` (extra instructions), `where` and `fold` (default `false`). Only `night` takes `parts`.
-Each direction tracks its own reading progress within the task. Use separate directions
-for different goals. By default the reader considers current, non-derived entries
-outside isolated kinds. Supplying `where` replaces the default check for isolated kinds.
-
-Each batch can add up to three previously read neighbors per new entry and revisit
-earlier dreams with their evidence. The library scans eligible entries to plan the batch.
-Model input grows mainly with new material. Instructions repeat per batch.
-Smaller batches help with short context windows but can cost more in total.
-Allow room for JSON, earlier dreams and prompts. Chinese can take roughly one token
-per character, depending on the tokenizer. The budget is approximate.
-
-| Call | Result |
+| Where to look | What happened |
 | --- | --- |
-| `await dreams.dream(options)` | Plain `Dream` data with `key`, `taskKey`, `direction`, optional `fold`, `found`, `refused`, `read` (new source IDs), `anew` (stale dream entries revisited), `seen` (revisions) and `unread` (remaining count). |
-| `await dreams.accept(draft)` | `{ id, entries, left }`. `left` lists findings skipped because evidence changed, a link existed or folding would remove protected content. Don't accept a draft twice. |
-| `dreams.night(options)` | Yields each acceptance result plus `dream`, the corresponding draft. |
-| `await dreams.undo(id, { taskKey })` | Boolean. Returns `false` for unknown or already undone batches. |
-| `await dreams.judge(entryId, { taskKey, outcome, reason? })` | `void`. Use `'confirmed'` or `'wrong'` for one dream entry. The default reason for `'wrong'` is `'it was wrong'`. |
-| `await dreams.hunches(taskKey)` | `{ confirmed, corrected, open }`. Each is an array of items. Use `.length` for counts. |
-| `dreamOf(item)` | `undefined` or a mark with batch `id`, `direction` and optional `form`, `hunch`, `confirmed`, `general` and `reason`. |
-| `dreamNumbers` | Renumbers references when [importing a task](files.md#move-one-task). |
+| Neither `draft.found` nor `draft.refused` | The proposal may have been filtered before checking. Look for repeated text, invalid citations or fewer than two distinct source texts. |
+| `draft.refused` | Look for a contradiction, misattribution or wrong speaker. For an entry, check for a missing or duplicate `id`, missing flags, malformed `support` or incomplete `kept`. |
+| `draft.found` | These findings passed. Check `hunch` and your own filter. Only entry findings produce new entry IDs. |
+| `accepted.left` | Evidence changed before acceptance, a link already existed or folding would remove protected content. |
 
-A proposal needs two distinct source texts. Source numbers in model replies start at 1
-within the batch. The library resolves them to entry IDs in `Finding.from`.
+`refused` contains findings without rejection codes. A finding's `reason` belongs to
+the proposal. To diagnose a refusal, compare the request row and reply in your
+`checkedBy` adapter, especially the statement count and source numbers.
+
+If the model call fails or the reply lacks the required JSON object, `dream` rejects.
+For proposals and checks the named field must be an array.
+
+### Inspect a finding
+
+`Finding.from` contains original **entry IDs**. Citations of earlier dreams expand
+to their originals. Use `what` to distinguish the three kinds of finding.
 
 - `what: 'entry'` has `text` and `form`. A `rule` guides future work, a `topic`
   summarizes and a `merge` combines repetitions. It may have `builtOn`, `revises`,
@@ -155,16 +213,48 @@ within the batch. The library resolves them to entry IDs in `Finding.from`.
   A supported reason appears in `earlier` unless the revision is a hunch.
 - `what: 'link'` connects two entries. Its `text` appears as `reach.note`.
   The default `kind` is symmetric `'reminds-of'`. You can choose a directional kind
-  such as `'disputes'`. Links get checked only when they fit alongside entry checks.
+  such as `'disputes'` by setting `kind` on the finding before acceptance.
 - `what: 'verdict'` names a previous hunch in `of` and an `outcome` of `'confirmed'`
   or `'corrected'`. A correction defaults to a reason of the form `entry 12 says otherwise`,
   using the first conflicting ID. Supply a more specific `reason` before accepting if available.
 
-`refused` includes rejected findings. Malformed proposals can be filtered out earlier.
-An unsupported claim can survive as a **hunch**. Label it whenever `dreamOf(item)?.hunch`
-is true. Disabling checks also removes this warning signal. Marking a dream entry wrong
-keeps its history, suppresses that wording, hides dependent results from current recall
-and makes the sources eligible for another pass.
+## Choose what to read
+
+Pass `taskKey` to `dream` or `night`. Narrow the task with `scope`. By default the
+reader selects current originals outside isolated kinds. Supplying `where` replaces
+the isolation filter. Give each goal a `direction` (default `'default'`) to track
+progress separately within a task. `wants` adds instructions for that call. Changing
+`wants` alone keeps the same reading position. Only `night` takes `parts`.
+
+Set defaults in `dreaming(memory, { ask, ...settings })` or override them on either call.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `end` | `'oldest'` | Start with the oldest unread entry. `'newest'` starts at the other end. `'both'` alternates by accepted batch, newest first. |
+| `entries` | 40 | Maximum originals per batch, including context. Minimum setting of 2. |
+| `characters` | 32,000 | Each original costs `content.length + 60`. Larger entries are excluded even from `unread`. Checks can split into several calls. |
+| `wording` | built-in prompt | Replace proposal instructions. Keep the reply format. |
+| `checkedBy` | `ask` | Handle checks and reviews of earlier hunches. |
+| `check` | `'soft'` | Allows omitted detail. `'strict'` asks for closer support and requires `kept` for merges. `false` skips checks, hunch detection and review. |
+
+The library scans eligible entries to plan each batch. It can bring back up to three
+previously read neighbors per new entry and revisit earlier dreams with their evidence.
+Budget extra space for JSON, prompts and earlier dreams. `characters` estimates input,
+and smaller batches repeat instructions more often. With fewer than two distinct
+texts the library skips the proposal call.
+
+On the draft, `read` lists new or reconsidered original IDs, `anew` lists stale dreams
+revisited and `unread` counts eligible originals still waiting. Pass `key`, `taskKey`,
+`direction`, `fold` (if present) and `seen` (entry revisions) through unchanged to `accept`.
+
+### Fold only if you can lose the originals
+
+**`fold: true` on `dream` or `night` is irreversible.** Acceptance deletes the
+summarized sources and their other derived work. The summary becomes a regular
+entry. `undo` cannot recover the words even if it returns `true`. Folding requires
+checks, skips links and hunch review, and protects authoritative entries including
+dependents. The model can still miss facts or reasons. Keep a backup. The default
+is `false`. A strict merge's `fold: true` **check row** alone never deletes sources.
 
 ## Read the results
 
@@ -182,12 +272,14 @@ If `where` hides an original, lookup can show the others but suppresses the drea
 An ended or changed source can invalidate a derived result. Forgetting a source removes
 dependent entries. A later dream can reread the remaining sources.
 
-Undo removes the batch's derived entries and dependents, reverses its hunch verdicts
-and allows rereading. It preserves separately stated ties and other batches' identical
-wordings. Batch IDs stay retired.
+Label guesses whenever `dreamOf(item)?.hunch` is true.
 
-**Folding is irreversible.** With `fold: true`, accepting a checked summary deletes
-the source entries and other work derived from them. The summary survives as a regular
-entry. Undo cannot recover the words, even if it returns `true`. Folding checks for lost
-facts and reasons and protects authoritative entries, including dependent ones.
-A model can still make mistakes. Keep a backup and leave folding off for reversible work.
+| Call | Result |
+| --- | --- |
+| `dreamOf(item)` | `undefined` or a mark with batch `id`, `direction` and optional `form`, `hunch`, `confirmed`, `general` and `reason`. |
+| `await dreams.hunches(taskKey)` | `{ confirmed, corrected, open }`. Each is an array of items. Use `.length` for counts. |
+| `await dreams.judge(entryId, { taskKey, outcome, reason? })` | `void`. Use `'confirmed'` or `'wrong'` for one dream entry. The default reason for `'wrong'` is `'it was wrong'`. |
+| `dreamNumbers` | Renumbers references when [importing a task](files.md#move-one-task). |
+
+Marking a dream entry wrong keeps its history, suppresses that wording, hides
+dependent results from current recall and makes the sources eligible for another pass.

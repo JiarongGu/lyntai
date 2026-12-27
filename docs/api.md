@@ -13,7 +13,7 @@ Character budgets use JavaScript string lengths.
 | --- | --- |
 | `lyntai` | [Policies, callbacks, sizes and models](policies.md) |
 | `lyntai/retrace` | [retrace, stories, tellStories](reading.md#reconstruct-a-story), [retraceTool](tools.md) |
-| `lyntai/dreaming` | [dreaming, dreamOf, dreamNumbers](dreaming.md) |
+| `lyntai/dreaming` | [dreaming, dreamOf, dreamNumbers](dreaming.md), [model reply formats](dreaming.md#match-the-reply-to-the-prompt) |
 | `lyntai/tools`, `lyntai/telling` | [readingTools, writingTools, tellItems](tools.md) |
 | `lyntai/matters`, `lyntai/feelings`, `lyntai/companions` | [openMatters, tellMatters, matterOf, matterTool, feelings, sharedWords, companionNumbers](extensions.md) |
 | `lyntai/carry` | [exportTask, importTask](files.md#move-one-task) |
@@ -28,6 +28,7 @@ or a `MemoryStore`. `new SqliteStore(path, engine = 'memory')` is the built-in s
 `MemoryOptions` includes `engine` (default `'memory'` for a path), `threadKey` (no
 conversation key), `apart` (keep stored settings) and `now` (defaults to the system clock).
 See [all policy defaults](policies.md#memoryoptions) for the rest.
+[List the engine names and task keys](files.md#find-engine-names-and-task-keys) in an existing file.
 
 ## remember
 
@@ -51,7 +52,7 @@ See [all policy defaults](policies.md#memoryoptions) for the rest.
 | `ifNew` | object | Insertion defaults for `grade`, `metadata`, `headline`, `note`, `recheck`. Top-level values win. |
 | `recheck` | string | Your review instruction. The library doesn't interpret it. |
 | `validFrom`, `validTo` | Dates | First valid and first invalid instant. Normally unbounded. |
-| `supersedes` | number array | IDs that end when this version begins. Set `validFrom` for an exact boundary. Otherwise a new replacement uses a valid nonfuture `at` or now. |
+| `supersedes` | number array | IDs that end when this version begins. Set `validFrom` for an exact boundary. [When omitted](writing.md#show-why-the-answer-changed), a new replacement uses an eligible `at` or now. |
 | `reason` | string | Why this version replaces those IDs. Requires nonempty `supersedes`. |
 | `from` | number array | Source entry IDs in the same task. |
 | `derived` | omitted or `true` | Generated content that depends on `from`. Requires at least one source. |
@@ -140,8 +141,8 @@ An unknown ID or mismatched `taskKey` returns `{ items: [] }`.
 | --- | --- | --- |
 | `taskKey`, `where` | unrestricted | Check the task when opening an external ID. Filter displayed entries. |
 | `lens`, `kinds` | default traversal | Select a lens or specify an array of tie kinds. |
-| `hops` | 1 | Distance, capped by the lens or `sizes.hops` (2). `0` opens just the entry. |
-| `detail`, `validity` | `'headline'`, `'current'` | Use `'full'` for neighbors. Direct sources of a derived entry can include history. |
+| `hops` | 1 | Distance for normal traversal, capped by the lens or `sizes.hops` (2). `0` opens just the entry. |
+| `detail`, `validity` | `'headline'`, `'current'` | Use `'full'` for neighbors. With positive `hops` and no `kinds`, a derived entry also opens its direct sources, even under `lookup`. These can include history and isolated kinds. `where` still applies. |
 | `charBudget` | `sizes.expand` (`Infinity`) | Same text rules as `recall`. |
 | `chosen`, `via` | `true`, absent | Use `false` for an automatic open. Pass the item's `reach` as `via` for `learning.walked`. |
 

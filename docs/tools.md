@@ -4,8 +4,7 @@
 
 Create tools when a conversation starts. Your application chooses the task, creates the
 model request, dispatches calls and sends back results. The package supplies tool
-definitions and handlers. **Tests use stand-ins. This package hasn't run the tools
-with a live model.**
+definitions and handlers.
 
 ## Read tools
 
@@ -51,9 +50,15 @@ Handle file errors in your application.
 
 Explicit search limits are clamped to 1–50. In tool JSON, `content: null` is a cue
 to open the entry. `meaning` reports similarity when available. With weak evidence
-the model can try another word or say it doesn't know. `before` gives earlier versions
-and reasons. Invalid arguments usually produce JSON with `error` and guidance.
+the model can try another word or say it doesn't know. Invalid arguments usually
+produce JSON with `error` and guidance.
 An inaccessible ID gets the same message as a missing one.
+
+When an item replaced earlier entries, `before` lists visible predecessors, direct
+ones first. Each has `id`, `headline`, `until` (local end date as `YYYY-MM-DD`)
+and optional `reason`. The tool omits `before` when there are none. Even a full
+result omits the predecessor's content and revision from `before`. Use `memory_open`
+with the predecessor's `id` to read them.
 
 `readingTools(memory, settings)` returns the first three tools. `taskKey` is required.
 `prefix` defaults to `'memory'`. `scope` defaults to all scopes. `scopes: true` allows the
@@ -77,7 +82,7 @@ import { openMemory } from 'lyntai'
 import { readingTools, writingTools } from 'lyntai/tools'
 import { matterTool, openMatters } from 'lyntai/matters'
 
-const memory = openMemory(':memory:')
+const memory = openMemory(':memory:', { now: () => new Date(2026, 2, 2, 12) })
 const here = { taskKey: 'home', scope: 'people' }
 const old = await memory.remember({ ...here, content: 'Mei lives in Berlin.' })
 
@@ -103,6 +108,9 @@ const replacement = await call('memory_remember', {
 })
 console.log(replacement.status) // ended
 const updated = await call('memory_lookup', { query: 'Mei lives' })
+const [previous] = updated.items[0].before
+console.log(previous.headline, previous.until) // Mei lives in Berlin. 2026-03-02
+console.log(previous.reason) // She moved in with her sister.
 memory.close()
 ```
 
@@ -145,19 +153,23 @@ import { tellItems } from 'lyntai/telling'
 import { dreamOf } from 'lyntai/dreaming'
 
 const memory = openMemory(':memory:')
-await memory.remember({ taskKey: 'home', scope: 'people', content: 'Mei lives in Berlin.' })
-const { items } = await memory.recall({ taskKey: 'home', query: 'Mei', detail: 'full' })
+const here = { taskKey: 'home', scope: 'people' }
+await memory.remember({ ...here, content: 'Mei lives in Berlin.\nShe works in Potsdam.' })
+await memory.remember({ ...here, content: 'Use local dates.', grade: 'authoritative' })
+const { items } = await memory.recall({ taskKey: 'home', query: 'Mei', lens: 'lookup', detail: 'full' })
 const { text, left } = tellItems(items, {
   characters: 4000, exact: 1000,
   remark: item => dreamOf(item)?.hunch ? 'Unconfirmed guess' : undefined,
 })
+console.log(text)
 memory.close()
 ```
 
-`tellItems(items, options = {})` returns `{ text, left }` synchronously. It puts
-authoritative lines first. Each entry occupies one line so embedded line breaks
-can't create a separate heading. Lines use content, then passage, then headline,
-with available speaker, date, validity, previous version, reason and path.
+`tellItems(items, options = {})` returns `{ text, left }` synchronously. Recall
+places the authoritative date rule last. `tellItems` puts it first, then gives both
+sentences about Mei on one line. Embedded line breaks can't create a separate
+heading. Lines use content, then passage, then headline, with available speaker,
+date, validity, reason and path. Only the first earlier version appears.
 
 `characters` budgets entry lines (default 4,000). Headings and overflow notices
 are extra. `exact` caps the authoritative lines at 1,000 by default. Unused space

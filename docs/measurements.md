@@ -110,36 +110,36 @@ started with half a memory and added five increments. Claude Sonnet 5.5 read
 hits with budgets of 560 tokens initially and 320 per follow-up (up to two). The wander page
 started with lookup's top hit. A blind judge scored the answers.
 
-These are final readings, three per condition. Scores pool the two lenses and give
-**right answers per 1,000 page tokens**. Page tokens are reported per reading.
-Dream input / output covers generation across the replay. Input includes cached
-reads. The initials identify the runs in the source. Compare only within a row.
+Each row compares the same session's originals with a memory that also had dreams.
+Scores combine both lenses over three final readings per condition. A higher score
+means **more right answers per 1,000 page tokens**. Page tokens are per reading.
+Dream input / output covers the whole replay, including cached input.
+Compare within each row. Runs 1 and 2 repeat the same method for that model and effort.
 
-| Generator and run | Right per 1k before → after | Page tokens before → after | Dream tokens in / out |
+| Generator, effort and run | Right per 1k before → after | Page tokens before → after | Dream tokens in / out |
 | --- | ---: | ---: | ---: |
-| Sonnet 5.5 high, X1 | 1.95 → 1.67 | 51,885 → 54,254 | 1,591,027 / 368,619 |
-| Sonnet 5.5 high, X2 | 1.95 → 1.85 | 51,885 → 53,826 | 1,583,757 / 386,153 |
-| Sonnet 5.5 high, full rows SN | 1.95 → 1.64 | 51,885 → 58,513 | 2,463,401 / 407,710 |
-| Sonnet 5.5 high, XT | 1.95 → 1.75 | 51,885 → 54,036 | 1,643,055 / 377,231 |
-| Sonnet 5.5 high, XC | 1.95 → 1.70 | 51,885 → 54,666 | 1,600,172 / 361,329 |
-| Sonnet 5.5 high, XCR | 1.95 → 1.58 | 51,885 → 58,445 | 2,024,199 / 449,825 |
-| Opus 5.5 high, XO1 | 1.88 → 1.79 | 52,401 → 54,837 | 1,494,722 / 286,833 |
-| Opus 5.5 high, XO2 | 1.88 → 1.60 | 52,401 → 59,760 | 1,476,323 / 292,924 |
-| DeepSeek V4.1 Flash max, XD1 | 1.83 → 1.84 | 54,040 → 52,500 | 1,460,354 / 1,791,574 |
-| DeepSeek V4.1 Flash max, XD2 | 1.83 → 1.87 | 54,040 → 52,994 | 1,576,397 / 2,042,226 |
-| DeepSeek V4.1 Flash high, XE1 | 1.87 → 1.84 | 52,139 → 52,735 | 977,201 / 959,839 |
-| DeepSeek V4.1 Flash high, XE2 | 1.87 → 1.95 | 52,139 → 51,332 | 975,815 / 911,294 |
-| DeepSeek V4.1 Flash low, XL1 | 1.86 → 1.77 | 52,399 → 54,490 | 939,268 / 714,313 |
-| DeepSeek V4.1 Flash low, XL2 | 1.86 → 1.87 | 52,399 → 52,318 | 952,429 / 678,447 |
+| Sonnet 5.5 high, soft checks, run 1 | 1.95 → 1.67 | 51,885 → 54,254 | 1,591,027 / 368,619 |
+| Sonnet 5.5 high, soft checks, run 2 | 1.95 → 1.85 | 51,885 → 53,826 | 1,583,757 / 386,153 |
+| Sonnet 5.5 high, supplied full records | 1.95 → 1.64 | 51,885 → 58,513 | 2,463,401 / 407,710 |
+| Sonnet 5.5 high, reviewed hunches only against related new entries | 1.95 → 1.75 | 51,885 → 54,036 | 1,643,055 / 377,231 |
+| Sonnet 5.5 high, combined earlier dreams | 1.95 → 1.70 | 51,885 → 54,666 | 1,600,172 / 361,329 |
+| Sonnet 5.5 high, combined earlier dreams and revisited those related to new entries | 1.95 → 1.58 | 51,885 → 58,445 | 2,024,199 / 449,825 |
+| Opus 5.5 high, run 1 | 1.88 → 1.79 | 52,401 → 54,837 | 1,494,722 / 286,833 |
+| Opus 5.5 high, run 2 | 1.88 → 1.60 | 52,401 → 59,760 | 1,476,323 / 292,924 |
+| DeepSeek V4.1 Flash max, run 1 | 1.83 → 1.84 | 54,040 → 52,500 | 1,460,354 / 1,791,574 |
+| DeepSeek V4.1 Flash max, run 2 | 1.83 → 1.87 | 54,040 → 52,994 | 1,576,397 / 2,042,226 |
+| DeepSeek V4.1 Flash high, run 1 | 1.87 → 1.84 | 52,139 → 52,735 | 977,201 / 959,839 |
+| DeepSeek V4.1 Flash high, run 2 | 1.87 → 1.95 | 52,139 → 51,332 | 975,815 / 911,294 |
+| DeepSeek V4.1 Flash low, run 1 | 1.86 → 1.77 | 52,399 → 54,490 | 939,268 / 714,313 |
+| DeepSeek V4.1 Flash low, run 2 | 1.86 → 1.87 | 52,399 → 52,318 | 952,429 / 678,447 |
 
-X1 and X2 used the same incremental recipe with soft checks. XT limited hunch
-reviews to related new entries. XC consolidated previous dreams. XCR also reopened
-earlier dreams related to new entries. These three variants shared X1's first dream.
+The last three Sonnet variants reused the first dream from Sonnet run 1.
+The variant that revisited earlier dreams excludes a failed first attempt.
+Usage may be slightly undercounted for Opus and the first DeepSeek max run.
 
 Sonnet and Opus finished below their controls. DeepSeek at max and high was close
 to break-even. At low effort the share of answers that were right fell from 93.1%
-to 88.4% and 90.5%. XCR excludes a failed first attempt. Opus and XD1 usage may be
-slightly undercounted. Earlier Astra replays and partial Grok runs lacked a paired
+to 88.4% and 90.5%. Earlier Astra replays and partial Grok runs lacked a paired
 originals reading. They can't establish a gain over originals.
 
 ## Finding evidence for an incident

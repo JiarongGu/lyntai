@@ -12,9 +12,10 @@ All these calls read the same entries. Pick the next call based on what you lear
 | A story name, topic or original entry ID | `retrace(memory, { taskKey, id })` or `retrace(memory, { taskKey, query })` | The story in chronological order, including past versions. |
 | An exact filter | `memory.entries({ taskKey, source })` | Full entries in chronological order, including history. No search. |
 
-Without a lens, `recall` also follows associations up to two steps. It refreshes eligible
-results and links the first five. `lookup` and the initial `wander` search skip this learning.
-Opening a lead you chose with `wander` can refresh it.
+With neither `lens` nor `kind`, `recall` also follows associations up to two steps.
+It refreshes eligible results and links the first five. Supplying `kind` alone selects
+`lookup`. Both `lookup` and the initial `wander` search skip learning. Opening a lead
+you chose with `wander` can refresh it.
 
 ## From a missed ferry to a bank loan
 
@@ -77,7 +78,8 @@ chooses each step. A walk is useful if it suggests a new lead, even when it miss
 
 ## What a search can show
 
-`taskKey` isolates tasks. `scope` narrows the starting search. Following ties can cross
+`taskKey` isolates tasks. If nothing matches, [check the engine and task names](files.md#find-engine-names-and-task-keys).
+`scope` narrows the starting search. Following ties can cross
 scopes within that task. Built-in `lookup` stays in scope. SQLite counts word rarity
 across the file, so another task can affect close rankings.
 
@@ -90,10 +92,17 @@ source material. See [how lookup handles derived entries](dreaming.md#read-the-r
 
 Keep a noisy kind out of normal searches with `apart: { log: true }` at open time.
 Request `kind: 'log'` or use `entries` to read it. The file remembers the setting.
-Use `apart: { log: false }` to include it again. A `kind` query defaults to `lookup`.
+Use `apart: { log: false }` to include it again.
+
+[Authoritative entries](policies.md#choose-a-ranking) can appear in full after the
+ordinary results even without matching the query. Set `reserve: 0` when opening the
+memory to exclude them from recall.
 
 Word search recognizes full-width Latin letters and digits such as ＮＯＶＡ and NOVA.
 It indexes overlapping character pairs for Chinese and other scripts written without spaces.
+A single Chinese character also works. For example, `怯` finds `怯场` even in
+[an extra search wording](writing.md#record-a-conversation). SQLite scans the selected
+texts for a single character, so a pair is cheaper on a large task.
 For synonyms such as “car” and “automobile”, add `foundBy` wordings or [an embedder](policies.md#add-models).
 
 ## Reconstruct a story

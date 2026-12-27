@@ -4,13 +4,15 @@
 
 ## Open a .NET database read-only
 
-Use a **SQLite graph memory from Lyntai for .NET 3.6 or later**. A database from
-3.5.3 or earlier needs an upgrade by a newer .NET library first. Work on a copy
-if you need to preserve the original format.
+Open a **SQLite graph memory from Lyntai for .NET 3.6 or later** directly with
+`mode=ro`. The database file stays unchanged. Any schema upgrade needed for
+reading happens in memory. A database from 3.5.3 or earlier needs an upgrade
+by a newer .NET library first.
 
 Replace `archive #1.db`, `'memory'` and `'me'` with your file, the .NET engine name
 and the original task key. The engine selects a memory inside the file.
-A wrong engine or task can produce an empty page.
+[List the engine names and task keys](files.md#find-engine-names-and-task-keys)
+if you don't know them or the page is unexpectedly empty.
 
 ```js
 import { pathToFileURL } from 'node:url'
@@ -28,14 +30,17 @@ console.log(page.items.map(item => item.content))
 memory.close()
 ```
 
-Use `pathToFileURL` so a literal `#` in the path is escaped. `mode=ro` prevents
-writes to the database, including learning. A `lookup` on an ordinary path alone
-doesn't prevent an upgrade during open.
+`page` can include [authoritative entries](policies.md#choose-a-ranking) even when
+they don't match “Mei”. `all` loads the entire task including history into memory.
 
-- The first read-only open can upgrade an old schema in memory. Later reads see
-  writes by other processes. While the on-disk schema is old, an external change can
-  trigger another copy. A copy of 36,000 rows took about 0.4 seconds. A writable
-  open upgrades the file once and avoids future copies.
+`pathToFileURL` escapes a literal `#` in the path. `mode=ro` also disables learning.
+An ordinary path allows a **writable** open, which can upgrade the file even if
+you only use `lookup`. Back up the file before a writable upgrade if you need the
+old format.
+
+- Later reads see writes by other processes. While the on-disk schema is old,
+  an external change can trigger another in-memory copy. Copying 36,000 rows took
+  about 0.4 seconds.
 - If a different program adds entries after the file was upgraded, the next read-only
   open can report missing index entries. Open a **copy** for writing with this package
   to build the indexes, then reopen that copy read-only.
@@ -49,10 +54,11 @@ doesn't prevent an upgrade during open.
 
 ## Upgrade from 0.1
 
-**Back up the file first.** The first writable open upgrades it in place.
-Version 0.1 can't use the upgraded file. Read-only opening also works before
-conversion. Both paths preserve stored text, attribution, dates, kinds, stories,
-alternate search terms, open matters, isolated kinds and dream results.
+You can [read the file directly](#open-a-net-database-read-only) before conversion.
+**Back up the file before the first writable open.** It upgrades the file in place
+and version 0.1 can't use the upgraded file. Both paths preserve stored text,
+attribution, dates, kinds, stories, alternate search terms, open matters,
+isolated kinds and dream results.
 
 | In 0.1 | In 0.2 |
 | --- | --- |
@@ -65,7 +71,7 @@ alternate search terms, open matters, isolated kinds and dream results.
 | `fades`, `weight` | [`forgetting: paced(powerLaw(), pace)` and a ranking function](policies.md). |
 | `ranking: 'words'`, `'meaning'`, `'model'`, `wanderFrom` | Use functions for ranking, `channels` for search methods and `verify` for a judge. `wander` starts from its own search again. |
 | Dream corrections | Existing corrections remain. New dreams can revise earlier dreams only. |
-| `originals: 'replace'` | Removed. See below. [Folding](dreaming.md#read-the-results) deletes sources irreversibly. |
+| `originals: 'replace'` | Removed. See below. [Folding](dreaming.md#fold-only-if-you-can-lose-the-originals) deletes sources irreversibly. |
 | `scrubOnClose` | Call `await memory.scrub()` explicitly before `close()`. |
 
 When a 0.1 dream replaced entries, surviving originals become current again and the
@@ -95,14 +101,5 @@ The Node API uses functions, options and plain data. These are the remaining dif
 | Ranking points per candidate | Rankings return order. `explain` exposes `places` and `measures` without a comparable final score. |
 | Defer subject labeling after a failed embedding for a joint retry | Annotation runs independently. `reindex` retries vectors only. |
 | Hunch confirmation counts as of a date | `hunches` reports present groups. Inspect `validity` to see when a hunch was rejected. |
+| Earlier dream recipes and selectable parallel copies | Only the seventh recipe ships here. Use [`direction` and `where`](dreaming.md#choose-what-to-read) for separate goals. |
 | Assistant queue, turns, application tools and agent handover | The host supplies the agent. Store a cited answer with `derived: true` and `from` so it depends on its evidence. |
-
-The port uses the seventh dream recipe and its checks. The .NET sample reads 12 records
-within 32,768 **bytes** including instructions and limits a run to 8 calls. Here the
-default is 40 entries, an estimated 32,000 **characters**, and 8 **parts** per night.
-The sample rejects a whole dream after a concurrent change. Here acceptance skips
-affected findings. A link can simply say what the entries share.
-
-Earlier recipes and selectable parallel copies of a dream aren't included.
-Use `direction` and `where` for separate goals. For a walk that starts with lookup's
-top matches, supply a custom ranking on the wander lens.

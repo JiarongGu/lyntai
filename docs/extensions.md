@@ -11,24 +11,29 @@ ask what is due. Only mark an item raised if someone actually mentioned it.
 import { openMemory } from 'lyntai'
 import { openMatters, tellMatters } from 'lyntai/matters'
 
-const memory = openMemory(':memory:')
-const book = openMatters(memory)
+const now = () => new Date(2026, 2, 6, 12)
+const memory = openMemory(':memory:', { now })
+const book = openMatters(memory, { now })
 const taskKey = 'home'
-await book.open(
-  { taskKey, scope: 'people', content: 'Give Lin the book back.' },
-  { from: '2026-03-06' },
-)
+const here = { taskKey, scope: 'people' }
+const bookLoan = await book.open({ ...here, content: 'Give Lin the book back.' })
+await book.open({ ...here, content: 'Call Mei.' }, { from: '2026-03-07' })
 const due = await book.due({ taskKey, quietDays: 3 })
 const opening = tellMatters(due)
-for (const matter of due) {
-  await book.raised(matter)
-  await book.settle(matter, { scope: 'people', content: 'Lin has the book.' })
+
+// Lin asked about the book and confirmed the return.
+const loan = due.find(m => m.id === bookLoan.id)
+if (loan && await book.raised(loan)) {
+  await book.settle(loan, { scope: 'people', content: 'Lin has the book.' })
 }
 const stillOpen = await book.all({ taskKey })
+console.log(stillOpen.map(m => m.content)) // ['Call Mei.']
 memory.close()
 ```
 
-`openMatters(memory, { now? } = {})` uses the system clock by default. Its methods
+`due` skips tomorrow's reminder. `all` includes it. The example passes the same
+clock to both `openMemory` and `openMatters`. Both default to the system clock.
+`openMatters(memory, { now? } = {})` returns a book whose methods
 are asynchronous. Keep the event that caused a matter in a separate entry.
 Pass its ID in the write's `from` array. The event stays true after resolution.
 
@@ -184,5 +189,3 @@ memory.close()
 - `entries` and `ties` don't call a model. `channels: ['words']` avoids query
   embedding. A configured `verify` can still run. `expand(id, { chosen: false })`
   opens an entry without learning.
-- The repository's `test/attached.test.ts` also shows how to replace a classification
-  and retry an unanswered request.
