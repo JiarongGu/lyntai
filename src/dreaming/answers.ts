@@ -2,7 +2,7 @@
 
 import { dayOf, whenOf } from '../entries.ts'
 import type { Ask, MemoryItem } from '../types.ts'
-import type { Finding } from './index.ts'
+import type { Dropped, Finding } from './index.ts'
 import type { Reading } from './reading.ts'
 import { checking, reviewing } from './words.ts'
 
@@ -21,40 +21,61 @@ export function recordsOf({ rows }: Reading): string | undefined {
     : { source: i + 1, known, ...lineOf(item), scope: isMixed ? item.scope : undefined, linked: numbers(linked).length > 0 ? numbers(linked) : undefined })).join('\n')
 }
 
-/** A text without the passages it names in brackets as what bears it out, which a small model does though it is told not to: those are numbers of one night, and by day they would name other entries. */
-const withoutNumbers = (text: string, cited: number[]): string =>
-  text.replace(/\s*[(（](?:(?:records?|passages?|sources?)\s+)?(\d+(?:\s*[,，、]\s*\d+)*)[)）]/gi, (all, numbers: string) => (numbers.split(/\D+/).every((n) => cited.includes(Number(n))) ? '' : all))
+/** A whole number as a model writes one, be it as a text; NaN for anything else, `true` and `[1]` among it, which JavaScript would make a number of. */
+const numberIn = (said: unknown): number => (typeof said === 'number' || (typeof said === 'string' && /^\s*\d+\s*$/.test(said)) ? Number(said) : NaN)
 
-/** The findings a model answers with, each resting on entries that were read. */
-export async function proposedBy(ask: Ask, prompt: Parameters<Ask>[0], { rows }: Reading, isFold: boolean): Promise<Finding[]> {
-  const changes = await listFrom(ask, prompt, 'changes')
-  const texts = new Set(rows.map((r) => r.item.content)), found: Finding[] = []
-  for (const change of changes.filter((c): c is Raw => c !== null && typeof c === 'object')) {
-    const { kind, evidence, revises, promote } = change, numbers = Array.isArray(evidence) ? evidence.map((e) => Number((e as Raw | null)?.source ?? e)) : []
-    const [text, reason] = [change.text, change.reason].map((said) => (typeof said === 'string' ? withoutNumbers(said, numbers).trim() : '')) as [string, string]
-    const cited = [...new Set(numbers.map((n) => rows[n - 1]))]
-    if (!text || texts.has(text) || cited.includes(undefined)) continue
-    const sources = cited as Reading['rows'], parents = sources.filter((r) => r.originals), from = [...new Set(sources.flatMap((r) => r.originals ?? [r.item.id]))]
-    if (new Set(sources.map((r) => r.item.content)).size < 2) continue
-    if (kind === 'link') {
-      if (isFold || sources.length !== 2 || parents.length > 0) continue
-      found.push({ what: 'link', text, from })
-    } else if (kind === 'rule' || kind === 'topic' || kind === 'merge') {
-      // a merge says once what was said twice, so it is made of what people said; and what must not be forgotten is not folded away
-      if ((kind === 'merge' && parents.length > 0) || ((kind === 'merge' || isFold) && rows.some((r) => (sources.includes(r) || from.includes(r.item.id)) && r.item.grade === 'authoritative'))) continue
-      const revised = revises === undefined || revises === null ? undefined : parents.find((r) => r === rows[Number(revises) - 1])
-      if (revises !== undefined && revises !== null && !revised) continue
-      const builtOn = parents.filter((r) => r !== revised).map((r) => r.item.id)
-      found.push({
-        what: 'entry', form: kind, text, from, ...(reason ? { reason } : {}), ...(kind === 'rule' && promote === true ? { general: true } : {}),
-        ...(builtOn.length > 0 ? { builtOn } : {}), ...(revised ? { revises: revised.item.id } : {}),
-      })
-    }
+/** What names a passage, in the languages that models were seen to do it in. */
+const naming = /\b(?:records?|passages?|sources?)\b|记录|来源|出处/i
+const reference = /\s*[(（]\s*(?:(?:records?|passages?|sources?)\b|记录|来源|出处)\s*[:：]?\s*(\d+(?:\s*(?:[,，、和]|and)\s*\d+)*)\s*[)）]/gi
+/**
+ * A text without the passages of that night which it names in brackets, as "(record 3)": by day the number would be that of another entry. Only what can be nothing else is taken out. A number that
+ * stands there alone may be a hall or a count, and where the people themselves speak of a record or a source it may be theirs: it stays, for what is lost here nobody could find again.
+ */
+const withoutNumbers = (text: string, cited: number[], sources: Reading['rows']): string =>
+  (sources.some((r) => naming.test(r.item.content!)) ? text : text.replace(reference, (all, numbers: string) => (numbers.split(/\D+/).every((n) => cited.includes(Number(n))) ? '' : all)))
+
+/** Whether two findings say one thing. The words of an entry are the entry, while what is said of a tie can be said of another as well. */
+export const isSame = (a: Finding, b: Finding): boolean =>
+  a.what === b.what && 'text' in a && 'text' in b && a.text === b.text && (a.what === 'entry' || a.from.every((id) => b.from.includes(id)))
+
+/** What becomes of one proposal: a finding that rests on entries that were read, or why it is none. */
+function findingOf(change: unknown, rows: Reading['rows'], isFold: boolean): Finding | Dropped['why'] {
+  if (change === null || typeof change !== 'object') return 'form'
+  const { kind, evidence, revises, promote } = change as Raw, numbers = Array.isArray(evidence) ? evidence.map((e) => numberIn(e !== null && typeof e === 'object' ? (e as Raw).source : e)) : [NaN]
+  const cited = [...new Set(numbers.map((n) => rows[n - 1]))]
+  if ((kind !== 'link' && kind !== 'rule' && kind !== 'topic' && kind !== 'merge') || cited.includes(undefined)) return 'form'
+  const sources = cited as Reading['rows'], parents = sources.filter((r) => r.originals), from = [...new Set(sources.flatMap((r) => r.originals ?? [r.item.id]))]
+  const [text, reason] = [(change as Raw).text, (change as Raw).reason].map((said) => (typeof said === 'string' ? withoutNumbers(said, numbers, sources).trim() : '')) as [string, string]
+  if (!text) return 'form'
+  if (new Set(sources.map((r) => r.item.content)).size < 2) return 'evidence'
+  if (kind === 'link') return isFold || sources.length !== 2 || parents.length > 0 ? 'evidence' : { what: 'link', text, from }
+  // a merge says once what was said twice, so it is made of what people said; and what must not be forgotten is not folded away
+  if ((kind === 'merge' && parents.length > 0) || ((kind === 'merge' || isFold) && rows.some((r) => (sources.includes(r) || from.includes(r.item.id)) && r.item.grade === 'authoritative'))) return 'evidence'
+  const revised = revises === undefined || revises === null ? undefined : parents.find((r) => r === rows[numberIn(revises) - 1])
+  if (revises !== undefined && revises !== null && !revised) return 'evidence'
+  const builtOn = parents.filter((r) => r !== revised).map((r) => r.item.id)
+  return {
+    what: 'entry', form: kind, text, from, ...(reason ? { reason } : {}), ...(kind === 'rule' && promote === true ? { general: true } : {}),
+    ...(builtOn.length > 0 ? { builtOn } : {}), ...(revised ? { revises: revised.item.id } : {}),
   }
-  // of two that revise one the first stands, and nothing is built on what is revised
-  const revised = found.map((f) => (f.what === 'entry' ? f.revises : undefined))
-  return found.filter((f, i) => found.findIndex((o) => 'text' in o && 'text' in f && o.text === f.text) === i
-    && (f.what !== 'entry' || ((f.revises === undefined || revised.indexOf(f.revises) === i) && !f.builtOn?.some((id) => revised.includes(id)))))
+}
+
+/** What a model proposes: the findings, and what is none, each with the reason. `before` holds the texts that dreams told, which are not told again. */
+export async function proposedBy(ask: Ask, prompt: Parameters<Ask>[0], { rows }: Reading, isFold: boolean, before: Set<string>): Promise<{ found: Finding[]; dropped: Dropped[] }> {
+  const told = new Set([...before, ...rows.map((r) => r.item.content!)])
+  return listFrom(ask, prompt, 'changes', (changes) => {
+    const all = changes.map((proposal) => ({ proposal, is: findingOf(proposal, rows, isFold) })), revised = all.map(({ is }) => (typeof is === 'object' && is.what === 'entry' ? is.revises : undefined)), found: Finding[] = [], dropped: Dropped[] = []
+    for (const [i, { proposal, is }] of all.entries()) {
+      // of two that revise one the first stands, and nothing is built on what is revised
+      const why = typeof is === 'string' ? is : (is.what === 'entry' && told.has(is.text)) || found.some((f) => isSame(f, is)) ? 'there'
+        : is.what === 'entry' && ((is.revises !== undefined && revised.indexOf(is.revises) !== i) || is.builtOn?.some((id) => revised.includes(id))) ? 'evidence' : undefined
+      if (why) dropped.push({ proposal, why })
+      else found.push(is as Finding)
+    }
+    // what was read counts as read once this is accepted, so an answer of which nothing can be used is no answer
+    if (found.length === 0 && dropped.some((d) => d.why === 'form')) throw new Error(`the model answered with 'changes', and none of them in the form that was asked for: ${JSON.stringify(changes).slice(0, 200)}`)
+    return { found, dropped }
+  })
 }
 
 /** A text by its sentences. One that goes on in a small letter has not ended, as after "6 a.m.", nor has one whose quotation closes there: a model counts it as one, and a check that counts otherwise is lost. */
@@ -62,8 +83,8 @@ const statementsOf = (text: string): string[] => text.split(/(?<=[.!?])\s+(?![\s
 
 /**
  * Has each finding judged against the words it came from. What contradicts them, or says of one thing what they say of another, is left out, and so is what nobody judged. What says more
- * than they do is a hunch. A link may be no more than an association: it is judged along with others where there is room, and stays unless it is refused. An entry whose answer cannot be
- * read is asked about a second time.
+ * than they do is a hunch. A link may be no more than an association: it is judged along with others where there is room, and stays unless it is refused. An entry that comes back without a
+ * judgement is asked about a second time, and either request is made once more where no JSON can be read from the answer: that is four at the most.
  */
 export async function checked(ask: Ask, how: 'soft' | 'strict', findings: Finding[], { rows }: Reading, { characters, isFold }: { characters: number; isFold: boolean }): Promise<Finding[]> {
   const items = new Map(rows.map((r) => [r.item.id, r.item])), told = findings.map((finding) => {
@@ -91,7 +112,7 @@ export async function checked(ask: Ask, how: 'soft' | 'strict', findings: Findin
     for (let left = batch, isAgain = false; left.length > 0; isAgain = true) {
       const asked = left, checks = await listFrom(ask, { system: checking[how](isFold), user: `[${asked.map(({ line }, i) => JSON.stringify({ id: i + 1, ...line })).join(',\n')}]` }, 'checks')
       for (const [i, row] of asked.entries()) {
-        const own = checks.filter((c): c is Raw => c !== null && typeof c === 'object' && Number((c as Raw).id) === i + 1)
+        const own = checks.filter((c): c is Raw => c !== null && typeof c === 'object' && numberIn((c as Raw).id) === i + 1)
         if (own.length === 1 && isAnswer(row, own[0]!)) verdicts.set(row.finding, own[0]!)
       }
       left = isAgain ? [] : asked.filter(({ finding }) => finding.what === 'entry' && !verdicts.has(finding))
@@ -111,22 +132,25 @@ export async function reviewed(ask: Ask, { rows, read }: Reading, found: Finding
   const fresh = rows.filter((r) => !r.originals && read.includes(r.item.id)).map((r) => r.item)
   if (hunches.length === 0 || fresh.length === 0) return []
   const user = JSON.stringify({ targets: hunches.map((h) => ({ text: h.content, reason: h.metadata!['dream.reason'] ?? '', intuitionAt: dayOf(h.written) })), sources: fresh.map((item) => ({ original: true, ...lineOf(item) })) })
-  const verdicts = new Map<number, Finding>()
-  for (const review of await listFrom(ask, { system: reviewing, user }, 'reviews') as (Raw | null)[]) {
-    const { target, source, outcome } = review ?? {}, hunch = hunches[Number(target) - 1], original = fresh[Number(source) - 1]
-    if (hunch && original && !verdicts.has(hunch.id) && (outcome === 'confirmed' || outcome === 'corrected')) verdicts.set(hunch.id, { what: 'verdict', of: hunch.id, outcome, from: [original.id] })
-  }
-  return [...verdicts.values()]
+  return listFrom(ask, { system: reviewing, user }, 'reviews', (reviews) => {
+    const all = reviews.map((review) => { const { target, source, outcome } = (review ?? {}) as Raw; return { hunch: hunches[numberIn(target) - 1], original: fresh[numberIn(source) - 1], outcome } }), verdicts = new Map<number, Finding>()
+    if (all.length > 0 && !all.some((r) => r.hunch && r.original)) throw new Error(`the model answered with 'reviews', and none of them in the form that was asked for: ${JSON.stringify(reviews).slice(0, 200)}`)
+    for (const { hunch, original, outcome } of all) if (hunch && original && !verdicts.has(hunch.id) && (outcome === 'confirmed' || outcome === 'corrected')) verdicts.set(hunch.id, { what: 'verdict', of: hunch.id, outcome, from: [original.id] })
+    return [...verdicts.values()]
+  })
 }
 
-/** The list a model was asked for, by its name. One bracket amiss and nothing of an answer can be read, and the next one is sound as a rule: so it is asked a second time, and no more. */
-async function listFrom(ask: Ask, prompt: Parameters<Ask>[0], name: string): Promise<unknown[]> {
+/**
+ * What is made of the list a model was asked for, by its name. One bracket amiss and nothing of an answer can be read, and the next one is sound as a rule: so it is asked a second time, and no
+ * more. `read` throws as well where nothing in the list can be used.
+ */
+async function listFrom<T = unknown[]>(ask: Ask, prompt: Parameters<Ask>[0], name: string, read: (list: unknown[]) => T = (list) => list as T): Promise<T> {
   for (let isAgain = false; ; isAgain = true) {
     const reply = await ask(prompt)
     try {
       const list = objectIn(reply, name)[name]
-      if (Array.isArray(list)) return list
-      throw new Error(`the model answered with '${name}' that is no list: ${reply.slice(0, 80)}`)
+      if (!Array.isArray(list)) throw new Error(`the model answered with '${name}' that is no list: ${reply.slice(0, 80)}`)
+      return read(list)
     } catch (error) {
       if (isAgain) throw error
     }

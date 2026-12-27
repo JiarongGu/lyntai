@@ -100,7 +100,8 @@ this request only. `known: true` marks an original that an earlier night read.
 Return an object with a `changes` array. Give each change a `kind` (`'topic'`,
 `'rule'`, `'merge'` or `'link'`), new `text` and `evidence` citing at least two
 **distinct source texts**. The prompt asks for
-`evidence: [{ source: 1 }, { source: 3 }]`. The parser also accepts `[1, 3]`.
+`evidence: [{ source: 1 }, { source: 3 }]`. The parser also accepts `[1, 3]` and
+numbers written as strings. Anything else, such as `{ id: 1 }` or `true`, is no citation.
 A link needs exactly two originals. A merge also requires originals and excludes
 authoritative entries. To revise an earlier dream, cite it and set `revises` to its
 passage number. Include `reason` only when the sources give one.
@@ -108,6 +109,11 @@ passage number. Include `reason` only when the sources give one.
 The built-in prompt asks for whole sentences in the language of the cited records. It
 forbids passage numbers in `text` and remarks on what the records leave out. The model
 sees a small part of the memory, so “no repayment is recorded” can be wrong by daylight.
+
+A small model can still write passage numbers. The library removes a bracketed reference
+such as `(record 3)` or `（记录3）` if the finding cites that passage and no cited record
+uses the word itself. **A bare `(3)` stays**, since it can be a room or a count. If your model
+writes bare numbers, use a larger one or strip them in your `ask` function.
 
 ### Check each proposal
 
@@ -137,7 +143,8 @@ this row has no third source. For one unsupported statement, `[[]]` marks a
 **An entry without a usable check gets a second request** that holds only such rows,
 numbered from 1 again. This covers a missing or repeated `id`, a wrong statement count,
 a source number outside the row and missing flags. The library refuses the entry if the
-second check is unusable too.
+second check is unusable too. Each of the two requests is also sent once more if its reply
+holds no readable JSON, so one batch of rows takes **at most four check calls**.
 
 **Links can pass without a check.** A batch of links alone skips checking. Otherwise
 links use spare room in the last check call. Only a unique matching check with a true
@@ -200,19 +207,32 @@ It returns `{ id, entries, left }`. `night` adds the draft as `batch.dream`.
 
 | Where to look | What happened |
 | --- | --- |
-| Neither `draft.found` nor `draft.refused` | The proposal may have been filtered before checking. Look for repeated text, invalid citations or fewer than two distinct source texts. The filter also drops an entry if a current dream of this direction, other than a hunch, already rests on all the originals it cites. A revision or a fold passes. |
+| `draft.dropped` | Set aside before the check. Each item is `{ proposal, why }` with the model's own object. `why` is `'form'`, `'evidence'` or `'there'`, as listed below. |
 | `draft.refused` | Look for a contradiction, misattribution or wrong speaker. For an entry, check for two unusable checks in a row or an incomplete `kept`. |
 | `draft.found` | These findings passed. Check `hunch` and your own filter. Only entry findings produce new entry IDs. |
 | `accepted.left` | Evidence changed before acceptance, a link already existed or folding would remove protected content. |
+
+Together these lists hold every proposal of the reply. `night` accepts a batch even if it
+dropped some, so read `batch.dream.dropped` to see what a night left out.
+
+| `why` | Meaning |
+| --- | --- |
+| `'form'` | No known `kind`, no `text`, or a citation that names no passage of the request. |
+| `'evidence'` | Fewer than two distinct source texts, a link that doesn't join two originals, a merge of dreams, an authoritative source in a merge or fold, or a `revises` that isn't allowed. In [the last round of our trials](measurements.md#what-repetition-is-left) every dropped proposal cited just one message. |
+| `'there'` | The exact text is already an entry of the request or a dream of this direction, or you marked that wording wrong. For a link, the same text between the same two entries. |
+
+**A later dream can repeat an earlier one in other words.** The library can't tell a repeat from
+a new finding in the same entries, so it keeps both. Remove repeats from `found` before
+`accept` if they bother you, or `judge` an entry later.
 
 `refused` contains findings without rejection codes. A finding's `reason` belongs to
 the proposal. To diagnose a refusal, compare the request row and reply in your
 `checkedBy` adapter, especially the statement count and source numbers.
 
-If a reply lacks the required JSON object or the named field isn't an array, the library
-sends the same request once more. `dream` rejects if the second reply can't be read
-either. A failed model call rejects at once. A rejected `dream` leaves the reading
-position unchanged, so run `night` again.
+The library sends the same request once more if a reply lacks the required JSON object, if
+the named field isn't an array, or if **nothing in it is usable and some of it has the wrong
+form**. `dream` rejects if the second reply is no better. A failed model call rejects
+at once. A rejected `dream` leaves the reading position unchanged, so run `night` again.
 
 ### Inspect a finding
 

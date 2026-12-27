@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Changes, Memory } from '../memory.ts'
 import type { Ask, MemoryItem, Where } from '../types.ts'
-import { checked, proposedBy, recordsOf, reviewed } from './answers.ts'
+import { checked, isSame, proposedBy, recordsOf, reviewed } from './answers.ts'
 import { nextReading, type Book } from './reading.ts'
 import { folding, proposing } from './words.ts'
 
@@ -73,6 +73,17 @@ export type Finding =
   /** New evidence confirms or corrects an earlier hunch. You can add a reason for a correction. */
   | { what: 'verdict'; of: number; outcome: 'confirmed' | 'corrected'; from: number[]; reason?: string }
 
+/** A proposal that became no finding, as the model wrote it. It was not checked. */
+export interface Dropped {
+  proposal: unknown
+  /**
+   * `'form'` lacks a known kind, a text or a citation of a passage that was shown. `'evidence'` breaks the rules
+   * for its kind, for example by citing one source. `'there'` repeats the exact text of an entry or of an earlier
+   * dream of this direction.
+   */
+  why: 'form' | 'evidence' | 'there'
+}
+
 /** Reviewable batch. The reading position changes only when you accept it. */
 export interface Dream {
   key: string
@@ -82,6 +93,8 @@ export interface Dream {
   found: Finding[]
   /** Findings rejected by the check. Only findings in `found` are applied. */
   refused: Finding[]
+  /** Proposals set aside before the check. With `found` and `refused` this accounts for all that the model proposed. */
+  dropped: Dropped[]
   /** IDs read for the first time or reconsidered. An empty array ends a night. */
   read: number[]
   /** Stale dream entries whose sources were revisited. */
@@ -186,13 +199,13 @@ export function dreaming(memory: Memory, settings: DreamSettings) {
     if (!(entries >= 2)) throw new RangeError('a dream reads two entries at least')
     const book = await bookOf(taskKey, direction), reading = await nextReading(memory, { taskKey, scope, where, entries, characters, newest: end === 'newest' || (end === 'both' && book.turns % 2 === 0) }, book)
     const user = recordsOf(reading), system = `${wording}${fold ? folding : ''}${wants?.trim() ? `\n\nWhat this dream is for, and what to leave out:\n${wants.trim()}` : ''}`
-    // what is told still is not said again, nor what was found wrong; and other words for it are no more, where a dream that holds was made of all that it cites
-    const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content)), sure = book.dreams.filter((d) => !d.metadata?.['dream.hunch'])
-    const isTold = (f: Finding) => f.what === 'entry' && !fold && f.revises === undefined && sure.some((d) => f.from.every((id) => d.from!.includes(id)))
-    const proposed = user === undefined ? [] : (await proposedBy(ask, { system, user }, reading, fold)).filter((f) => f.what === 'verdict' || (!before.has(f.text) && !isTold(f)))
-    const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed, refused = proposed.filter((p) => !found.some((f) => 'text' in f && 'text' in p && f.text === p.text))
+    // what is told still is not said again in the same words, nor what was found wrong. In other words it may be: whether two say the same is not to be seen by what they rest on, and what is seen in it
+    // only now would be lost with it
+    const before = new Set(book.all.filter((e) => !e.changed || e.validity?.endedReason !== undefined).map((e) => e.content!))
+    const { found: proposed, dropped } = user === undefined ? { found: [], dropped: [] } : await proposedBy(ask, { system, user }, reading, fold, before)
+    const found = check ? await checked(checkedBy!, check, proposed, reading, { characters, isFold: fold }) : proposed, refused = proposed.filter((p) => !found.some((f) => isSame(f, p)))
     if (check && !fold) found.push(...await reviewed(checkedBy!, reading, found))
-    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, refused, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
+    return { key: randomUUID(), taskKey, direction, ...(fold ? { fold: true as const } : {}), found, refused, dropped, read: reading.read, anew: reading.anew, seen: Object.fromEntries(reading.rows.map(({ item }) => [item.id, item.revision])), unread: reading.unread }
   }
 
   /**

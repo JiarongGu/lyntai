@@ -148,14 +148,54 @@ test('an answer that cannot be read, or that answers something else, is asked fo
   }
 })
 
-test('the numbers of one night are in no text that is read by day', async (t) => {
-  const memory = memoryOf(t), { ask } = model(() => [
-    { kind: 'topic', text: 'Mei cannot sleep (1). She drank tea (record 2), at ten (10). 小梅喝了茶（1、2）。', reason: 'she lies awake (passages 1, 2)', evidence: cite(1, 2) }, { kind: 'link', text: 'Both are about travel (1, 3), and cost 40 (4).', evidence: [1, 3] },
-  ])
-  await fill(memory)
-  assert.deepEqual((await dreaming(memory, { ask }).dream({ taskKey: 'me' })).found.map((f) => 'text' in f && [f.text, f.what === 'entry' && f.reason]), [
-    ['Mei cannot sleep. She drank tea, at ten (10). 小梅喝了茶。', 'she lies awake'], ['Both are about travel, and cost 40 (4).', false],
-  ], 'and one that is no passage of its own stays')
+test('a proposal that is not in the form that was asked for is asked for once more where nothing else came, and is never taken for one that is', async (t) => {
+  for (const [contents, text, other] of [[said, 'Tea keeps Mei awake.', 'The ferry suits Otto.'], [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船比坐飞机便宜。', '小鹿想坐窗边。'], '喝茶让小梅睡不着。', '小鹿想坐船。']] as const) {
+    const good = { kind: 'topic', text, evidence: cite(1, 2) }, night = async (...replies: unknown[][]) => {
+      const memory = memoryOf(t), { ask, calls } = model(() => replies[Math.min(calls.filter((c) => c.what === 'dream').length, replies.length) - 1] as object[]), dreams = dreaming(memory, { ask }), all = await fill(memory, [...contents])
+      const seen: { found: unknown[]; dropped: unknown[]; read: number[] }[] = [], failed = await (async () => { for await (const { dream } of dreams.night({ taskKey: 'me' })) seen.push({ found: dream.found.map((f) => 'text' in f && [f.text, f.from.map((id) => all.indexOf(id) + 1)]), dropped: dream.dropped, read: dream.read }) })().catch(String)
+      return { seen, failed, asked: calls.filter((c) => c.what === 'dream').length, unread: (await dreaming(memory, { ask: model(() => []).ask }).dream({ taskKey: 'me' })).read.length }
+    }
+    // `true` and `[1]` are no passage, though a number can be made of either
+    for (const bad of [null, 'a dream', { ...good, evidence: [{ id: 1 }, { id: 2 }] }, { ...good, evidence: [true, 2] }, { ...good, evidence: [[1], 2] }, { ...good, evidence: cite(1, 9) }, { ...good, evidence: undefined }, { ...good, kind: 'poem' }, { ...good, text: ' ' }]) {
+      const mended = await night([bad], [good]), broken = await night([bad], [bad])
+      assert.deepEqual([mended.asked, mended.seen.map((s) => [s.found, s.dropped]), mended.unread], [2, [[[[text, [1, 2]]], []]], 0], JSON.stringify(bad))
+      assert.deepEqual([broken.asked, broken.seen, broken.unread], [2, [], 4], 'and what was read for nothing is read again')
+      assert.match(String(broken.failed), /'changes'.*none of them in the form/)
+    }
+    // beside one that can be read it is told of, and so is all else that is no finding
+    const mixed = await night([good, null, { ...good, text: other, evidence: cite(3) }, good, { ...good, text: contents[0] }, { ...good, text: other, evidence: ['3', { source: '4' }] }])
+    assert.deepEqual([mixed.asked, mixed.seen.map((s) => [s.found, s.dropped])], [1, [[[[text, [1, 2]], [other, [3, 4]]], [{ proposal: null, why: 'form' }, { proposal: { ...good, text: other, evidence: cite(3) }, why: 'evidence' }, { proposal: good, why: 'there' }, { proposal: { ...good, text: contents[0] }, why: 'there' }]]]])
+    assert.deepEqual([(await night([])).asked, (await night([{ ...good, evidence: cite(1) }])).asked], [1, 1], 'nothing to say, or too little to go by, is an answer')
+  }
+})
+
+test('a check is asked for twice at the most, and each of the two once more where it cannot be read', async (t) => {
+  for (const [contents, text] of [[said, 'Tea keeps Mei awake.'], [['小梅坐飞机前睡不着。', '小梅晚上喝了茶。'], '喝茶让小梅睡不着。']] as const) {
+    const memory = memoryOf(t), { ask, calls } = model(() => [{ kind: 'topic', text, evidence: cite(1, 2) }]), slips = ['{', '{"checks":[]}', '{']
+    await fill(memory, [...contents])
+    const dream = await dreaming(memory, { ask, checkedBy: async (prompt) => { const sound = await ask(prompt); return slips.shift() ?? sound } }).dream({ taskKey: 'me' })
+    assert.deepEqual([dream.found.map((f) => 'text' in f && f.text), calls.filter((c) => c.what === 'check').length], [[text], 4])
+  }
+})
+
+test('only what can be nothing but a passage of that night is taken out of a text, and a number that anybody said stays', async (t) => {
+  const texts = async (contents: string[], text: string, reason?: string, more: object = {}) => {
+    const memory = memoryOf(t), { ask } = model(() => [{ kind: 'topic', text, reason, evidence: cite(1, 2) }]), dreams = dreaming(memory, { ask })
+    await fill(memory, contents)
+    const dream = await dreams.dream({ taskKey: 'me', ...more }), { entries } = await dreams.accept(dream), [f] = dream.found
+    assert.equal((await memory.entries({ taskKey: 'me', ids: entries }))[0]?.content, f && 'text' in f && f.text)
+    return f?.what === 'entry' ? [f.text, f.reason] : undefined
+  }
+  assert.deepEqual(await texts(said, 'Mei cannot sleep (record 1). She drank tea (passages 1, 2), at ten (record 10).', 'she lies awake (sources 1 and 2)'), ['Mei cannot sleep. She drank tea, at ten (record 10).', 'she lies awake'], 'and one that it does not cite stays')
+  assert.deepEqual(await texts(['小梅睡不着。', '小梅喝了茶。'], '小梅睡不着（记录1）。她喝了茶（来源：1、2）。', '她说过（记录 2）'), ['小梅睡不着。她喝了茶。', '她说过'])
+  for (const more of [{}, { fold: true }]) {
+    for (const [contents, text, reason] of [
+      [['周一在明月馆（2）号厅聚餐。', '周二也在明月馆（2）号厅聚餐。'], '两次聚餐都在明月馆（2）号厅。', '已订（2）号厅'], [['Dinner is in hall (2) on Monday.', 'On Tuesday it is in hall (2) as well.'], 'Both dinners are in hall (2).', 'hall (2) is booked'],
+      // nothing tells whether these two are a count or a passage, and in the others the people themselves speak of a record and a source
+      [['Mei and Otto came.', 'Lin stayed away.'], 'The guests came (2), and Lin did not (1).', undefined], [['小梅和小鹿来了。', '小林没来。'], '客人到了（2），小林没来（1）。', undefined],
+      [['She played a record.', 'It was the second one.'], 'She played the second one (record 2).', undefined], [['会议记录有两份。', '第二份缺页。'], '缺页的是第二份（记录2）。', undefined],
+    ] as const) assert.deepEqual(await texts([...contents], text, reason, more), [text, reason])
+  }
 })
 
 test('a text is checked by its sentences, as whoever reads it would count them', async (t) => {
@@ -166,22 +206,35 @@ test('a text is checked by its sentences, as whoever reads it would count them',
   assert.deepEqual(counted, Object.values(texts))
 })
 
-test('what was read on an earlier night is marked so, and other words for what a dream holds already are not told beside it', async (t) => {
-  for (const [contents, first, later, again, more] of [[said, 'Tea keeps Mei awake.', 'Mei drank tea before a flight again, and cannot sleep.', 'Mei lies awake after tea.', 'It was the tea both times.'], [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船便宜。'], '喝茶让小梅睡不着。', '小梅坐飞机前又喝了茶，还是睡不着。', '小梅喝了茶就睡不着。', '两回都是因为喝茶。']] as const) {
-    const memory = memoryOf(t), shown: (Row & { known?: true })[][] = [], { ask } = model((rows) => {
+test('what was read on an earlier night is marked so, and what is seen in it only then is kept beside what was seen before', async (t) => {
+  for (const [contents, first, later, more] of [
+    [['Dinner on Monday is at the Moon, and all bring a cup.', 'Dinner on Tuesday is at the Moon too, and bring a cup again.'], 'Both dinners are at the Moon.', 'The Moon takes bookings for Wednesday.', 'Whoever comes to dinner brings a cup.'],
+    [['周一在明月馆聚餐，全员自带茶杯。', '周二也在明月馆聚餐，仍需自带茶杯。'], '两次聚餐都在明月馆。', '周三明月馆可以续订。', '来聚餐都要自带茶杯。'],
+  ] as const) {
+    const memory = memoryOf(t), shown: (Row & { known?: true })[][] = [], { ask, calls } = model((rows) => {
       shown.push(rows)
-      const of = (text: string) => rows.find((r) => r.text === text)!.source
-      return shown.length === 1 ? [{ kind: 'topic', text: first, evidence: cite(1, 2) }] : [{ kind: 'rule', text: again, evidence: cite(of(contents[0]), of(contents[1])) }, { kind: 'topic', text: more, evidence: cite(of(contents[0]), of(contents[1]), of(later)) }]
+      const old = cite(...contents.map((text) => rows.find((r) => r.text === text)!.source)), told = { kind: 'topic', text: first, evidence: old }
+      return shown.length === 1 ? [told] : [told, { kind: 'rule', text: more, evidence: old }]
     }), dreams = dreaming(memory, { ask })
     await fill(memory, [...contents])
     const { entries: [made] } = await dreams.accept(await dreams.dream({ taskKey: 'me' }))
     await fill(memory, [later])
-    const next = await dreams.dream({ taskKey: 'me' })
-    assert.deepEqual([shown[0]!.some((r) => r.known), shown[1]!.filter((r) => !r.dream).map((r) => [r.text === later, r.known === true])], [false, shown[1]!.filter((r) => !r.dream).map((r) => (r.text === later ? [true, false] : [false, true]))])
-    assert.deepEqual([next.found.map((f) => 'text' in f && f.text), next.refused], [[more], []])
-    // once that one is found wrong, there is room for another
-    await dreams.judge(made!, { taskKey: 'me', outcome: 'wrong' })
-    assert.deepEqual((await dreams.dream({ taskKey: 'me' })).found.map((f) => 'text' in f && f.text), [again, more])
+    const next = await dreams.dream({ taskKey: 'me' }), { entries } = await dreams.accept(next)
+    assert.deepEqual(shown.map((rows) => rows.filter((r) => !r.dream).map((r) => [r.text, r.known === true])), [contents.map((text) => [text, false]), [...contents.map((text) => [text, true]), [later, false]]])
+    // the same entries bear it out, and it goes to be checked as any other does; what stands in the same words is not told twice, and that is said
+    assert.deepEqual([next.found.map((f) => f.what === 'entry' && [f.form, f.text]), next.refused, next.dropped.map((d) => [(d.proposal as { text: string }).text, d.why])], [[['rule', more]], [], [[first, 'there']]])
+    assert.deepEqual(JSON.parse(calls.findLast((c) => c.what === 'check')!.user).map((row: { statements: string[] }) => row.statements), [[more]])
+    assert.deepEqual((await memory.entries({ taskKey: 'me', kind: 'dream', validity: 'current' })).map((i) => [i.id, i.content]), [[made, first], [entries[0], more]])
+  }
+})
+
+test('what is said of one tie can be said of another, and each is its own', async (t) => {
+  for (const [contents, text, topic] of [[said, 'Both are about travel.', 'Mei flies, and wants to sleep.'], [['小梅坐飞机前睡不着。', '小梅晚上十点喝了茶。', '坐船比坐飞机便宜。', '小鹿想坐窗边。'], '都跟出门有关。', '小梅要坐飞机，想睡好。']] as const) {
+    const memory = memoryOf(t), link = (...sources: number[]) => ({ kind: 'link', text, evidence: cite(...sources) }), { ask } = model(() => [{ kind: 'topic', text: topic, evidence: cite(1, 2) }, link(1, 3), link(3, 4), link(4, 3), link(1, 4)], { check: (row) => (row.link && row.sources[0]!.text === contents[0] && row.sources[1]!.text === contents[3] ? { misattributed: true } : {}) })
+    const dreams = dreaming(memory, { ask }), all = await fill(memory, [...contents]), dream = await dreams.dream({ taskKey: 'me' }), of = (some: { from: number[] }[]) => some.map((f) => f.from.map((id) => all.indexOf(id) + 1))
+    assert.deepEqual([of(dream.found), of(dream.refused), dream.dropped.map((d) => [d.proposal, d.why])], [[[1, 2], [1, 3], [3, 4]], [[1, 4]], [[link(4, 3), 'there']]])
+    assert.equal((await dreams.accept(dream)).left.length, 0)
+    assert.equal((await memory.ties(all, ['reminds-of'])).length, 4)
   }
 })
 
