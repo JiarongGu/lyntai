@@ -355,7 +355,12 @@ Several processes can share it. A write waits up to five seconds for another's a
 Everything is in the one SQLite file. To back it up or move it, `close()` and copy it; while it is open the newest writes are in
 the `-wal` file beside it and a copy would lack them, so use `backup` of `node:sqlite` instead.
 
-A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused: name its `engine`. The experiences
+**Who only reads** opens it as `openMemory('file:memory.db?mode=ro')`. Then nothing is written to it, not even that something was found, and what would change
+it is refused. A file that an earlier version of this package wrote, or Lyntai for .NET, tells there what it tells once it was opened for writing: what it lacks is
+made up in memory, for ten thousand entries in some milliseconds, or in about a second where the .NET library was the last to write to it. SQLite makes two files beside it
+even so, `-wal` and `-shm`. Where it may not, and nobody writes to the file meanwhile, `?mode=ro&immutable=1` does without them.
+
+A file of Lyntai for .NET opens as it is, but for one of 3.5.3 or earlier, which is refused until a later version of that library has opened it: name its `engine`. The experiences
 and open matters its samples kept are known for what they are, and what was felt is their `note`. Its
 dreams stay where they were and are not read. Such a file goes back and forth between the two. What this package keeps in it for itself, such as the record of a
 dream, other wordings to find an entry by and the places of what was deleted, stands apart under an `engine` of its own. That library neither sees it nor deletes

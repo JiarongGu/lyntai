@@ -118,7 +118,10 @@ export interface MemoryOptions {
   now?: () => Date
 }
 
-/** Opens the memory kept in a SQLite file, which may be your application's own, and makes what is missing. */
+/**
+ * Opens the memory kept in a SQLite file, which may be your application's own, and makes what is missing. A path such as `file:memory.db?mode=ro` opens it for
+ * reading alone: then what is missing is made up in memory, nothing is written, and what would write fails.
+ */
 export function openMemory(path: string, options: MemoryOptions = {}): Memory {
   const { engine = 'memory', beside = {}, fades } = options
   for (const [kind, most] of Object.entries(beside)) if (most !== false && !(most === Infinity || (Number.isInteger(most) && most >= 0))) throw new RangeError(`beside: ${kind} is neither false nor how many`)

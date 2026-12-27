@@ -178,7 +178,12 @@ export class Store {
     this.#db = openDatabase(path)
     this.#engine = engine
     this.#beside = beside
-    for (const kind of beside.keys()) this.#arrange(kind)
+    try {
+      for (const kind of beside.keys()) this.#arrange(kind)
+    } catch (error) {
+      this.#db.close()
+      throw error
+    }
   }
 
   /**
@@ -273,6 +278,8 @@ export class Store {
   transaction<T>(work: () => T, begin = 'BEGIN IMMEDIATE'): T {
     this.#db.exec(begin)
     try {
+      // SQLite lets a write begin in a file that is opened for reading alone, and refuses the first change: so it does with this one, which is none
+      if (begin !== 'BEGIN') this.#db.exec('DELETE FROM main.lyntai_memory_position WHERE 0')
       const result = work()
       this.#db.exec('COMMIT')
       return result
@@ -299,10 +306,15 @@ export class Store {
     const standing = this.standingOf(kind), values = { kind, standing, cue: cueOf(standing) }
     const strays = `${known} AND n.entry_kind = @kind AND n.standing IS NOT CASE n.engine WHEN @own THEN @cue ELSE @standing END`
     if (!this.#get(`SELECT 1 FROM lyntai_memory_node n WHERE ${strays} LIMIT 1`, values)) return
-    this.transaction(() => {
-      const moved = this.#all(`UPDATE lyntai_memory_node AS n SET standing = CASE engine WHEN @own THEN @cue ELSE @standing END WHERE ${strays} RETURNING id`, values)
-      for (const { id } of moved) indexPairs(this.#db, id)
-    })
+    try {
+      this.transaction(() => {
+        const moved = this.#all(`UPDATE lyntai_memory_node AS n SET standing = CASE engine WHEN @own THEN @cue ELSE @standing END WHERE ${strays} RETURNING id`, values)
+        for (const { id } of moved) indexPairs(this.#db, id)
+      })
+    } catch (error) {
+      if (!isReadOnly(error)) throw error
+      throw new Error(`in this file what is of kind '${kind}' stands ${standing ? 'among' : 'beside'} the items, and it is opened for reading alone; leave the kind out of 'beside', or open the file once for writing with it`)
+    }
   }
 
   /** The kinds of a task that stand beside the items. */

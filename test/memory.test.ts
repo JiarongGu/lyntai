@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
-import { openMemory, type MemoryItem, type MemoryRecall } from '../src/index.ts'
+import { openMemory, type Memory, type MemoryItem, type MemoryRecall } from '../src/index.ts'
 
 const day = 24 * 60 * 60 * 1000
 const headlines = (recall: MemoryRecall) => recall.items.map((i) => i.headline)
@@ -443,4 +444,51 @@ test('a file of an earlier shape is refused and left as it was', (t) => {
   const still = new DatabaseSync(path)
   assert.deepEqual(still.prepare('SELECT name FROM sqlite_master').all().map((r) => r.name), ['lyntai_memory_node'])
   still.close()
+})
+
+test('who only reads can open a file that an earlier version wrote, and is told what it tells once it is brought up to date', async (t) => {
+  const path = join(folder(t), 'memory.db'), newer = `${path}.newer`, alone = (file: string) => `${pathToFileURL(file).href}?mode=ro`
+  const memory = openMemory(path), ids: number[] = []
+  for (const content of ['The passport is in the drawer.', '护照放在书房抽屉里。', 'Otto fixes boilers.', '周五去海边，记得带护照。']) ids.push((await memory.remember({ ...people, content, by: 'Mei' })).id)
+  await memory.remember({ ...people, content: 'The passport is in the desk.', supersedes: [ids[0]!], links: [{ to: ids[3]!, kind: 'about' }] })
+  await memory.recall({ taskKey: 'me', query: 'passport' })
+  memory.close()
+  const answers = async (m: Memory) => [
+    ...await Promise.all([undefined, 'lookup', 'wander'].flatMap((lens) => ['护照', 'passport', 'boiler', undefined].map((query) => m.recall({ taskKey: 'me', query, lens: lens as 'lookup', validity: 'history', detail: 'full' })))),
+    await m.expand(ids[1]!, { lens: 'wander', hops: 2 }), await m.around(ids[2]!), await m.retrace({ taskKey: 'me', id: ids[0]! }), await m.followUps({ taskKey: 'me' }), await m.count('me'),
+  ]
+  const older = (sql: string) => { const db = new DatabaseSync(path); db.exec(sql); db.close() }
+  const triggers = () => { const db = new DatabaseSync(path), all = db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all(); db.close(); return all.map(({ name }) => `DROP TRIGGER ${name};`).join(' ') }
+  for (const [what, sql] of Object.entries({
+    // an entry of the .NET library, which has no index of pairs
+    'written to by the other library': `DELETE FROM lyntai_memory_node_pairs WHERE rowid = ${ids[1]}`,
+    'by the version before': `${triggers()} ${['beside_fts', 'beside_pairs', 'claim'].map((name) => `DROP TABLE lyntai_memory_${name};`).join(' ')}
+      ${['order', 'recheck', 'kind', 'standing'].map((name) => `DROP INDEX ix_lyntai_memory_node_${name};`).join(' ')}
+      ${['recheck', 'confirmed_at', 'entry_kind', 'standing', 'days'].map((name) => `ALTER TABLE lyntai_memory_node DROP COLUMN ${name};`).join(' ')}`,
+    'by the other library alone': 'DROP TABLE lyntai_memory_node_pairs; DROP TABLE lyntai_memory_vector',
+  })) {
+    older(sql)
+    const before = readFileSync(path)
+    copyFileSync(path, newer)
+    openMemory(newer).close()
+    const now = () => new Date(Date.UTC(2030, 0, 1)), [old, brought] = [openMemory(alone(path), { now }), openMemory(alone(newer), { now })]
+    assert.deepEqual(await answers(old), await answers(brought), what)
+    assert.equal((await old.recall({ taskKey: 'me', query: '护照', lens: 'lookup' })).items.length, 2)
+    for (const write of [() => old.remember({ ...people, content: 'no' }), () => old.amend(ids[1]!, { taskKey: 'me', note: 'no' }), () => old.end(ids[1]!, { taskKey: 'me', reason: 'no' }), () => old.forget('me')]) {
+      await assert.rejects(write(), /attempt to write a readonly database/, what)
+    }
+    old.close()
+    brought.close()
+    assert.ok(readFileSync(path).equals(before), `${what}: not a byte of it is changed`)
+  }
+
+  // and what cannot be read so says what to do
+  const kinds = openMemory(newer)
+  await kinds.remember({ ...people, kind: 'feeling', content: 'I was glad.' })
+  kinds.close()
+  assert.throws(() => openMemory(alone(newer), { beside: { feeling: 3 } }), /'feeling' stands among the items.*leave the kind out of 'beside', or open the file once for writing/)
+  const empty = new DatabaseSync(`${path}.empty`)
+  empty.exec('CREATE TABLE notes (text TEXT)')
+  empty.close()
+  assert.throws(() => openMemory(alone(`${path}.empty`)), /no memory in .* open it once for writing/)
 })

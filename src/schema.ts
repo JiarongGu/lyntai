@@ -166,22 +166,26 @@ const added = ['written_at', 'recheck', 'confirmed_at', 'entry_kind', 'standing'
 export function openDatabase(path: string): DatabaseSync {
   const database = new DatabaseSync(path, { timeout: 5000 })
   try {
-    const columns = () => database.prepare(`SELECT name FROM pragma_table_info('lyntai_memory_node')`).all().map((c) => c.name)
+    const columns = () => database.prepare(`SELECT name FROM pragma_table_info('lyntai_memory_node')`).all().map((c) => c.name as string)
     const held = columns()
     if (held.length > 0 && !held.includes('occurrence')) {
-      throw new Error(`${path} was written by Lyntai for .NET 3.5.3 or earlier, which does not open as it is; nothing was changed`)
+      throw new Error(`${path} was written by Lyntai for .NET 3.5.3 or earlier, which does not open as it is; nothing was changed. A later version of that library brings it up to date when it opens it`)
     }
     // secure_delete, so that what is forgotten is overwritten and not only let go
     database.exec('PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON')
     const claims = database.prepare(`SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_claim'`).get()
     if (!claims || added.some((column) => !held.includes(column))) {
       // whole and by one process, while others that open the file as well wait
-      database.exec('BEGIN IMMEDIATE')
-      const now = columns()
-      for (const column of added) {
-        if (now.length > 0 && !now.includes(column)) database.exec(`ALTER TABLE lyntai_memory_node ADD COLUMN ${column} TEXT NULL`)
-      }
-      database.exec(`${schema} COMMIT`)
+      writing(database, () => {
+        const now = columns()
+        for (const column of added) {
+          if (now.length > 0 && !now.includes(column)) database.exec(`ALTER TABLE lyntai_memory_node ADD COLUMN ${column} TEXT NULL`)
+        }
+        database.exec(schema)
+      }, () => {
+        if (held.length === 0) throw new Error(`there is no memory in ${path} yet, and it is opened for reading alone; open it once for writing, which makes one`)
+        makeUp(database, held)
+      })
     }
     writeAhead(database)
     // how many of the terms, one to a line and in capitals, stand in a text
@@ -192,15 +196,47 @@ export function openDatabase(path: string): DatabaseSync {
     const unindexed = database.prepare(`SELECT id FROM lyntai_memory_node WHERE id NOT IN (SELECT id FROM lyntai_memory_node_pairs_docsize)
       AND id NOT IN (SELECT id FROM lyntai_memory_beside_pairs_docsize) AND COALESCE(standing, '') NOT IN ('dreaming', 'gone')`).all()
     if (unindexed.length > 0) {
-      database.exec('BEGIN IMMEDIATE')
-      for (const { id } of unindexed) indexPairs(database, id as number)
-      database.exec('COMMIT')
+      const index = (rows: Record<string, unknown>[]) => { for (const { id } of rows) indexPairs(database, id as number) }
+      writing(database, () => index(unindexed), () => {
+        // the index in the file cannot be added to, so there is one of all entries beside it
+        for (const [made, name] of schema.matchAll(tables)) if (name!.endsWith('_pairs')) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
+        index(database.prepare('SELECT id FROM lyntai_memory_node').all())
+      })
     }
     return database
   } catch (error) {
     database.close()
+    if (codeOf(error) === 14) throw new Error(`${path} cannot be read here: SQLite has to make a file beside it for that, and may not. Copy it to where it may, or, if nobody writes to it meanwhile, open it as 'file:<path>?immutable=1'`, { cause: error })
     throw error
   }
+}
+
+/** Runs `work` whole or not at all; and `instead`, where the file is opened for reading alone. */
+function writing(database: DatabaseSync, work: () => void, instead: () => void): void {
+  database.exec('BEGIN IMMEDIATE')
+  try {
+    work()
+    database.exec('COMMIT')
+  } catch (error) {
+    if (database.isTransaction) database.exec('ROLLBACK')
+    if (!isReadOnly(error)) throw error
+    instead()
+  }
+}
+
+const tables = /CREATE (?:VIRTUAL )?TABLE IF NOT EXISTS (\w+)[^;]+;/g
+
+/**
+ * Makes up in memory, for this connection alone, for what a file lacks that an earlier version or the .NET library wrote and that is opened for reading alone:
+ * the columns, by a view of the entries that has nothing in them, and the tables, which are empty. SQLite looks there first for a name.
+ */
+function makeUp(database: DatabaseSync, held: string[]): void {
+  const there = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((t) => t.name)
+  const lacking = added.filter((column) => !held.includes(column))
+  // nothing is written that a key would have to be held to
+  database.exec('PRAGMA temp_store = MEMORY; PRAGMA foreign_keys = OFF')
+  for (const [made, name] of schema.matchAll(tables)) if (!there.includes(name!)) database.exec(made.replace('EXISTS ', 'EXISTS temp.'))
+  if (lacking.length > 0) database.exec(`CREATE TEMP VIEW lyntai_memory_node AS SELECT *, ${lacking.map((column) => `NULL AS ${column}`).join(', ')} FROM main.lyntai_memory_node`)
 }
 
 /**
