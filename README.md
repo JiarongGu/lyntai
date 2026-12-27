@@ -54,6 +54,48 @@ or everything after `model` changed.
 A write is in the file before a model is asked, so a model cannot lose it. `remember` resolves when the models have answered:
 give them a time limit of your own, or do not wait for it.
 
+### Words and meaning
+
+With an `embedder` an entry is found in two ways, and what comes first goes by its place in either. What suits one memory does not suit another, so you can say what counts:
+
+```js
+const memory = openMemory('memory.db', {
+  embedder,
+  ranking: {
+    words: 1, meaning: 1,   // how much each counts; so do fresh and near, but for `lookup`
+    k: 5,                   // small: what is first by either stays in front. Large: what both find comes first, wherever they have it
+    nearest: 20,            // how many are looked at for being near in meaning
+  },
+})
+```
+
+These are what you get when you say nothing. `k` was 60, as is usual, and then an entry that held the very words asked for could come after fourteen that were in the
+middle by both. Measured over questions of which it is known what answers them; in each field how many of a hundred had an answer first, among the first five and
+among the first ten, by `lookup` where nothing else is said:
+
+| | `k: 60` | `k: 5` |
+|---|---|---|
+| ten long conversations, 1,531 questions, embeddinggemma | 42.1, 69.4, 80.9 | 43.0, 73.2, 82.4 |
+| the same, Qwen3-Embedding-0.6B | 37.9, 65.0, 74.4 | 38.8, 65.6, 74.2 |
+| 10,866 things said in many chats, all in one memory, 470 questions, embeddinggemma | 29.6, 67.0, 76.8 | 30.4, 67.9, 78.7 |
+| the same, Qwen3-Embedding-0.6B | 36.8, 73.0, 80.4 | 36.8, 74.7, 80.9 |
+| two of the conversations translated into Chinese, 230 questions, embeddinggemma | 46.1, 70.9, 81.3 | 44.8, 70.4, 80.0 |
+| the same, Qwen3-Embedding-0.6B | 33.5, 58.3, 68.3 | 33.5, 60.9, 67.8 |
+| the ten conversations, embeddinggemma, without a lens | 29.8, 65.6, 73.0 | 42.4, 71.4, 80.1 |
+| the same, by `wander` | 42.1, 65.7, 74.0 | 43.0, 71.3, 80.3 |
+| the two in Chinese, embeddinggemma, without a lens | 33.5, 65.7, 75.7 | 44.3, 70.4, 78.3 |
+| the same, by `wander` | 46.1, 64.8, 73.0 | 44.8, 71.7, 79.1 |
+| of 1,386 times that the words alone put an answer first: below the third place, below the tenth, the worst place | 82, 11, 17th | 32, 0, 7th |
+
+By `lookup` the first row is a clear gain, and the others are small ones or none; in Chinese it is even. Without a lens and by `wander` it is a gain in both languages.
+
+- **Which counts for more depends on the model and on how you ask.** In the conversations `meaning: 2` was better with the one model, in the chats `words: 2` had more answers
+  first with the same, and fewer among the first ten. Try it with questions of your own. `words: 2` also keeps what the words put first in front: of those 1,386 one came below the third place, and it was fifth.
+- **A larger `nearest` is no way to better answers.** With `k: 60` and 100 of them fewer answers were among the first ten in four of the six, by up to seven of a hundred, and more in one, by two. With `k: 5` it was about
+  one more or less.
+- **A question that only points at something finds it by neither**: "what you told me that evening" holds nothing of what was told. Say what you know besides: `where` narrows
+  a recall to a day or to who said it, and `around` tells what else was said there.
+
 ## What there is
 
 | | |
@@ -87,13 +129,13 @@ itself. Where something is a matter of taste there is a default, and a value or 
 | what a kind is | a word of yours; its entries are like any other | `beside`, and any function below, may go by it |
 | where a kind stands in a recall | among the `items`, and so does what a dream made, before what it was made from: [read so, it answered best](#dreams) | `beside: { feeling: 3 }` puts up to three of a kind beside the items, `0` tells them only when asked for |
 | how fast entries fade | all alike, by how much is written after them | `fades: 0`, or `fades: (entry) => entry.kind === 'promise' ? 0 : 1` |
-| what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` |
+| what comes first | the words, the meaning, how fresh it is and what it is tied to, each with one vote | `weight: (entry) => entry.metadata?.pinned ? 2 : 1` for an entry, [`ranking: { words: 2 }`](#words-and-meaning) for a vote |
 | what is shown | all that holds now | `where: (entry) => …`, wherever something is read. An entry it is not true of is told nowhere, nor named in `earlier` or `from` of another, but it bars no way: what lies behind it is still reached, also where it is the one you open or the only one that matches |
 | when something said often enough counts | nothing judges it; an entry tells the `days` it came up | `where: (entry) => entry.days.length >= 3` |
 
 A day is asked for the same way: `where: (entry) => entry.days.includes('2026-12-24')`, or `entry.days.some((day) => day >= '2026-12-20' && day <= '2026-12-24')`.
 
-`beside`, `fades` and `weight` are given to `openMemory`. A kind that stands beside the items takes no place from them and moves none:
+`beside`, `fades`, `weight` and `ranking` are given to `openMemory`. A kind that stands beside the items takes no place from them and moves none:
 
 ```js
 const memory = openMemory('companion.db', {
@@ -332,7 +374,8 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
   places kept on a page, up to half of it when that much else was found, and stand after the rest however well they match: `score` says how well.
 - **`lens: 'lookup'`** finds and changes nothing; **`lens: 'wander'`** finds, then follows every tie, the order of writing and what a
   dream connected included. It starts at what `lookup` puts first: so started, the pages read by `wander` gave more right answers for the same
-  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). With `threadKey`, the
+  reading in every trial, with dreams (1.59 and 1.94 for each 1,000 tokens) and without (1.36 and 1.70). Where what is asked for is mostly fresh,
+  `ranking: { wanderFrom: 'fresh' }` may put more answers first: in one memory in daily use 35 of 60 so, and 26 otherwise. With `threadKey`, the
   metadata key that names a conversation, it follows one as far as its messages still hold, or a dream's entry stands in their place, and from end to end with
   `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice

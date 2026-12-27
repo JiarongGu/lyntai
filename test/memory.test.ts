@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
-import { openMemory, type Memory, type MemoryItem, type MemoryRecall } from '../src/index.ts'
+import { openMemory, type Memory, type MemoryItem, type MemoryOptions, type MemoryRecall } from '../src/index.ts'
 
 const day = 24 * 60 * 60 * 1000
 const headlines = (recall: MemoryRecall) => recall.items.map((i) => i.headline)
@@ -78,6 +78,25 @@ test('wandering by a question starts at what answers it best, however old, and g
   const first = async (lens?: 'lookup' | 'wander') => (await memory.recall({ taskKey: 'me', query: 'harbour ferry', lens })).items.map((i) => i.id)
   const [lookup, wander] = [await first('lookup'), await first('wander')]
   assert.deepEqual([lookup[0], wander[0], wander[1], wander.length], [best.id, best.id, best.id + 9, 10])
+
+  // where it is mostly asked for what is fresh, it may start there; and how fresh an entry is may have no say at all
+  const asked = async (ranking: MemoryOptions['ranking'], lens?: 'wander') => {
+    const other = openMemory(':memory:', { ranking }), ids: number[] = []
+    for (const content of ['The harbour ferry.', ...Array.from({ length: 9 }, (_, i) => `The ferry was late again on day ${i}, and nobody at the harbour could say why it was.`)]) ids.push((await other.remember({ ...people, content })).id)
+    const found = (await other.recall({ taskKey: 'me', query: 'harbour ferry', lens })).items.map((i) => ids.indexOf(i.id))
+    other.close()
+    return found[0]
+  }
+  assert.deepEqual([await asked({}, 'wander'), await asked({ wanderFrom: 'fresh' }, 'wander'), await asked({}), await asked({ fresh: 0 }), await asked({ k: 5 })], [0, 9, 9, 0, 0])
+  // so may how near it is by its ties
+  const tied = async (near: number) => {
+    const other = openMemory(':memory:', { ranking: { words: 0, fresh: 0, near } }), ferry = await other.remember({ ...people, content: 'The harbour ferry.' })
+    await other.remember({ ...people, content: 'Rain all week.', links: [{ to: ferry.id, kind: 'threatens', symmetric: true }] })
+    const found = (await other.recall({ taskKey: 'me', query: 'ferry' })).items.map((i) => i.headline)
+    other.close()
+    return found
+  }
+  assert.deepEqual([await tied(1), await tied(0)], [['The harbour ferry.', 'Rain all week.'], ['Rain all week.', 'The harbour ferry.']])
 
   // what is authoritative stands after the others in both, however well it matches, and takes nothing from where they start
   await memory.remember({ ...people, content: 'The harbour ferry leaves at noon.', grade: 'authoritative' })

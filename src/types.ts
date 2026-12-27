@@ -126,6 +126,33 @@ export interface MemoryQuery {
   lens?: Lens
 }
 
+/**
+ * What counts for how much when a recall puts what it found in order. An entry is found by its words, and with an `embedder` by its meaning; how fresh it is and how
+ * near by its ties counts too, but for `lookup`. Each of these gives it a place, and a place is worth the more the better it is.
+ */
+export interface Ranking {
+  /** 1 when left out, as each of the four. Twice as much as another counts for twice as much; 0 has no say in the order. */
+  words?: number
+  meaning?: number
+  fresh?: number
+  near?: number
+  /**
+   * How much the first places by words and by meaning are worth beside the later ones: a place is worth `1 / (k + place)`. With a small `k` what is first by
+   * either stays in front. With a large one what both find comes first, though neither has it near the front. 5 when left out, and 60 without an `embedder`.
+   */
+  k?: number
+  /**
+   * How many entries are looked at for being near in meaning: 20 when left out, or fewer where few are asked for. More are no better by themselves: with a large `k`
+   * they were mostly worse, since more was found by both.
+   */
+  nearest?: number
+  /**
+   * Where `wander` starts when it is asked something: at the `best` answer, which is what `lookup` puts first, when left out. At `fresh`, what comes first once it
+   * counts as well how fresh it is: for a memory that is mostly asked for what was used or written lately.
+   */
+  wanderFrom?: 'best' | 'fresh'
+}
+
 export interface StoryName {
   name: string
   entries: number

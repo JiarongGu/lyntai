@@ -35,6 +35,43 @@ test('with an embedder an entry is found by what it means, and tied to what rese
   assert.deepEqual(tied.items.map((i) => i.id), [vehicle.id, car.id])
 })
 
+/** Knows how near to the question each entry is: the first of these the nearest, and what is not among them far from it. */
+const nearBy = (order: string[], question: string): Embedder => ({
+  model: 'by order',
+  embed: async (texts, role) => texts.map((text) => { const place = order.findIndex((start) => text.startsWith(start)), at = role === 'query' && text === question ? 0 : place < 0 ? 1.5 : 0.02 * (1 + place); return [Math.cos(at), Math.sin(at)] }),
+})
+
+test('what the words put first stays in front though its meaning is far, and the application says what counts for how much', async (t) => {
+  for (const [question, exact, middling] of [
+    ['blue lantern harbour festival', 'The blue lantern of the harbour festival.', (i: number) => `Note ${String(i).padStart(2, '0')}: the harbour, ${'and so on, '.repeat(i)}that year.`],
+    ['码头灯节的蓝灯笼', '码头灯节的蓝灯笼。', (i: number) => `第${String(i).padStart(2, '0')}条：那年码头灯节的灯笼，${'说了又说，'.repeat(i)}就这样。`],
+  ] as const) {
+    // each is longer than the one before, and so the words count for less in it
+    const notes = Array.from({ length: 15 }, (_, i) => middling(i)), others = Array.from({ length: 40 }, (_, i) => `${i}. Otto fixes boilers. 奥托修锅炉。`)
+    // by meaning the first ten hold no word of the question, then come those that hold one, as the words have them, and what holds them all is the last
+    const strange = Array.from({ length: 10 }, (_, i) => `${String.fromCharCode(97 + i)}${i} zzz`), embedder = nearBy([...strange, ...notes, exact], question)
+    const ask = async (ranking?: MemoryOptions['ranking'], more = {}) => {
+      const memory = memoryOf(t, { embedder, ranking })
+      for (const content of [exact, ...strange, ...notes, ...others]) await memory.remember({ ...home, content })
+      return (await memory.recall({ taskKey: 'me', query: question, lens: 'lookup', limit: 60, detail: 'full', ...more })).items.map((i) => i.content!)
+    }
+    const place = async (content: string, ranking?: MemoryOptions['ranking']) => (await ask(ranking)).indexOf(content) + 1
+    const own = await place(exact)
+    assert.ok(own <= 5, `${question}: ${own}`)
+    assert.ok(await place(exact, { k: 60 }) > 10, 'which is no matter of course: the ten that are in the middle by both came before it')
+    assert.ok(await place(exact, { words: 2 }) < own)
+    assert.equal(await place(strange[0]!, { meaning: 2 }), 1)
+    assert.equal(await place(strange[0]!, { words: 0 }), 1)
+    assert.equal(await place(exact, { meaning: 0 }), 1)
+    // how many are looked at by meaning, whatever is asked for
+    const strangers = async (ranking?: MemoryOptions['ranking'], more = {}) => (await ask(ranking, more)).filter((content) => strange.includes(content)).length
+    assert.deepEqual([await strangers({ nearest: 4 }), await strangers(), await strangers({ nearest: 4 }, { where: (e: { content: string }) => e.content !== strange[1] })], [4, 10, 4])
+    // and where one alone is asked for, and the application wants none of those that are nearer
+    assert.deepEqual(await ask({}, { limit: 1, where: (e: { content: string }) => e.content === strange[9] }), [strange[9]])
+  }
+  for (const ranking of [{ words: -1 }, { k: NaN }, { nearest: 0 }, { nearest: 2.5 }, { wanderFrom: 'there' as 'best' }]) assert.throws(() => openMemory(':memory:', { ranking }), /ranking\.\w+/)
+})
+
 test('with a model to ask, entries about the same thing are tied, and its name finds them', async (t) => {
   const memory = memoryOf(t, { ask })
   const born = await memory.remember({ ...home, content: 'My wife was born in Tainan.' })

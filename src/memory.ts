@@ -5,14 +5,14 @@ import { checked, correctable, dreamPrompt, findingsIn, nextReading } from './dr
 import { admits, changedOf, daysOf, entryOf, headlineOf, itemOf, wantedBy, whenOf, within, withEarlier, withTies, type Telling } from './items.ts'
 import { matcherOf } from './matching.ts'
 import { commonOf, dayOf, followUpIn, isDreamt, listIn, markOf, metadataOf, occurrenceOf, overAs, overIn, saidIn, sourceKeys, standsFor, statedBy } from './notes.ts'
-import { placesOf, placesReserved, rank, type Candidate } from './ranking.ts'
+import { placesOf, placesReserved, rank, votesOf, type Candidate, type Place, type Votes } from './ranking.ts'
 import { retrace, storyNames } from './retrace.ts'
 import { pairsIn } from './search-terms.ts'
 import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
   AcceptOptions, Amendment, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
-  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, Reading, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
+  MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Ranking, Reach, Reading, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
 
@@ -101,9 +101,12 @@ export interface MemoryOptions {
   fades?: number | ((entry: MemoryEntry) => number)
   /**
    * How much each entry weighs when a recall puts what it found in order: 1 when left out. What is found at two places is close, so 1.1
-   * lifts an entry by some six places, and 2 puts it before nearly all others.
+   * lifts an entry by some six places, and 2 puts it before nearly all others. With an `embedder` the first places are further apart, see `ranking`: what
+   * stood tenth came to the sixth place by 1.1 and to the first by 2, and by `lookup` to the ninth and the third.
    */
   weight?: (entry: MemoryEntry) => number
+  /** What counts for how much when a recall puts what it found in order. */
+  ranking?: Ranking
   /** The metadata key that names a conversation, so that `wander` can follow one. What was ended in it is only passed in `history`. */
   threadKey?: string
   /**
@@ -123,9 +126,13 @@ export interface MemoryOptions {
  * reading alone: then what is missing is made up in memory, nothing is written, and what would write fails.
  */
 export function openMemory(path: string, options: MemoryOptions = {}): Memory {
-  const { engine = 'memory', beside = {}, fades } = options
+  const { engine = 'memory', beside = {}, fades, ranking = {} } = options
   for (const [kind, most] of Object.entries(beside)) if (most !== false && !(most === Infinity || (Number.isInteger(most) && most >= 0))) throw new RangeError(`beside: ${kind} is neither false nor how many`)
   if (typeof fades === 'number') measured('fades', fades)
+  const { nearest, wanderFrom = 'best', ...votes } = ranking
+  if (!['best', 'fresh'].includes(wanderFrom)) throw new RangeError(`ranking.wanderFrom is '${wanderFrom}', which is neither 'best' nor 'fresh'`)
+  for (const [name, vote] of Object.entries(votes)) if (vote !== undefined) measured(`ranking.${name}`, vote)
+  if (nearest !== undefined && !(Number.isInteger(nearest) && nearest > 0)) throw new RangeError(`ranking.nearest is ${nearest}, which is not how many`)
   return new Memory(new Store(path, engine, new Map(Object.entries(beside).map(([kind, most]) => [kind, most !== false]))), options)
 }
 
@@ -279,9 +286,9 @@ export class Memory {
     // who asks for a kind, or for history, sees what no longer rests on anything as well
     const stale = query.kind === undefined && validity !== 'history' ? this.#stale(admitted.map((c) => c.node), now) : new Set<number>()
     const found = admitted.filter((c) => !stale.has(c.id))
-    const ranked = this.#dreamsFirst(this.#ranked(found, way.ages))
+    const votes = this.#votes(vector !== undefined), ranked = this.#dreamsFirst(this.#ranked(found, way.ages, votes))
     // a way that starts at what answers best led further, with dreams and without, in all that was measured
-    const best = way === lenses.wander && said.trim() ? this.#dreamsFirst(this.#ranked(found, false)) : []
+    const best = way === lenses.wander && said.trim() && this.#options.ranking?.wanderFrom !== 'fresh' ? this.#dreamsFirst(this.#ranked(found, false, votes)) : []
     // authoritative entries have places kept for them, after the others, and leave room for what else was found
     const [authoritative, others] = [true, false].map((exact) => {
       const isOne = (c: Found) => (c.node.grade === 'authoritative') === exact, first = best.find(isOne), own = ranked.filter(isOne)
@@ -319,10 +326,14 @@ export class Memory {
     return { items: told.filter((i) => main.has(i.id)), beside: told.filter((i) => !main.has(i.id)) }
   }
 
-  #ranked(found: Found[], ages: boolean): Found[] {
+  #ranked(found: Found[], ages: boolean, votes: Votes): Found[] {
     const { weight } = this.#options
     if (weight) for (const c of found) c.weight = measured('weight', weight(entryOf(c.node)))
-    return rank(found, ages, (c) => c.weight)
+    return rank(found, ages, votes, (c) => c.weight)
+  }
+
+  #votes(byMeaning: boolean): Votes {
+    return votesOf(this.#options.ranking ?? {}, byMeaning)
   }
 
   /** Puts what a dream made, where it matches, before the first of what it was made from, unless the application weighs it less. */
@@ -367,19 +378,19 @@ export class Memory {
       const window = most * candidatesPerItem
       const matched = said?.trim() ? this.#byWords(taskKey, scope, said, window, kind).filter((s) => s.matched) : []
       const best = matched.reduce((weight, s) => Math.max(weight, s.wordWeight!), 0)
-      const channels = [
-        matched.filter((s) => s.wordWeight! >= best / 2),
-        vector ? this.#alike(vector, taskKey, scope, window, kind).filter((s) => s.relevance >= resembling) : [],
-        this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: window, total: window, of: kind }),
-      ]
+      const channels: Record<Place['by'], Node[]> = {
+        words: matched.filter((s) => s.wordWeight! >= best / 2),
+        meaning: vector ? this.#alike(vector, taskKey, scope, window, kind).filter((s) => s.relevance >= resembling) : [],
+        ties: this.#store.neighbours(items.map((n) => n.id), taskKey, { kinds: ['led-to'], perKind: window, total: window, of: kind }),
+      }
       const found = new Map<number, Found>()
-      for (const channel of channels) {
+      for (const [by, channel] of Object.entries(channels) as [Place['by'], Node[]][]) {
         for (const [i, node] of channel.filter((n) => reads(n) && (lens !== 'lookup' || scope === undefined || n.scope === scope)).entries()) {
           if (!found.has(node.id)) found.set(node.id, this.#foundOf(node, 0, 0))
-          found.get(node.id)!.places.push(i + 1)
+          found.get(node.id)!.places.push({ by, at: i + 1 })
         }
       }
-      const ranked = this.#ranked([...found.values()], true).map((c) => c.node), stale = this.#stale(ranked, now)
+      const ranked = this.#ranked([...found.values()], true, this.#votes(vector !== undefined)).map((c) => c.node), stale = this.#stale(ranked, now)
       return ranked.filter((n) => !stale.has(n.id)).slice(0, most)
     })
   }
@@ -881,17 +892,18 @@ export class Memory {
     // what the application asks for by a function may be a few among many, and is looked for to the end
     const wanted = limit * candidatesPerItem, most = query.where ? everyOne * candidatesPerItem : maxCandidates
     const read = (seeds: Seed[]) => seeds.filter(reads)
-    let near = vector && this.#alike(vector, taskKey, scope, Math.min(nearestToQuery, wanted), kind)
+    const nearest = this.#options.ranking?.nearest ?? Math.min(nearestToQuery, wanted)
+    let near = vector && this.#alike(vector, taskKey, scope, nearest, kind)
     if (vector && query.where) {
-      for (let looked = nearestToQuery; near!.length >= looked && read(near!).length < nearestToQuery;) near = this.#alike(vector, taskKey, scope, looked *= 4, kind)
-      near = read(near!).slice(0, nearestToQuery)
+      for (let looked = nearest; near!.length >= looked && read(near!).length < nearest;) near = this.#alike(vector, taskKey, scope, looked *= 4, kind)
+      near = read(near!).slice(0, nearest)
     }
     for (let window = wanted; ;) {
-      const channels = [this.#byWords(taskKey, scope, query.query, window, kind)]
-      if (way.subjects && query.query) channels.push(this.#named(query.query, taskKey, scope).slice(0, window))
-      if (near) channels.push(near)
+      const channels: Channel[] = [{ by: 'words', seeds: this.#byWords(taskKey, scope, query.query, window, kind) }]
+      if (way.subjects && query.query) channels.push({ by: 'ties', seeds: this.#named(query.query, taskKey, scope).slice(0, window) })
+      if (near) channels.push({ by: 'meaning', seeds: near })
       const wider = Math.min(window * 4, most)
-      const crowded = channels.some((c) => c.length >= window && read(c).length < Math.min(c.length, wanted))
+      const crowded = channels.some(({ seeds: c }) => c.length >= window && read(c).length < Math.min(c.length, wanted))
       if (!crowded || wider <= window) {
         const share = query.query && pairsIn(query.query).length > 0 ? leastShare : 0
         return this.#follow(channels, read, share, taskKey, way, wanted)
@@ -935,15 +947,15 @@ export class Memory {
   }
 
   /** The seeds, with their places in each channel among those the reading admits, and what the way brings from them. */
-  #follow(channels: Seed[][], read: (seeds: Seed[]) => Seed[], share: number, taskKey: string, way: Way, wanted: number): Found[] {
+  #follow(channels: Channel[], read: (seeds: Seed[]) => Seed[], share: number, taskKey: string, way: Way, wanted: number): Found[] {
     const found = new Map<number, Found>()
-    for (const seeds of channels) {
+    for (const { by, seeds } of channels) {
       for (const s of seeds) if (!found.has(s.id)) found.set(s.id, this.#foundOf(s, 0, s.relevance))
       const own = read(seeds), least = share * own.reduce((most, s) => Math.max(most, s.wordWeight ?? 0), 0)
       const matched = own.filter((s) => s.matched && (s.wordWeight ?? least) >= least)
       const places = placesOf(matched.map((s) => -s.relevance))
       // a channel that finds all of them alike has no opinion of their order
-      if (matched.length === 1 || new Set(places).size > 1) matched.forEach((s, i) => found.get(s.id)!.places.push(places[i]!))
+      if (matched.length === 1 || new Set(places).size > 1) matched.forEach((s, i) => found.get(s.id)!.places.push({ by, at: places[i]! }))
     }
     let frontier = [...found.keys()]
     for (let hop = 1; hop <= way.recallHops && frontier.length > 0; hop++) {
@@ -1039,6 +1051,12 @@ export class Memory {
       return undefined
     }
   }
+}
+
+/** What one way of finding brought, the best first. */
+interface Channel {
+  by: Place['by']
+  seeds: Seed[]
 }
 
 interface Found extends Candidate {

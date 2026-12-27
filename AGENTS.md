@@ -18,6 +18,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
   or a function replaces it. An option that the .NET library does not have needs a use that can be named; `test/uses.test.ts` holds four
   applications that have little in common.
 - What stands `beside` the items of a recall takes no place from them and does not change their order.
+- What counts for how much in that order is the application's to say, by `ranking`. Its defaults were measured, over questions of which it is known what answers them, in
+  English and in Chinese and by every lens; another default comes with the same readings beside the old ones. Without an embedder the order stays what it was.
 - `where` says what is shown, in every reading and in what is told of another entry, and never where a reading may go.
 - What a dream says of entries that were there before it is a claim in `src/claims.ts`. How an entry stands is worked out from the claims that
   stand and from what people said, and nothing is counted back. So whatever accepting a dream does to an older entry has to be such a claim, or go
