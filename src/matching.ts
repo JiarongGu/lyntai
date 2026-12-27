@@ -48,12 +48,15 @@ export function matcherOf(asked: string, texts: Text[]) {
 }
 
 /** Names such as D123, ISSUE-42, snake_case, innerCaps and README.md. They count only whole, and in the same case. */
-function identifiersIn(query: string): string[] {
+export function identifiersIn(query: string): string[] {
   const edges = new RegExp(`^(?:(?!${inWord}).)+|(?:(?!${inWord}).)+$`, 'gsu')
-  const tokens = query.replaceAll('\0', ' ').split(/\s+/).map((token) => token.replace(edges, ''))
+  const tokens = narrow(query).replaceAll('\0', ' ').split(/\s+/).map((token) => token.replace(edges, ''))
   return [...new Set(tokens.filter((t) => t.length > 1 && /\p{L}/u.test(t)
     && (/[\p{Nd}_]|\p{Ll}\p{Lu}/u.test(t) || /^[^.]{2,}\..{2,}$/s.test(t))))]
 }
+
+/** How often a text holds a name whole, and in the same case. */
+export const occurrencesOf = (name: string, text: string): number => [...narrow(text).matchAll(wholeWord(name, true))].length
 
 /** The stretch of the content that holds the most of the query's weight, with what room is left spent around it. */
 function passageOf(content: string, terms: Term[], length: number): Passage | undefined {
@@ -80,9 +83,6 @@ function passageOf(content: string, terms: Term[], length: number): Passage | un
   const matched = hits.slice(best.from, best.to)
   return cut(content, matched[0]!.start, Math.max(...matched.map((h) => h.end)), length)
 }
-
-/** As much of the start of a content as fits, for one that holds none of the query's words. */
-export const openingOf = (content: string, length: number): string => cut(content, 0, 0, length).text
 
 /** Widens a match to `length`, a third of the room before it, and tidies the edges to a line or a word where one is near. */
 function cut(content: string, matchStart: number, matchEnd: number, length: number): Passage {

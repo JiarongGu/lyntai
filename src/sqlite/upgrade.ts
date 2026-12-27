@@ -1,0 +1,60 @@
+// What earlier versions of this package have written, brought into today's form: once, when a file is first opened by this one, within the transaction that adds what it
+// lacks. Nothing that anybody said is lost by it. All of this can go once no such file is left.
+//
+// They kept the record of a dream as a row of its own, wrote into the metadata of what a dream made what the memory had to know of it, and could put one entry in the
+// place of others. Of an entry whose words had been deleted for that, a row without words had stayed.
+
+import type { DatabaseSync } from 'node:sqlite'
+
+/** What a dream wrote that stands on what it was made of. What had taken the place of others has their kind, and has become an entry like any other. */
+export const dreamt = (row: string): string => `${row}.entry_kind IN ('dream', 'dream-note')`
+
+/** What the metadata of an entry held for the memory alone. */
+const inner = ['dream.what', 'dream.holds', 'dream.through', 'dream.heard', 'dream.own', 'dream.out', 'dream.again', 'dream.anew', 'dream.kept', 'dream.said', 'dream.unsure', 'from.over']
+
+export function upgrade(database: DatabaseSync): void {
+  const all = (sql: string) => database.prepare(sql).all() as Record<string, any>[]
+  const has = (table: string) => all(`SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = '${table}'`).length > 0
+
+  database.exec(`UPDATE lyntai_memory_node AS n SET derived = 1 WHERE ${dreamt('n')}`)
+
+  // what had ended by the time something was written from it is no news to that
+  const seen = database.prepare("UPDATE lyntai_memory_edge SET seen = ? WHERE from_id = ? AND to_id = ? AND kind = 'comes-from'")
+  for (const { id, over } of all(`SELECT node_id AS id, value AS over FROM lyntai_memory_node_meta WHERE key = 'from.over'`)) {
+    for (const [source, by] of overIn(over)) seen.run(`${by ?? 'over'}|`, id, source)
+  }
+
+  // a place without words stood for what tells them now: whatever had to do with it has to do with that
+  const places = "(SELECT id FROM lyntai_memory_node WHERE standing = 'gone')"
+  while (all(`SELECT 1 FROM lyntai_memory_node n JOIN lyntai_memory_node g ON g.id = n.superseded_by WHERE g.standing = 'gone' AND g.superseded_by IS NOT NULL LIMIT 1`).length > 0) {
+    database.exec(`UPDATE lyntai_memory_node AS n SET superseded_by = (SELECT g.superseded_by FROM lyntai_memory_node g WHERE g.id = n.superseded_by)
+      WHERE n.superseded_by IN (SELECT id FROM lyntai_memory_node WHERE standing = 'gone' AND superseded_by IS NOT NULL)`)
+  }
+  const teller = (end: string) => `COALESCE((SELECT g.superseded_by FROM lyntai_memory_node g WHERE g.id = e.${end} AND g.standing = 'gone'), e.${end})`
+  database.exec(`INSERT OR IGNORE INTO lyntai_memory_edge (from_id, to_id, kind, weight, strengthened_position, connects)
+    SELECT f, t, kind, weight, strengthened_position, connects FROM (SELECT ${teller('from_id')} AS f, ${teller('to_id')} AS t, e.* FROM lyntai_memory_edge e WHERE e.from_id IN ${places} OR e.to_id IN ${places})
+    WHERE f <> t AND f NOT IN ${places} AND t NOT IN ${places}`)
+
+  // the record of a dream says which entries it had read and written, and what it had tied
+  const records = all(`SELECT id, replace(engine, '/own', '') AS engine, task_key, content AS direction, metadata FROM lyntai_memory_node WHERE standing = 'dreaming'`)
+  const keep = database.prepare('INSERT OR IGNORE INTO lyntai_memory_note (engine, task_key, name, value) VALUES (?, ?, ?, ?)')
+  for (const { id, engine, task_key, direction, metadata } of records) {
+    const { 'dream.read': read = '[]', 'dream.wrote': wrote = '[]' } = JSON.parse(metadata ?? '{}') as Record<string, string>
+    const own = all(`SELECT id FROM lyntai_memory_node WHERE derived = 1 AND id IN (SELECT value FROM json_each('${JSON.stringify((JSON.parse(wrote) as unknown[]).map(Number))}'))`).map((row) => row.id)
+    const tied = has('lyntai_memory_claim') ? all(`SELECT about, successor FROM lyntai_memory_claim WHERE what = 'linked' AND dream = ${Number(id)}`).map((c) => [c.about, c.successor, 'dreamt']) : []
+    keep.run(engine, task_key, `dreaming/${id}`, JSON.stringify({ id, direction, read: JSON.parse(read), wrote: own, tied }))
+  }
+
+  database.exec(`DELETE FROM lyntai_memory_node WHERE standing IN ('gone', 'dreaming')`)
+  database.exec(`UPDATE lyntai_memory_node SET metadata = NULLIF(json_remove(metadata, ${inner.map((key) => `'$."${key}"'`).join(', ')}), '{}')
+    WHERE id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE key IN (${inner.map((key) => `'${key}'`).join(', ')}))`)
+  for (const table of ['claim', 'dreamt', 'scrub', 'scrub_mark']) database.exec(`DROP TABLE IF EXISTS lyntai_memory_${table}`)
+}
+
+/** The sources of an entry that had ended when it was written, each with what had taken its place, if anything had. */
+function overIn(text: string): [number, number | null][] {
+  let over: unknown
+  try { over = JSON.parse(text) } catch { return [] }
+  if (over === null || typeof over !== 'object') return []
+  return (Array.isArray(over) ? over.map((id) => [id, null]) : Object.entries(over)).map(([id, by]) => [Number(id), by as number | null])
+}

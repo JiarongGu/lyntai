@@ -90,43 +90,6 @@ export function termsIn(query: string): string[] {
 /** A text without the punctuation round it. */
 export const bare = (text: string): string => text.trim().replace(/^\p{P}+|\p{P}+$/gu, '')
 
-/** A text as it is compared for what it says, whatever the width and the case of its letters. */
-export const plainOf = (text: string): string => narrow(text).toLowerCase()
-
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
-/** Characters that are words of their own and never the name of anything. */
-const particles = new Set('的了是在我你他她它们不没有和跟与就也都还又才这那哪一二三个些吗呢吧啊呀哦着过给把被从到对向说去来要想会能可以很太更最好大小多少上下里外前后中为因所而且但或如果让叫用再只新老人事年月日天时分点')
-/** The characters of a spaceless text that are a word each, such as the name 云 in 云是邻居, but no part of one, as in 白云. */
-const aloneIn = (plain: string): string[] => [...segmenter.segment(plain)].map((s) => s.segment).filter((word) => [...word].length === 1 && paired.test(word) && !particles.has(word))
-const betweenWords = new RegExp(`[^[\\p{L}\\p{M}\\p{Nd}]--${letter}]+`, 'v')
-
-/**
- * What a text says, piece by piece: its words of two letters and more, the pairs of its spaceless stretches, and the characters that are words of their own there. Another says
- * the same where it has the very piece: Frank's says Frank, and frankly does not, nor deadline Lin.
- */
-export function piecesOf(text: string): string[] {
-  const plain = plainOf(text)
-  return [...new Set([...plain.split(betweenWords).filter((word) => [...word].length > 1), ...(paired.test(plain) ? [...pairsIn(plain), ...aloneIn(plain)] : [])])]
-}
-
-/**
- * Of these pieces those that may be a name, of whatever it is: not the little words of a language, which are short and written small. What is of a spaceless script
- * can always be one.
- */
-export function namesOf(text: string): string[] {
-  const written = narrow(text), stands = (word: string) => written.search(wholeWord(word, true)) >= 0
-  return piecesOf(text).filter((piece) => piece.length > 4 || paired.test(piece) || /\p{N}/u.test(piece) || stands(piece.slice(0, 1).toUpperCase() + piece.slice(1)) || stands(piece.toUpperCase()))
-}
-
-/** Whether a text writes one of its pieces small, as a name is not. */
-export const isSmall = (text: string, piece: string): boolean => narrow(text).search(wholeWord(piece, true)) >= 0
-
-/** Whether two words may be one with another ending, of two letters at most: that tells where somebody has a word from, and never whether it is still said. */
-export function isLike(one: string, other: string): boolean {
-  const [short, long] = one.length < other.length ? [one, other] : [other, one]
-  return short === long || (short.length > 4 && long.length - short.length < 3 && long.startsWith(short) && !paired.test(long))
-}
-
 /** Whether a text begins in a script written without spaces. */
 export const startsSpaceless = (text: string): boolean => runs(text).next().value!.spaceless
 

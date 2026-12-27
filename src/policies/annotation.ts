@@ -1,9 +1,16 @@
-// What an entry is about, as short names a language model gives it. Two entries under one name are tied, and a query that
-// says the name finds both, whatever words they are in.
+// What an entry is about, as short names. Two entries under one name are tied, and a query that says the name finds both, whatever words they are in.
 
-import { narrow, startsSpaceless } from './search-terms.ts'
+import { narrow, startsSpaceless } from '../search-terms.ts'
+import type { Ask } from '../types.ts'
 
-const mostSubjects = 4
+/** Says what a new entry is about, in at most a few names, or that it is about nothing. Asked once for every write, when the entry is in the file already. */
+export type Annotate = (asked: {
+  content: string
+  /** The names in use, the most used first: one of these where it fits, or nothing connects. */
+  known: string[]
+  /** What was written before it, for whom "she" is. */
+  recent: string[]
+}) => Promise<string[]>
 
 const system = `You label a fact with the entities or topics it is about, so that later facts about the same thing
 can be connected.
@@ -23,25 +30,26 @@ Rules:
 - Resolve pronouns using the earlier facts when they are given.
 - Return an empty list if the fact is about nothing worth connecting.`
 
-export function subjectPrompt(content: string, known: string[], recent: string[]): { system: string; user: string } {
+/** Has a language model say it, in the words of the .NET library. A small model invents a new name for most facts, so take a good one. */
+export const subjectsBy = (ask: Ask, { most = 4 } = {}): Annotate => async ({ content, known, recent }) => {
   const list = (title: string, lines: string[]) => (lines.length > 0 ? [`${title}\n${lines.map((l) => `- ${l}`).join('\n')}`] : [])
-  return {
+  const reply = await ask({
     system,
     user: [
       ...list('Existing subjects — reuse one of these when it fits, copied exactly:', known),
       ...list('Earlier facts, oldest last:', recent),
       `Fact:\n${content}`,
     ].join('\n\n'),
-  }
+  })
+  // the answer may stand among other words
+  const { subjects } = JSON.parse(reply.match(/\{[^{}]*\}/)?.[0] ?? '{}') as { subjects?: unknown[] }
+  const told = Array.isArray(subjects) ? subjects.filter((s) => typeof s === 'string') : []
+  if (told.length === 0 && subjects?.length !== 0) throw new Error('the reply holds no list of subjects')
+  return named(told).slice(0, most)
 }
 
-/** Reads the model's answer, which may stand in other words. Throws when there is none in it. */
-export function subjectsIn(reply: string): string[] {
-  const { subjects } = JSON.parse(reply.match(/\{[^{}]*\}/)?.[0] ?? '{}') as { subjects?: unknown[] }
-  const named = Array.isArray(subjects) ? subjects.filter((s) => typeof s === 'string') : []
-  if (named.length === 0 && subjects?.length !== 0) throw new Error('the reply holds no list of subjects')
-  return [...new Set(named.map((s) => s.trim().toLowerCase()).filter(Boolean))].slice(0, mostSubjects)
-}
+/** One name for however it is written. */
+export const named = (subjects: string[]): string[] => [...new Set(subjects.map((s) => s.trim().toLowerCase()).filter(Boolean))]
 
 /** Whether the query says the subject: as words of its own, where the script has words. */
 export function names(query: string, about: string): boolean {
