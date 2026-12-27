@@ -232,10 +232,12 @@ export class SqliteStore implements MemoryStore {
       CASE WHEN ${ways.map((_, i) => `n.content LIKE @way${i} OR n.headline LIKE @way${i}`).join(' OR ')} THEN lyntai_words(n.headline || char(10) || n.content, @words) ELSE 0 END AS held ${which}) WHERE held > 0`,
     { ...values, words: words.join('\n'), ...Object.fromEntries(ways.map((way, i) => [`way${i}`, `%${way}%`])) }) as { id: number; wording: number; held: number; over: number }[]
     if (rows.length === 0) return []
-    const weights = new Map(this.#all(`SELECT n.engine = @own AS wording, COUNT(*) AS "all", SUM(${isOver}) AS over ${which} GROUP BY 1`, values).map(({ wording, all, over }) => [wording as number, words.map((_, i) => {
+    const counts = new Map(this.#all(`SELECT n.engine = @own AS wording, COUNT(*) AS "all", SUM(${isOver}) AS over ${which} GROUP BY 1`, values).map(({ wording, all, over }) => [wording as number, words.map((_, i) => {
       const those = rows.filter((row) => row.wording === wording && row.held & 2 ** i), now = those.filter((row) => !row.over), [n, of] = now.length > 0 ? [now.length, all - over] : [those.length, all]
-      return more && n > Math.max(of / 10, 10) ? 0 : Math.max(Math.log((of - n + 0.5) / (n + 0.5)), 1e-6)
+      return { n, of, isLittle: more && n > Math.max(of / 10, 10) }
     })]))
+    // a word too common in the entries to count doesn't count in their wordings either. Few wordings hold it, so one with that word alone would outrank an entry that holds the whole query
+    const weights = new Map([...counts].map(([wording, all]) => [wording, all.map(({ n, of, isLittle }, i) => (isLittle || counts.get(0)?.[i]!.isLittle ? 0 : Math.max(Math.log((of - n + 0.5) / (n + 0.5)), 1e-6)))]))
     return rows.map((row): [number, number] => [row.id, weights.get(row.wording)!.reduce((sum, weight, i) => sum + (row.held & 2 ** i ? weight : 0), 0)]).filter(([, score]) => score > 0)
   }
 

@@ -27,6 +27,14 @@ test('a short name is found beside longer words, and a character that is a name'
   assert.deepEqual([await first('something about Go'), await first('云 今天'), await first('云')], [go.id, cloud.id, cloud.id])
 })
 
+test('a word too common to count in the entries does not count in their other wordings either', async (t) => {
+  const memory = memoryOf(t), boilers: number[] = []
+  for (let i = 0; i < 40; i++) await memory.remember({ ...home, content: `第${i}次散步，回来晚了。`, foundBy: Array.from({ length: 10 }, (_, k) => `walk ${i} ${k}`) })
+  for (let i = 0; i < 12; i++) boilers.push((await memory.remember({ ...home, content: `The boiler broke again, day ${i}, and somebody mended it.` })).id)
+  const { id } = await memory.remember({ ...home, content: 'Nobody came.', foundBy: ['算了'] }), found = async (query: string) => ids((await memory.recall({ taskKey: 'me', query, lens: 'lookup', limit: 13 })).items)
+  assert.deepEqual([(await found('boiler 了')).slice(0, 12).sort(), (await found('算了'))[0]], [[...boilers].sort(), id])
+})
+
 test('more can be said of an entry by its id, without its words, and nothing else becomes of it', async (t) => {
   const memory = memoryOf(t), told = async (id: number) => (await memory.expand(id, { lens: 'lookup' })).items[0]!
   const { id } = await memory.remember({ ...home, kind: 'promise', content: 'I bring the ladder back.', occurrence: 'm17', by: 'Otto', metadata: { pinned: 'yes' } })
