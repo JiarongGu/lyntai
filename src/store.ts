@@ -74,7 +74,8 @@ export interface Which {
   content?: string
   kind?: string
   occurrence?: string
-  story?: string
+  /** A story name, or `true` for any. */
+  story?: string | true
   source?: string
   metadata?: Record<string, string>
   rechecked?: boolean

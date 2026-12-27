@@ -11,7 +11,7 @@ import { sharedWords } from '../src/companions.ts'
 import { dreaming, dreamOf } from '../src/dreaming/index.ts'
 import { openMemory, type Memory, type MemoryOptions } from '../src/index.ts'
 import { matterOf, openMatters } from '../src/matters.ts'
-import { retrace } from '../src/retrace.ts'
+import { retrace, stories } from '../src/retrace.ts'
 import { folder, home, ids, memoryOf } from './help.ts'
 
 function fileOf(t: TestContext, name: string): string {
@@ -77,6 +77,17 @@ test('a file of the .NET library is read before it was ever opened for writing, 
   await read(alone(path))
   assert.ok(readFileSync(path).equals(bytes), 'and not a byte of it is changed')
   await read(path), await read(alone(path))
+})
+
+test('a story named by a .NET sample is listed, and a conversation key of an application is not', async (t) => {
+  const path = fileOf(t, 'first'), db = new DatabaseSync(path), note = db.prepare('UPDATE lyntai_memory_node SET metadata = ? WHERE content = ?')
+  note.run(JSON.stringify({ 'moment.at': '2026-01-05T09:00:00.0000000+00:00', thread: 'the move' }), 'Mei lives in Berlin.'), note.run(JSON.stringify({ thread: 'chat 7' }), '小梅住在巴黎。')
+  db.close()
+  for (const way of [alone(path), path]) {
+    const memory = memoryOf(t, {}, way)
+    assert.deepEqual([(await stories(memory, 'me')).map((s) => [s.name, s.entries]), (await memory.entries({ taskKey: 'me', story: true })).map((i) => i.content)], [[['the move', 1]], ['Mei lives in Berlin.']])
+    memory.close()
+  }
 })
 
 test('a file of a later version tells all that somebody said in it, with who, when, and what it is found by', async (t) => {

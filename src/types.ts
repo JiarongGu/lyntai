@@ -372,7 +372,8 @@ export interface EntriesQuery {
   kind?: string
   /** Match the stored event ID, including on ended entries. */
   occurrence?: string
-  story?: string
+  /** Match this story name, or any entry that names a story with `true`. */
+  story?: string | true
   source?: string
   /** Require every supplied key and value to match. */
   metadata?: Record<string, string>

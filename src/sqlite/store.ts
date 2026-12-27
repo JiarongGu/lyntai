@@ -28,6 +28,10 @@ const ownerOf = 'CAST(substr(n.occurrence, 5) AS INTEGER)'
 const inReach = `n.engine IN (@engine, @own) AND n.task_key = @taskKey AND (@scope IS NULL OR n.scope = @scope) AND n.standing IS CASE n.engine WHEN @own THEN @cue ELSE @standing END AND (@kind IS NULL OR n.entry_kind = @kind)`
 const meant = `CASE n.engine WHEN @own THEN ${ownerOf} ELSE n.id END`
 
+/** Entries that name a story. A .NET sample stored the name as `thread`, which an application may use for its conversation key, so `thread` counts only next to that sample's `moment.at`. */
+const inStory = `(SELECT node_id FROM lyntai_memory_node_meta WHERE key IN (${namesOf.story.filter((key) => key !== 'thread').map((key) => `'${key}'`).join(', ')})
+  UNION ALL SELECT m.node_id FROM lyntai_memory_node_meta m CROSS JOIN lyntai_memory_node_meta s ON s.node_id = m.node_id AND s.key = 'thread' WHERE m.key = 'moment.at')`
+
 /** With more words and pairs than these to go by, a question is not looked through for short words. */
 const enoughTerms = 64
 
@@ -182,10 +186,10 @@ export class SqliteStore implements MemoryStore {
   }
 
   list({ taskKey, ids, scope, content, kind, occurrence, story, source, metadata = {}, rechecked }: Which): Node[] {
-    const has = [...(story === undefined ? [] : [[namesOf.story, story] as const]), ...(source === undefined ? [] : [[namesOf.source, source] as const]), ...Object.entries(metadata).map(([key, value]) => [[keptAs(key)], value] as const)]
+    const has = [...(typeof story === 'string' ? [[namesOf.story, story] as const] : []), ...(source === undefined ? [] : [[namesOf.source, source] as const]), ...Object.entries(metadata).map(([key, value]) => [[keptAs(key)], value] as const)]
     const values = Object.fromEntries(has.flatMap(([keys, value], i) => [[`keys${i}`, JSON.stringify(keys)], [`value${i}`, value]]))
-    return this.#nodes(`${ids ? `${byIds} AND +` : ''}n.engine = @engine AND n.task_key = @taskKey${scope === undefined ? '' : ' AND n.scope = @scope'} AND (@kind IS NULL OR n.entry_kind = @kind)${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~'"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
-      ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, hash: content === undefined ? undefined : hashOf({ content }), kind, occurrence, ...values }).filter((n) => (story === undefined || n.story === story) && (source === undefined || n.source === source))
+    return this.#nodes(`${ids ? `${byIds} AND +` : ''}n.engine = @engine AND n.task_key = @taskKey${scope === undefined ? '' : ' AND n.scope = @scope'} AND (@kind IS NULL OR n.entry_kind = @kind)${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~'"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${story === true ? ` AND n.id IN ${inStory}` : ''}${has.map((_, i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE value = @value${i} AND key IN (SELECT value FROM json_each(@keys${i})))`).join('')}
+      ORDER BY n.id`, { taskKey, ids: ids && listed(ids), scope, hash: content === undefined ? undefined : hashOf({ content }), kind, occurrence, ...values }).filter((n) => (story === undefined || (story === true ? n.story !== undefined : n.story === story)) && (source === undefined || n.source === source))
   }
 
   #nodes(where: string, values: Row): Node[] {

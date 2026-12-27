@@ -166,7 +166,7 @@ the count upgraded from headlines to full text. Stop iterating to stop work.
 
 | Call | Result |
 | --- | --- |
-| `entries({ taskKey, ...filters })` | Full `MemoryItem[]` in event order. All supplied filters must match. Use `ids`, `scope`, exact `content`, `kind`, `occurrence`, `story`, `source`, `metadata` (all supplied pairs), `where` or `validity` (default `'history'`). Includes isolated kinds. |
+| `entries({ taskKey, ...filters })` | Full `MemoryItem[]` in event order. All supplied filters must match. Use `ids`, `scope`, exact `content`, `kind`, `occurrence`, `story` (a name, or `true` for any), `source`, `metadata` (all supplied pairs), `where` or `validity` (default `'history'`). Includes isolated kinds. |
 | `around(id, { taskKey?, before?, after?, where? } = {})` | Full `MemoryItem[]` including the entry and up to 3 visible neighbors each side by default. Uses a shared `threadKey` value, then a shared source, then scope. Skips derived and isolated neighbors. |
 | `texts(ids)` | `{ id, text, vector?, model? }[]`, every text that finds these entries: the content of each, then its `foundBy` wordings in order. `vector` is a `Float32Array` as stored, made by `model`. Absent if the text wasn't embedded. No model call. |
 | `sources(taskKey, scope?)` | `{ scope, source?, entries, latest }[]` by recency. Counts current originals. Isolated, derived, ended and future entries don't count. |

@@ -2,6 +2,7 @@
 
 import { dayOf, inTime, oneLine, whenOf } from './entries.ts'
 import { answered, Given, Mistake } from './given.ts'
+import { onlyKnown, type Names } from './known.ts'
 import type { Memory } from './memory.ts'
 import type { MemoryItem, Tool, Where } from './types.ts'
 
@@ -41,8 +42,9 @@ export interface RetraceQuery {
  * follows story names, sources, replacements, resolutions and `same-story` links. An isolated ID can return a
  * single item.
  */
-export async function retrace(memory: Memory, { taskKey, query, id, limit = Infinity, where, links = [] }: RetraceQuery): Promise<Story[]> {
-  const known = new Map<number, MemoryItem>()
+export async function retrace(memory: Memory, asked: RetraceQuery): Promise<Story[]> {
+  onlyKnown('retrace', asked, { taskKey: true, query: true, id: true, limit: true, where: true, links: true } satisfies Names<RetraceQuery>)
+  const { taskKey, query, id, limit = Infinity, where, links = [] } = asked, known = new Map<number, MemoryItem>()
   /** Those of these entries that can be part of a story: all but what was derived from it. */
   async function load(ids: number[]): Promise<MemoryItem[]> {
     const missing = ids.filter((i) => !known.has(i))
@@ -89,10 +91,16 @@ export async function retrace(memory: Memory, { taskKey, query, id, limit = Infi
     return ids
   }
 
+  let isAnyNamed: boolean | undefined
+  /** Whether any entry names a story. The filter accepts the first one only, so no other is loaded in full. */
+  const anyNamed = async () => { let one = false; return isAnyNamed ??= (await memory.entries({ taskKey, story: true, where: (e) => !one && !e.derived && (one = true) })).length > 0 }
+
   /** The names of the stories nearest to an entry that names none. */
   async function namesNear(item: MemoryItem): Promise<string[]> {
     const seen = new Set([item.id])
-    for (let frontier = [item]; frontier.length > 0;) {
+    for (let frontier = [item], steps = 0; frontier.length > 0; steps++) {
+      // two steps are cheap. Without any named story, the search would go on through everything connected, which can be most of the memory
+      if (steps === 2 && !await anyNamed()) return []
       frontier = await load([...new Set((await tiesOf(frontier.map((i) => i.id))).map((t) => t.other).filter((i) => !seen.has(i)))])
       for (const i of frontier) seen.add(i.id)
       const names = new Set(frontier.flatMap((i) => i.story ?? []))
@@ -156,7 +164,7 @@ export interface StoryName {
 
 /** List named stories with counts and time ranges, latest event first. */
 export async function stories(memory: Memory, taskKey: string, { where }: { where?: Where } = {}): Promise<StoryName[]> {
-  const items = await memory.entries({ taskKey, where: (e) => e.story !== undefined && !e.derived && (where?.(e) ?? true) })
+  const items = await memory.entries({ taskKey, story: true, where: (e) => !e.derived && (!where || where(e)) })
   return [...Map.groupBy(items, (i) => i.story!)].map(([name, own]) => ({ name, entries: own.length, first: whenOf(own[0]!), latest: whenOf(own.at(-1)!) }))
     .sort((a, b) => b.latest.getTime() - a.latest.getTime() || (a.name < b.name ? -1 : 1))
 }

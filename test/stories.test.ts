@@ -123,6 +123,24 @@ test('matters can be opened, raised, settled and dropped inside a change, and ro
   }
 })
 
+test('retrace does not read everything connected to an entry when no story has a name', async (t) => {
+  const memory = memoryOf(t), said: number[] = []
+  for (let i = 0; i < 120; i++) said.push((await memory.remember({ ...home, content: `Line ${i}.` })).id)
+  // each comes from three lines and shares two of them with the next, so all are connected
+  const made: number[] = []
+  for (let i = 0; i < 100; i++) made.push((await memory.remember({ ...home, content: `Of line ${i}.`, from: said.slice(i, i + 3) })).id)
+  const read = new Set<number>(), watched = new Proxy(memory, { get: (_, key) => { const it = memory[key as 'entries']; return key !== 'entries' ? (it as Function).bind(memory) : async (query: { taskKey: string }) => { const items = await memory.entries(query); for (const i of items) read.add(i.id); return items } } })
+  const [story] = await retrace(watched, { taskKey: 'me', id: made[50]! })
+  assert.deepEqual([ids(story!.items), read.size < 20], [[...said.slice(50, 53), made[50]], true], `${read.size} were read`)
+
+  // a story that has a name is still found several steps away
+  const [far, on, nearer, named] = await Promise.all(['Far off.', 'Farther on.', 'Nearer.', 'The night of the play.'].map(async (content, i) => (await memory.remember({ ...home, content, story: i === 3 ? 'the play' : undefined })).id))
+  for (const [a, b] of [[far, on], [on, nearer], [nearer, named]]) await memory.link(a!, b!, { kind: 'same-story' })
+  assert.deepEqual((await retrace(memory, { taskKey: 'me', id: far })).map((s) => [s.name, ids(s.items)]), [['the play', [far, on, nearer, named]]])
+  assert.deepEqual((await stories(memory, 'me')).map((s) => [s.name, s.entries]), [['the play', 1]])
+  await assert.rejects(retrace(memory, { taskKey: 'me', id: far, ...{ limt: 3 } }), /retrace: unknown name 'limt'/)
+})
+
 test('two matters that ended in the same words ended each by itself', async (t) => {
   for (const [calls, done] of [[['Call Mei.', 'Call Lin.'], 'Called.'], [['给小梅打电话。', '给小林打电话。'], '打过了。']] as const) {
     const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), ended: number[] = []
