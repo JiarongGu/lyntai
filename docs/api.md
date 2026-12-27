@@ -203,7 +203,9 @@ transaction. The `Changes` object expires when the callback exits.
 Inside the callback use synchronous `remember` (returns an ID), `amend`, `link`,
 `end`, `reopen`, `confirm`, `forget`, `note`, `notes` and `ties`.
 `unlink(from, to, { kind, symmetric? })` removes a link. `entry(id)` returns the
-latest `MemoryEntry` or `undefined`. `derivedFrom(ids)` returns dependent IDs.
+latest `MemoryEntry` or `undefined`. `entries(query)` and `due(query)` list full items like the
+methods above, including what this change has written. `derivedFrom(ids)` returns dependent IDs.
+[Open matters](extensions.md#write-a-batch-as-one) can take part too.
 Compare `revision` here after any wait. [Worked example](extensions.md#build-an-extension).
 
 `note(taskKey, name, value?) → void` stores a JSON value or deletes the named note

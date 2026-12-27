@@ -3,7 +3,8 @@
 import { randomUUID } from 'node:crypto'
 import { oneLine } from './entries.ts'
 import { answered, Given, keptUnseen } from './given.ts'
-import type { Memory } from './memory.ts'
+import { onlyKnown, type Names } from './known.ts'
+import type { Changes, Memory } from './memory.ts'
 import type { MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
 
 /** How it is written in an entry's `recheck`, and what goes before its `occurrence`, so that an event told in the same words is another entry. */
@@ -26,9 +27,15 @@ export function matterOf(item: MemoryItem, now = new Date()): Matter | undefined
 /** Pass the matter you read to check its revision before modifying it. */
 export type Read = Pick<MemoryItem, 'id' | 'taskKey'> & { revision?: number }
 
+/** Which matters to list. */
+export interface MatterQuery { taskKey: string; scope?: string; where?: Where }
+/** Which matters to bring up now. */
+export interface DueMatters extends MatterQuery { quietDays: number | ((matter: Matter) => number); limit?: number }
+/** How to open a matter. */
+export interface Opening { from?: string | Date; where?: Where }
+
 /** Track explicitly open questions and promises in this memory. The clock defaults to system time. */
 export function openMatters(memory: Memory, { now = () => new Date() }: { now?: () => Date } = {}) {
-  const all = async (which: { taskKey: string; scope?: string; where?: Where }): Promise<Matter[]> => (await memory.due(which)).flatMap((item) => matterOf(item, now()) ?? [])
 
   /**
    * The open matter a telling repeats: the one with its occurrence; else one in the same words that came from the same entries, or from none, the one brought up last. What is said by
@@ -41,57 +48,82 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
     return from.length === 0 ? alike[0] : alike.find((m) => from.every((id) => m.from?.includes(id))) ?? alike.find((m) => !m.from)
   }
 
+  const among = (items: MemoryItem[]): Matter[] => items.flatMap((item) => matterOf(item, now()) ?? [])
+  function dueOf(matters: Matter[], { quietDays, limit = 10 }: DueMatters): Matter[] {
+    const at = now().getTime(), quiet = (m: Matter) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000
+    const due = matters.filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) <= at))
+    const turn = (m: Matter) => (m.raised ?? m.opens)?.getTime() ?? Infinity
+    return due.sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined) || turn(a) - turn(b) || a.id - b.id).slice(0, limit)
+  }
+  function whichOf({ quietDays, limit: _, ...which }: DueMatters): MatterQuery {
+    // without it, a matter that was raised once would never be due again
+    if (typeof quietDays !== 'function' && !(quietDays >= 0)) throw new TypeError('due: quietDays is required. Pass a number of days from 0 up, or a function of the matter')
+    return which
+  }
+
+  /**
+   * Use the book inside `memory.change`, together with other writes that succeed or fail as one. Every method does the
+   * same as on the book and returns its result at once, without a promise. `open` returns `{ id }`.
+   */
+  function within(change: Changes) {
+    const all = (which: MatterQuery): Matter[] => among(change.due(which))
+    return {
+      open(write: MemoryWrite, opening: Opening = {}): { id: number } {
+        onlyKnown('open', opening, { from: true, where: true } satisfies Names<Opening>)
+        const { from, where } = opening, { taskKey, scope, content, occurrence } = write, held = sameAs(write, all({ taskKey, scope, where }))
+        if (!held && occurrence !== undefined && change.entries({ taskKey, scope, occurrence: `${mark}/${occurrence}`, where: (e) => e.content === content }).length > 0) {
+          throw new Error(`the matter told as '${occurrence}' is over; under another occurrence it is open again`)
+        }
+        const opens = from === undefined ? held?.opens : typeof from === 'string' ? startOf(from) : from
+        return { id: change.remember({ ...write, occurrence: held?.occurrence ?? `${mark}/${occurrence ?? randomUUID()}`, recheck: opens ? `${mark};from=${opens.toISOString().replace('Z', '0000+00:00')}` : mark }) }
+      },
+      all,
+      due: (which: DueMatters): Matter[] => dueOf(all(whichOf(which)), which),
+      raised({ id, taskKey, revision }: Read): boolean {
+        const entry = change.entry(id)
+        if (!entry?.recheck?.startsWith(mark) || entry.taskKey !== taskKey || (revision !== undefined && entry.revision !== revision) || (entry.validity?.end && entry.validity.end <= now())) return false
+        change.confirm(id, { taskKey, at: now() })
+        return true
+      },
+      settle({ id, taskKey, revision }: Read, outcome: Omit<MemoryWrite, 'taskKey'>): number | undefined {
+        const entry = change.entry(id)
+        if (entry?.taskKey !== taskKey || entry.validity?.end || (revision !== undefined && entry.revision !== revision)) return undefined
+        return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id] })
+      },
+      drop: ({ id, taskKey, revision }: Read, reason: string): boolean => (revision === undefined || change.entry(id)?.revision === revision) && change.end(id, { taskKey, reason }),
+    }
+  }
+
   return {
+    within,
+
     /**
      * Open a matter or refresh a matching open one. Set `from` to a Date or local YYYY-MM-DD string. Reuse the
      * existing reminder by omitting `from`. Choose a new occurrence after resolution. With `where`, a hidden matter
      * is never the matching one.
      */
-    async open(write: MemoryWrite, { from, where }: { from?: string | Date; where?: Where } = {}): Promise<{ id: number }> {
-      const { taskKey, scope, content, occurrence } = write, held = sameAs(write, await all({ taskKey, scope, where }))
-      if (!held && occurrence !== undefined && (await memory.entries({ taskKey, scope, occurrence: `${mark}/${occurrence}`, where: (e) => e.content === content })).length > 0) {
-        throw new Error(`the matter told as '${occurrence}' is over; under another occurrence it is open again`)
-      }
-      const opens = from === undefined ? held?.opens : typeof from === 'string' ? startOf(from) : from
-      const { id } = await memory.remember({ ...write, occurrence: held?.occurrence ?? `${mark}/${occurrence ?? randomUUID()}`, recheck: opens ? `${mark};from=${opens.toISOString().replace('Z', '0000+00:00')}` : mark })
-      return { id }
-    },
+    open: (write: MemoryWrite, opening?: Opening): Promise<{ id: number }> => memory.change((change) => within(change).open(write, opening)),
 
     /** List all open matters, including those scheduled for later. */
-    all,
+    all: async (which: MatterQuery): Promise<Matter[]> => among(await memory.due(which)),
 
     /**
      * Return up to 10 due matters by default, never raised first. Supply `quietDays` as a number or function. An
      * agreed later reminder overrides the quiet period. This read makes no changes.
      */
-    async due({ quietDays, limit = 10, ...which }: { taskKey: string; scope?: string; quietDays: number | ((matter: Matter) => number); limit?: number; where?: Where }): Promise<Matter[]> {
-      const at = now().getTime(), quiet = (m: Matter) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000
-      const due = (await all(which)).filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) <= at))
-      const turn = (m: Matter) => (m.raised ?? m.opens)?.getTime() ?? Infinity
-      return due.sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined) || turn(a) - turn(b) || a.id - b.id).slice(0, limit)
-    },
+    due: async (which: DueMatters): Promise<Matter[]> => dueOf(among(await memory.due(whichOf(which))), which),
 
     /** Record an actual mention. Returns false for a closed, missing or stale matter. */
-    raised: ({ id, taskKey, revision }: Read): Promise<boolean> => memory.change((change) => {
-      const entry = change.entry(id)
-      if (!entry?.recheck?.startsWith(mark) || entry.taskKey !== taskKey || (revision !== undefined && entry.revision !== revision) || (entry.validity?.end && entry.validity.end <= now())) return false
-      change.confirm(id, { taskKey, at: now() })
-      return true
-    }),
+    raised: (matter: Read): Promise<boolean> => memory.change((change) => within(change).raised(matter)),
 
     /**
      * End the matter and write a separate outcome atomically. Returns the outcome ID or `undefined` for a stale or
      * ended matter.
      */
-    settle: ({ id, taskKey, revision }: Read, outcome: Omit<MemoryWrite, 'taskKey'>): Promise<number | undefined> => memory.change((change) => {
-      const entry = change.entry(id)
-      if (entry?.taskKey !== taskKey || entry.validity?.end || (revision !== undefined && entry.revision !== revision)) return undefined
-      return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id] })
-    }),
+    settle: (matter: Read, outcome: Omit<MemoryWrite, 'taskKey'>): Promise<number | undefined> => memory.change((change) => within(change).settle(matter, outcome)),
 
     /** End the matter with a reason and no outcome entry. Returns whether it changed. */
-    drop: ({ id, taskKey, revision }: Read, reason: string): Promise<boolean> => memory.change((change) =>
-      (revision === undefined || change.entry(id)?.revision === revision) && change.end(id, { taskKey, reason })),
+    drop: (matter: Read, reason: string): Promise<boolean> => memory.change((change) => within(change).drop(matter, reason)),
   }
 }
 

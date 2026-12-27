@@ -94,6 +94,35 @@ test('two who say it in the same words have two matters, and one that was number
   assert.equal(matterOf((await memory.expand(event.id)).items[0]!), undefined)
 })
 
+test('matters can be opened, raised, settled and dropped inside a change, and roll back with it', async (t) => {
+  for (const [said, promise, done, again] of [['We talked of the ladder.', 'Give Otto the ladder back.', 'Otto has the ladder.', 'Ring Lin.'], ['我们说起了梯子。', '把梯子还给小鹿。', '梯子还给小鹿了。', '给小林打电话。']] as const) {
+    const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), open = async () => (await book.all({ taskKey: 'me' })).map((m) => [m.id, m.content])
+    await assert.rejects(memory.change((change) => {
+      const from = change.remember({ ...home, content: said })
+      book.within(change).open({ ...home, content: promise, from: [from] })
+      change.remember({ ...home, content: ' ' })
+    }), /content is blank/)
+    assert.deepEqual([(await memory.count('me')).entries, await open()], [0, []])
+
+    const { id } = await memory.change((change) => {
+      const matters = book.within(change), from = change.remember({ ...home, content: said }), first = matters.open({ ...home, content: promise, from: [from] }, { from: '2025-12-31' })
+      // reads inside the change see what it has written
+      assert.deepEqual([matters.open({ ...home, content: promise }), matters.all({ taskKey: 'me' }).map((m) => [m.id, m.opens]), matters.due({ taskKey: 'me', quietDays: 3 }).map((m) => m.id)], [first, [[first.id, new Date(2025, 11, 31)]], [first.id]])
+      matters.open({ ...home, content: again })
+      return first
+    })
+    assert.deepEqual((await open()).map(([, text]) => text), [promise, again])
+    const outcome = await memory.change((change) => { const matters = book.within(change), [first, second] = matters.all({ taskKey: 'me' }); return [matters.raised(first!), matters.settle(first!, { scope: 'home', content: done }), matters.drop(second!, 'no need'), matters.drop(second!, 'no need')] })
+    assert.deepEqual([outcome.map((o) => typeof o), outcome[0], outcome[2], outcome[3], await open(), (await memory.expand(id)).items[0]?.validity?.supersededBy], [['boolean', 'number', 'boolean', 'boolean'], true, true, false, [], outcome[1]])
+    // concurrent calls with the same words open one matter, since each checks and writes in one transaction
+    const both = await Promise.all([1, 2].map(() => book.open({ ...home, content: again })))
+    assert.equal(new Set(both.map((b) => b.id)).size, 1)
+    await assert.rejects(book.open({ ...home, content: said }, { form: '2026-01-01' } as object), /open: unknown name 'form'/)
+    await assert.rejects(book.due({ taskKey: 'me' } as never), /quietDays is required/)
+    assert.equal((await open()).length, 1)
+  }
+})
+
 test('two matters that ended in the same words ended each by itself', async (t) => {
   for (const [calls, done] of [[['Call Mei.', 'Call Lin.'], 'Called.'], [['给小梅打电话。', '给小林打电话。'], '打过了。']] as const) {
     const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), ended: number[] = []

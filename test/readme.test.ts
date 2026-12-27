@@ -163,6 +163,8 @@ test('README and guide examples run independently and give the documented result
   assert.match(matters.opening, /Give Lin the book back/)
   assert.doesNotMatch(matters.opening, /Call Mei/)
   assert.deepEqual(matters.stillOpen.map((i: MemoryItem) => i.content), ['Call Mei.'])
+  const batched = await run('book.within(change)', 'none, ladder, open')
+  assert.deepEqual([batched.none, batched.open.map((m: MemoryItem) => [m.id, m.content, m.from])], [[], [[batched.ladder, 'Give Otto the ladder back.', [batched.ladder - 1]]]])
   assert.deepEqual((await run('heart.beside', 'beside')).beside.map((i: MemoryItem) => i.content), ['Her voice shook, and I wanted to stay.'])
   const shared = await run('sharedWords', 'again, current, pending')
   assert.deepEqual([shared.again.text, shared.current[0].text, shared.pending], ['Xiaoman wants to be alone', 'Xiaoman wants company', []])

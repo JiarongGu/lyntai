@@ -45,6 +45,52 @@ Pass its ID in the write's `from` array. The event stays true after resolution.
 | `raised(matter)` | Boolean. Records the mention. |
 | `settle(matter, outcome)` | New outcome ID or `undefined`. The outcome is a write without `taskKey`. Identical resolutions get distinct IDs by default. |
 | `drop(matter, reason)` | Boolean. Ends the matter without an outcome entry. |
+| `within(change)` | The six calls above for use in a transaction, [synchronous](#write-a-batch-as-one). |
+
+### Write a batch as one
+
+`book.within(change)` gives the same calls inside [`memory.change`](api.md#change). They return
+their results at once, without a promise, and take effect only if the whole callback succeeds.
+
+```js
+import { openMemory } from 'lyntai'
+import { openMatters } from 'lyntai/matters'
+
+const memory = openMemory(':memory:')
+const book = openMatters(memory)
+const here = { taskKey: 'home', scope: 'people' }
+
+async function keep(messages) {
+  return memory.change(change => {
+    const matters = book.within(change)
+    return messages.map(({ text, promise }) => {
+      const id = change.remember({ ...here, content: text })
+      return promise ? matters.open({ ...here, content: promise, from: [id] }).id : id
+    })
+  })
+}
+
+await keep([
+  { text: 'Otto lent us his ladder.', promise: 'Give Otto the ladder back.' },
+  { text: ' ' }, // Blank text is an error, so nothing above is stored either.
+]).catch(error => console.log(error.message))
+const none = await memory.entries({ taskKey: 'home' })
+const [ladder] = await keep([
+  { text: 'Otto lent us his ladder.', promise: 'Give Otto the ladder back.' },
+])
+const open = await book.all({ taskKey: 'home' })
+console.log(none.length, open[0].id === ladder) // 0 true
+memory.close()
+```
+
+### Find a matter by your own event ID
+
+A matter's `occurrence` reads back as `open-matter/` followed by the ID you gave, or by a
+random one. The prefix keeps the matter apart from an event told in the same words. So look
+one up with `memory.entries({ taskKey, occurrence: 'open-matter/m17' })`, and strip the prefix
+before you compare it with your ID. Pass `m17` without the prefix to `open`.
+
+### Revisions and repeats
 
 Pass the returned matter to include its `revision` in the check. Stale reads can fail.
 Repeatedly opening the same pending matter preserves its ID and date unless rescheduled.
