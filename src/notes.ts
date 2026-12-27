@@ -94,7 +94,7 @@ const matter = 'open-matter'
  * Which happening a write is, where it does not say so itself. The same words by somebody else, at another time or in another story
  * are another one.
  */
-export function occurrenceOf({ occurrence, followUp, by, at, story, source = '' }: MemoryWrite): string | undefined {
+export function occurrenceOf({ occurrence, followUp, by, at, story, source = '' }: Pick<MemoryWrite, 'occurrence' | 'followUp' | 'by' | 'at' | 'story' | 'source'>): string | undefined {
   if (followUp) return `${matter}/${occurrence ?? randomUUID()}`
   if (occurrence !== undefined || (by === undefined && !at && story === undefined)) return occurrence
   // as the samples made it, so that a happening they kept is the same one when it is told again

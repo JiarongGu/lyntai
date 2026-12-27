@@ -386,6 +386,17 @@ export class Store {
     return held
   }
 
+  /** Writes what is said beside the words of an entry, and nothing of how fresh it is; and which happening of these words it is, if that is another now. */
+  amend(id: number, { headline, grade, metadata, days, now }: Pick<NodeWrite, 'headline' | 'grade' | 'metadata' | 'days' | 'now'>, identity?: Identity): void {
+    this.#run(`UPDATE lyntai_memory_node SET headline = COALESCE(@headline, headline), grade = COALESCE(@grade, grade), metadata = COALESCE(@metadata, metadata),
+        days = COALESCE(@days, days), written_at = @now, content_hash = COALESCE(@hash, content_hash), occurrence = CASE WHEN @hash IS NULL THEN occurrence ELSE @occurrence END,
+        revision = revision + (COALESCE(@headline, headline) IS NOT headline OR COALESCE(@grade, grade) IS NOT grade OR COALESCE(@metadata, metadata) IS NOT metadata)
+      WHERE id = @id AND engine = @engine`, {
+      id, headline, grade: grade && grades[grade], metadata: metadataText(metadata), days: days?.join(' '), now: timeText(now), hash: identity && hashOf(identity), occurrence: identity?.occurrence,
+    })
+    if (headline !== undefined) indexPairs(this.#db, id)
+  }
+
   /** An entry. What is `gone` is none, whoever asks, but for `held` and what works out how entries stand. */
   node(id: number): Node | undefined {
     const row = this.#get(`${select()} WHERE n.id = @id AND n.engine = @engine`, { id })

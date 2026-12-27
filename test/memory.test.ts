@@ -132,6 +132,33 @@ test('the same words refresh one entry, and what the write leaves out stays', as
   assert.deepEqual([changed.metadata, changed.revision], [{ source: 'letter' }, 1])
 })
 
+test('more can be said of an entry by its id, without its words, and nothing else becomes of it', async (t) => {
+  const memory = memoryOf(t), told = async (id: number) => (await memory.expand(id, { lens: 'lookup' })).items[0]!
+  const promise = { ...people, kind: 'promise', content: 'I bring the ladder back.', occurrence: 'm17' }
+  const { id } = await memory.remember({ ...promise, by: 'Otto', metadata: { pinned: 'yes' } })
+  for (let i = 0; i < 5; i++) await memory.remember({ ...people, content: `It rained on day ${i}.` })
+  const before = await told(id)
+  memory.pass(3 * day)
+  await memory.amend(id, { taskKey: 'me', foundBy: ['who borrowed our steps'], note: 'He meant Sunday.' })
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'borrowed steps', kind: 'promise' })).items.map((i) => i.id), [id])
+  assert.deepEqual(await told(id), { ...before, note: 'He meant Sunday.', revision: before.revision + 1 }, 'no fresher, and come up on no other day')
+  assert.equal((await memory.count('me')).entries, 6)
+  // the same words without their kind are another entry
+  assert.notEqual((await memory.remember({ ...people, content: promise.content, occurrence: 'm17' })).id, id)
+
+  // who said it and when tell one happening from another: it is that one from then on
+  const rain = await memory.remember({ ...people, content: 'It snowed.' }), at = new Date(2025, 11, 24, 12)
+  await memory.amend(rain.id, { taskKey: 'me', by: 'Mei', at, headline: 'Snow' })
+  const snow = await told(rain.id)
+  assert.deepEqual([snow.by, snow.at, snow.days, snow.headline], ['Mei', at, ['2025-12-24'], 'Snow'])
+  assert.equal((await memory.remember({ ...people, content: 'It snowed.', by: 'Mei', at })).id, rain.id)
+  const lin = await memory.remember({ ...people, content: 'It snowed.', by: 'Lin' })
+  await assert.rejects(memory.amend(lin.id, { taskKey: 'me', by: 'Mei', at }), new RegExp(`entry ${rain.id} says this already`))
+  assert.equal((await told(lin.id)).by, 'Lin')
+  await assert.rejects(memory.amend(id, { taskKey: 'other', note: 'no' }), /there is no entry/)
+  await assert.rejects(memory.amend(id, { taskKey: 'me', by: ' ' }), /by is blank/)
+})
+
 test('an unused entry fades as others are written, using it brings it back, and an authoritative one never fades', async (t) => {
   const memory = memoryOf(t)
   const { id } = await memory.remember({ ...people, content: 'The plumber is called Otto.' })

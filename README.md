@@ -59,6 +59,7 @@ give them a time limit of your own, or do not wait for it.
 | | |
 |---|---|
 | `remember` | stores an entry; `supersedes` replaces others, `links` says what it has to do with others, `from` which it came from |
+| `amend` | says more of an entry by its id, without its words: other wordings to find it by, a note, a source, who said it |
 | `findUpdates` | the entries a new one may be a correction of, for you to confirm |
 | `recall` | finds, best first and what is authoritative after the rest, as headlines, matching passages or whole |
 | `expand` | opens one entry, with what it is tied to |
@@ -334,8 +335,11 @@ their words still count in how rare a word is; `beside: { dream: 0 }` keeps them
   `validity: 'history'`.
 - **A query is any words**: those somebody just said, or those you have in mind yourself. Where the one does not find it the other may, so ask twice
   rather than with both at once. What was said a moment ago is found as well.
-- **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters.
-- **The same words in one scope are one entry, as long as they speak of the time it held.** Said of another time they are another. Writing
+- **`foundBy`** gives an entry other wordings to be found by, such as how somebody may ask for it, or what is said when it matters. To an entry that is there
+  already `memory.amend(id, { taskKey: 'home', foundBy: ['…'] })` gives them, or a note, a source, a story, who said it and when: what is stated so
+  replaces what was, and the rest stays.
+- **The same words in one scope and of one `kind` are one entry, as long as they speak of the time it held.** Said of another time they are another, and so they
+  are of another `kind`, or when you leave out the one it has, under the same `occurrence` too: what was felt may be in the words of what was said. Writing
   them again refreshes it: what the write states replaces, what it leaves out stays. Once somebody has ended it they are a new entry, so a fact can come back and
   what held before stays as it was. An `occurrence`, such as a message's id, always makes them an entry of their own.
 - **Valid time is what the writer says.** `validFrom` and `validTo` say when a fact held, and `validity` reads what holds now, on

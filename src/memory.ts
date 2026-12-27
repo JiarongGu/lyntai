@@ -11,7 +11,7 @@ import { pairsIn } from './search-terms.ts'
 import { orderKinds, ownKinds, Store, timeText, type About, type Neighbour, type Node, type Seed } from './store.ts'
 import { names, subjectPrompt, subjectsIn } from './subjects.ts'
 import type {
-  AcceptOptions, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
+  AcceptOptions, Amendment, AroundOptions, Ask, Dream, DreamFinding, DreamOptions, DreamResult, Embedder, ExpandOptions, FollowUpQuery, Lens, MemoryCounts, MemoryEntry,
   MemoryItem, MemoryQuery, MemoryRecall, MemorySource, MemoryWrite, Reach, Reading, RetraceQuery, Story, StoryName, UndoOptions, UndoResult, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
 } from './types.ts'
 import { walk } from './walk.ts'
@@ -163,7 +163,7 @@ export class Memory {
   async remember(write: MemoryWrite): Promise<WriteResult> {
     const { taskKey, scope, content, kind, validFrom, validTo } = write
     if (!content.trim()) throw new TypeError('content is blank')
-    for (const name of ['occurrence', 'kind', 'by', 'source', 'story'] as const) if (write[name]?.trim() === '') throw new TypeError(`${name} is blank`)
+    notBlank(write, ['occurrence', 'kind', 'by', 'source', 'story'])
     if (write.followUp === '') throw new RangeError('followUp is blank')
     if (isDreamt(kind)) throw new RangeError(`kind '${kind}' is for what a dream wrote; name yours otherwise`)
     if (validFrom && validTo && validTo < validFrom) throw new RangeError('validTo is before validFrom')
@@ -205,8 +205,7 @@ export class Memory {
         const key = this.#options.threadKey, value = key && write.metadata?.[key]
         if (value) this.#order(id, this.#store.before(id, taskKey, { key, value }), 'follows-in-thread', 'precedes-in-thread')
       }
-      const wordings = write.foundBy && [...new Set(write.foundBy.map((w) => w.trim()).filter(Boolean))]
-      return { id, cues: wordings ? this.#store.keepCues({ ...identity, id, standing }, wordings, now) : [] }
+      return { id, cues: this.#keepCues({ ...identity, id, standing }, write.foundBy, now) }
     })
     this.#burst = burst
 
@@ -220,6 +219,35 @@ export class Memory {
       return this.#add(id, vector, subjects)
     })
     return { id, embedded: added === true && vector !== undefined, annotated: added === true && subjects !== undefined }
+  }
+
+  /**
+   * Says more of an entry, by its id and without its words: a note, a source, other wordings it is found by. What is stated replaces what was said of it
+   * before, and the rest stays. It has not come up again for that, nor is it fresher; and what has ended stays so.
+   *
+   * `by`, `at`, `story` and `source` tell one happening from another in the same words, unless the write named an `occurrence`. So it is refused to say
+   * what makes of the entry one that is there already.
+   */
+  async amend(id: number, { taskKey, ...stated }: Amendment): Promise<void> {
+    notBlank(stated, ['by', 'source', 'story'])
+    const now = this.#now()
+    const cues = this.#store.transaction(() => {
+      const node = this.#own(id, taskKey), { scope, content, kind, standing } = node, metadata = metadataOf(stated, node.metadata)
+      const isNamed = node.occurrence !== occurrenceOf(saidIn(node.metadata)), occurrence = isNamed || !metadata ? node.occurrence : occurrenceOf(saidIn(metadata))
+      const identity = { taskKey, scope, content, kind, occurrence }, isAnother = occurrence !== node.occurrence
+      const [same] = isAnother ? this.#store.inWords(identity) : []
+      if (same) throw new RangeError(`entry ${same.id} says this already, in the same words`)
+      // the day it was written stood for the day it was said, for as long as nobody told that
+      const days = stated.at && [...new Set([...daysOf(node).filter((day) => day !== dayOf(whenOf(node))), dayOf(stated.at)])].sort()
+      this.#store.amend(id, { ...stated, metadata, days, now }, isAnother ? identity : undefined)
+      return this.#keepCues({ ...identity, id, standing }, stated.foundBy, now)
+    })
+    const vectors = cues.length > 0 ? await this.#vectors(cues.map((c) => c.content), 'document') : undefined
+    if (vectors) this.#store.attempt(() => vectors.forEach((v, i) => this.#store.keepVector(cues[i]!.id, this.#options.embedder!.model, v)))
+  }
+
+  #keepCues(entry: Parameters<Store['keepCues']>[0], foundBy: string[] | undefined, now: Date): { id: number; content: string }[] {
+    return foundBy ? this.#store.keepCues(entry, [...new Set(foundBy.map((w) => w.trim()).filter(Boolean))], now) : []
   }
 
   /** Finds what the query matches and what is tied to it, best first, as headlines unless asked for more. */
@@ -1011,6 +1039,11 @@ interface Found extends Candidate {
   /** What the application makes of it. */
   weight: number
   reach?: Reach
+}
+
+/** What is stated has to say something. */
+function notBlank<K extends string>(stated: Partial<Record<K, string>>, names: K[]): void {
+  for (const name of names) if (stated[name]?.trim() === '') throw new TypeError(`${name} is blank`)
 }
 
 /** A number the application gave, which has to be one to be of any use. */

@@ -18,7 +18,8 @@ export interface MemoryWrite {
    */
   occurrence?: string
   /**
-   * What sort of entry it is, in a word of your own: `promise`, `feeling`, `recipe`. The same words of another kind are another entry.
+   * What sort of entry it is, in a word of your own: `promise`, `feeling`, `recipe`. The same words of another kind are another entry, and so they are
+   * without it: `amend` says more of an entry without telling its words again.
    * It is treated as any other, unless `openMemory` was told otherwise.
    */
   kind?: string
@@ -60,6 +61,12 @@ export interface MemoryWrite {
   /** What this entry has to do with others, as the writer knows it. */
   links?: MemoryLink[]
 }
+
+/**
+ * What can be said of an entry later, by its id: all that a write states beside the words, but for what sort of entry it is, how it is tied to others and
+ * when it held.
+ */
+export type Amendment = Pick<MemoryWrite, 'taskKey' | 'by' | 'at' | 'source' | 'story' | 'note' | 'foundBy' | 'headline' | 'grade' | 'metadata'>
 
 export interface MemoryLink {
   to: number
