@@ -1,9 +1,16 @@
 # lyntai
 
-Long-term memory for an application, kept in a SQLite file: what was said, what was decided, what was learned. It keeps, finds, and
-knows what has to do with what. A fact that changed gives way to the new one and stays readable as history. What thinks about all
-that stands on it from outside: dreams that go through the day at night, one thing looked back on from beginning to end, what is still
-unsettled, how something felt. And every part of it can be exchanged.
+Long-term memory for an application, kept in a SQLite file: what was said, what was decided, what was learned.
+
+What it sees to is **which of all that matters more**: what comes first when something is looked for, what has to do with what, what fades
+for not being used and what never may, what has given way to something newer and is history now. Keeping the words is the easy part.
+
+But what matters depends on who asks. An archive wants the one number it was asked for, however old; a companion, what came up yesterday;
+a project, the promise that nobody has kept yet. No rule is right for all of these, nor for good. So each has a default to begin with, and
+[each can be exchanged](#every-part-can-be-exchanged), for a number or a function of yours, once you have seen how it does with what you keep.
+
+What thinks about all that stands on it from outside: dreams that go through the day at night, one thing looked back on from beginning to
+end, what is still unsettled, how something felt.
 
 A library, not a service: no server, no window, no dependencies. It uses the SQLite inside Node, so it needs Node 24 or later,
 or the main process of an Electron that has it (45 does).
@@ -176,7 +183,7 @@ give them a time limit of your own, or do not wait for it. A question that is lo
 
 ## Every part can be exchanged
 
-What the memory does is said in parts that know nothing of one another. Each is a value or a function that you give to `openMemory`; leave it out and the usual one
+What matters more is for you to say, and these are the places to say it. What the memory does is said in parts that know nothing of one another. Each is a value or a function that you give to `openMemory`; leave it out and the usual one
 is there. Those of the package take options, so mostly it is enough to call one with yours.
 
 | part | what it says | the usual one | others that are there |

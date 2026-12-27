@@ -5,6 +5,8 @@ One npm package, `lyntai`: long-term memory in SQLite, ported from the memory of
 
 ## What it is
 
+- **It sees to which of all that is kept matters more.** That depends on who asks, and nobody works it out for good. So every rule about it is a default that can be exchanged; and a new idea of how to go about it comes as one more
+  part to try beside the others, not as the one that is right for all.
 - **One set of data.** Words are kept once, and everything else is a way through them.
 - **`lookup` is the library:** much, whole, in the order of the match, and nothing changes by it. It hands out what was said: what is `derived` leads it there, and is told itself only where there is nothing else to give. **`wander` is for what nobody
   thought of looking for:** who knows what they are after digs with `lookup`, and what is lacking then is an idea. It comes upon a few things and goes on by whatever ties them, and hands over little and short, each with the way that led there, to be opened by whoever finds it
