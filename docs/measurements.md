@@ -181,6 +181,74 @@ What dates changed in the trial:
 
 The copy judged existing texts only. No full night ran with it. `check: 'hard'`, folds and the later review of intuitions, which gets no dates either, were not tried. The same reader as above wrote the claims and judged the results.
 
+## Divided nights
+
+On December 29, 2026, the four kinds of work of a dream were given to different models with [`jobs`](dreaming.md#divide-the-work). Claude Sonnet 5.6 connected. Claude Haiku 5.5 checked at medium effort and shortened at low effort. The command line, its extra tokens and the ignored limits were as in the nights above. All runs used `preset: 'incremental'` with the default wording. The divided ones set `retryInvalid: true` and `review: false`.
+
+The material was the book fair of `scripts/nights.ts`, 36 messages in three nights, and the first conversation of LoCoMo (Maharana and others, 2024), 419 short messages in seven nights. For long originals the same conversation was used with every eight messages joined into one, which gives 61 originals of about 1,000 characters.
+
+Claude Opus 5.6 judged the accepted texts and links by their dated originals, without being told which way they came from. The author, another Claude Opus 5.6, read what it refused and all the fair's texts. **These are the same family of models, the samples are small, and neither reader was independent.** The way back counts LoCoMo's own questions, 150 of them, where one page of six entries by `wander` shows the evidence or a dream that cites it. It ran without an embedder. With the originals alone it was 5% for the short messages.
+
+### The whole of it, over long originals
+
+The divided runs shortened long originals and used `characterRuns`, which changes nothing for English.
+
+| Seven nights, 61 long originals, 2 runs each | One model for everything | Divided |
+| --- | ---: | ---: |
+| Calls to the connecting model | 20, 24 | 7, 7 |
+| Its input tokens | 248,968, 265,793 | 39,259, 38,407 |
+| Its output tokens | 37,109, 39,870 | 14,334, 15,362 |
+| Calls to the other model | 0, 0 | 17, 18 |
+| Its input tokens | 0, 0 | 133,272, 158,551 |
+| Its output tokens | 0, 0 | 59,514, 64,459 |
+| Texts and links accepted | 55, 45 | 40, 43 |
+| Refused by the judge | 0, 2 | 3, 0 |
+| Way back | 66%, 67% | 65%, 57% |
+| Originals cited | 44, 46 | 44, 47 |
+| Pairs of originals from different nights brought together | 182, 218 | 157, 187 |
+| Links between different nights | 9, 5 | 6, 5 |
+
+The connecting model read 85% less and wrote 61% less. The dreams brought together about a seventh fewer pairs from different nights on average, and one of the two runs led back to the evidence less often. Two runs of the same way differ by more than that. Of the three refused texts two call it apparent that two accounts of a hike are one incident, and the third says that a number is unclear. The author found none that turns a statement around or gives it to somebody else.
+
+### Over short messages
+
+| Seven nights, 419 short messages | One model, 2 runs | Divided, 1 run |
+| --- | ---: | ---: |
+| Input of the connecting model | 185,960, 204,167 | 132,086 |
+| Its output | 45,148, 48,560 | 27,106 |
+| Texts and links accepted | 80, 77 | 79 |
+| Refused by the judge | 0, 0 | 2 |
+| Way back | 53%, 46% | 47% |
+| Pairs from different nights | 427, 401 | 528 |
+
+Nothing here is long enough to shorten, so all of the saving comes from moving the check and leaving out the review. This run used an earlier wording of the second attempt and lost two texts to it.
+
+| Book fair, three nights | One model, 2 runs | Divided, 1 run | Divided, `characterRuns`, 2 runs |
+| --- | ---: | ---: | ---: |
+| Input of the connecting model | 17,685, 16,951 | 8,883 | 9,924, 9,837 |
+| Its output | 11,354, 9,891 | 6,188 | 6,113, 5,788 |
+| Texts standing at the end | 17, 16 | 17 | 11, 10 |
+| Of these out of date | 8, 8 | 8 | 3, 3 |
+| Links | 8, 6 | 8 | 7, 6 |
+
+With whole clauses as words, earlier Chinese dreams never came back, so nothing revised them. After three nights one text said that no repair of the table was recorded and another that it was repaired. With `characterRuns` some of them came back, and the connecting model revised those.
+
+### Who can do what
+
+- **Checking needs less.** Haiku judged 197 texts that Sonnet and Opus had proposed on other nights, with a soft check. A reader had found 193 of them right. Haiku refused one of the 193 and marked 7 as intuitions. The models that proposed them had refused none and marked 93, mostly for dates, which a check doesn't see. Of the four wrong ones Haiku let three pass and marked one. The larger models marked three and refused one. Of 39 invented wrong claims, each judged three times, the soft check refused 53 of 117 with Haiku, 54 with Sonnet and 55 with Opus.
+- **It misses the form more often.** Of 207 claims in the divided runs, the one where it connected included, Haiku gave 200 one verdict in the right form at the first attempt, and nine checks had to be asked twice. A second attempt used to name only the first claim without a verdict, and Haiku then answered that one alone. It names all of them now, and in the runs since then none was left without one.
+- **The separate review can go.** Twenty-four invented guesses were held against the messages of the next day, which prove 13 wrong and 4 right and leave 7 open. All of them were shown to the connecting model beside those messages. Without a review it revised 26 of 26 wrong ones, in two rounds, and none of the other 22. A review by Sonnet corrected 24 of 26, and one by Haiku 36 of 39 in three rounds with four corrections that weren't due. What is lost are confirmations. Sonnet's review confirmed 8 of 8.
+- **Connecting needs the most.** Haiku connected the fair once, with `characterRuns`. The judge refused only 1 of 27. But 20 of the 27 texts and links spoke of the rows of their prompt, such as “row 6”, which nobody can look up later. Sonnet did that in none of 274, over the fair and the long originals, with one model and divided. Of Haiku's 14 standing texts 8 were out of date.
+- **Copying is safer than retelling.** When Haiku retold each long original in about 200 characters, one line turned seven years of art into seven years of pottery. Copied passages of that length kept the words of the answer for 30 of 59 questions, against 31 for retold lines, and code can see whether they are there. It dropped 2 of 107.
+
+### What code alone could not do
+
+- **Skip the check where all words are in the sources.** Wrong claims reuse the words of their sources. The usual share of words found there was 93% for a wrong speaker and 85% for a mix-up of two things, against 64% for right claims. At a threshold of 90% it would have waved through 14 of 50 wrong claims and only 50 of 193 right ones.
+- **Merge texts that are nearly the same, or leave out very short ones.** Among 2,092 LoCoMo messages one pair shared nine tenths of its words. Very short messages were at most 0.3% of the bytes. A small difference is also often the news, such as another number.
+- **Shorten by cutting.** Of 59 questions whose answer stands in a long original, the first 320 characters kept the answer's words for 17 and the best matching passage for 16.
+
+Code did better at choosing what to read. For 35 new Chinese messages of a kitchen chat, 32 shared no whole clause with any earlier message, so the three nearest were chosen by place alone. They held 32% of the messages that dreams joined them with, and 47% with `characterRuns`. English is compared as before. Over 10,000 invented sentences choosing the neighbors of 60 new ones took 0.9 seconds instead of 0.2.
+
 ## Compare one night
 
 From the source checkout run `node scripts/night.ts` with `NIGHT_URL` set to a full Chat Completions endpoint, `NIGHT_MODEL` to the model ID and optionally `NIGHT_KEY` to its bearer token. Alternatively pass a local module path as the first argument. It must export an `ask` function of type `DreamAsk`. The built-in client sends the schema in the system message. Use the same adapter and model on both sides.

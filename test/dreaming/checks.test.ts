@@ -9,7 +9,7 @@ test('the default is incremental with a soft check, v2 and v7 read full rows', a
   assert.equal(typeof journal.dream,'function')
   assert.equal('propose' in journal,false)
   const {recipe, check} = planOptions({})
-  assert.deepEqual(recipe,{...dreamRecipes.incremental,bothEnds:false})
+  assert.deepEqual(recipe,{...dreamRecipes.incremental,bothEnds:false,characterRuns:false})
   assert.equal(check,'soft')
   for (const preset of ['v2','v7'] as const) {
     provider.propose(lesson)

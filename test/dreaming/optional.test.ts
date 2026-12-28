@@ -115,6 +115,16 @@ test('a repaired check cannot overturn a refusal or lose a valid row', async () 
   assert.equal(plan.after.skippedSources, 0)
 })
 
+test('a second check is told of every claim that has none', async () => {
+  const { provider, journal, book } = await fixture()
+  provider.propose(topic('first'), topic('second. And more'), topic('third'))
+  provider.check({ ...row, id: 2 })
+  provider.check({ ...row, id: 1 }, { ...row, id: 2, support: [[1], [2]] }, { ...row, id: 3 })
+  const plan = await journal.dream(book, { retryInvalid: true })
+  assert.match(provider.checks[1]!.system, /id 1 with 1 support arrays using sources 1 to 2, id 2 with 2 support arrays using sources 1 to 2, id 3 with 1/)
+  assert.deepEqual(plan.after.changes.map(c => c.text), ['first', 'second. And more', 'third'])
+})
+
 test('a negative check is final, and invalid fold checks cannot delete anything', async () => {
   const { provider, journal, book, read } = await fixture()
   for (const check of [{ ...row, wrongSpeaker: true }, { ...row, kept: [1] }]) {

@@ -2,14 +2,16 @@
 
 import type { Cancel } from '../core/models.ts'
 import { flag, listOf, objectOf, orNull, parsed, text, whole, type Parsed } from './json.ts'
-import type { DreamAsk, DreamCall, PlanOptions } from './records.ts'
+import type { DreamAsk, DreamCall, DreamJobs, PlanOptions } from './records.ts'
 import type { Asked } from './words.ts'
 
-/** Who proposes, and who checks and reviews. */
+/** Who is asked. */
 export interface Model {
   ask?: DreamAsk
   client?: string
 }
+/** Who shortens, who proposes, who checks and who reviews. */
+export type Models = Readonly<Record<keyof DreamJobs, Model>>
 
 export const citation = objectOf<{ source: number; quote: string | null }>({ source: whole, quote: text })
 export const candidate = objectOf<{ kind: string | null; text: string | null; reason: string | null; evidence: (ReturnType<typeof citation> | null)[] | null; revises: number | null; promote: boolean; use: string | null }>({
@@ -20,14 +22,15 @@ export const verdict = objectOf<{ id: number; support: (number[] | null)[] | nul
   id: whole, support: orNull(listOf(orNull(listOf(whole)))), contradicts: orNull(flag), kept: orNull(listOf(whole)), wrongSpeaker: flag, misattributed: flag,
 })
 export type Verdict = ReturnType<typeof verdict>
+export const shortened = objectOf<{ id: number; passages: (string | null)[] }>({ id: whole, passages: listOf(text) })
 export const review = objectOf<{ target: number; source: number; outcome: string | null }>({ target: whole, source: whole, outcome: text })
 
 /** Charge both attempts. Only describe errors we recognized, never interpolate a reply into instructions. */
-export async function asked(model: Model, words: Asked, field: 'changes' | 'checks' | 'reviews', data: string, options: PlanOptions, calls: DreamCall[], cancel?: Cancel, problem?: (rows: Parsed[]) => string | undefined) {
+export async function asked(model: Model, words: Asked, field: 'lines' | 'changes' | 'checks' | 'reviews', data: string, options: PlanOptions, calls: DreamCall[], cancel?: Cancel, problem?: (rows: Parsed[]) => string | undefined) {
   let prompt = words
   for (let attempt = 0; ; attempt++) {
     cancel?.signal?.throwIfAborted()
-    const { call, rows, hint } = await once(model, field !== 'changes', prompt, field, data, options, cancel)
+    const { call, rows, hint } = await once(model, field === 'checks' || field === 'reviews', prompt, field, data, options, cancel)
     const index = calls.push(call) - 1
     if (!options.retryInvalid || call.status === 'failed') return { call, rows, index }
     const issue = call.status === 'invalid-response' ? call.issue : problem?.(rows)
@@ -35,7 +38,7 @@ export async function asked(model: Model, words: Asked, field: 'changes' | 'chec
     call.status = 'invalid-response'
     call.issue = issue
     const correction = hint ?? issue
-    prompt = { ...words, instructions: words.instructions + `\nThe previous response was invalid. ${correction} Return only the corrected JSON object with a "${field}" array.` }
+    prompt = { ...words, instructions: words.instructions + `\nThe previous response was invalid. ${correction} Return only the corrected JSON object with a "${field}" array, without a code fence.` }
     if (attempt || calls.length >= options.maxCalls || options.room.sizeOf(data) > options.room.beside(prompt) + 2) return { call, rows, index }
   }
 }

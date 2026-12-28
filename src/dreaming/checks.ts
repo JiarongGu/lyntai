@@ -4,7 +4,7 @@ import type { Cancel } from '../core/models.ts'
 import { trim } from '../core/text/search-terms.ts'
 import { jsonText, readAs, type JsonValue, type Parsed, type Reader } from './json.ts'
 import { displayText, distinctBy, keyOf, type DreamCall, type DreamChange, type DreamFeedback, type DreamGeneration, type DreamSource, type PlanOptions } from './records.ts'
-import { asked, review, verdict, type Model, type Verdict } from './replies.ts'
+import { asked, review, verdict, type Models, type Verdict } from './replies.ts'
 import { reviewAsked, softCheckAsked, wordings } from './words.ts'
 
 /** What one window is judged with. */
@@ -12,7 +12,7 @@ export interface Judging {
   window: readonly DreamSource[]
   /** The dreams that can be cited, by their keys. */
   previous: ReadonlyMap<string, DreamChange>
-  model: Model
+  models: Models
   options: PlanOptions
   /** Every call is added here, and there are no more than `maxCalls`. */
   calls: DreamCall[]
@@ -45,7 +45,7 @@ export interface Checked {
 }
 
 /** Judge each claim by the originals it cites. */
-export async function check(claims: readonly DreamChange[], links: readonly DreamChange[], { window, previous, model, options, calls, cancel }: Judging): Promise<Checked> {
+export async function check(claims: readonly DreamChange[], links: readonly DreamChange[], { window, previous, models, options, calls, cancel }: Judging): Promise<Checked> {
   const { room, maxCalls, recipe, deleteOriginals } = options, isSoft = options.check === 'soft', words = isSoft ? softCheckAsked(deleteOriginals) : wordings[options.instructions].hardCheck, capacity = room.beside(words)
   const originals = new Map(window.map((source) => [source.key, source])), said: Checked = { verified: new Map(), reasons: new Map(), refused: new Set(), isComplete: true }
   let batch: { change: DreamChange; row: string; statements: number; sources: number; isFold: boolean }[] = [], remaining = capacity
@@ -54,18 +54,18 @@ export async function check(claims: readonly DreamChange[], links: readonly Drea
     // A second attempt can fill a missing row. It cannot overrule a usable judgment, including a refusal.
     const held = new Map<number, Verdict>()
     function problem(rows: Parsed[]): string | undefined {
-      const found = byNumber(rows, verdict, ({ id = 0 }) => id)
-      let issue: string | undefined
+      const found = byNumber(rows, verdict, ({ id = 0 }) => id), missing: string[] = []
       for (const [i, { change, statements, sources }] of batch.entries()) {
         const id = i + 1, row = found.get(id)
         if (held.has(id)) continue
         if (row && (refusal(row) || usable(row, statements, sources))) held.set(id, row)
         // a link stays without a judgment, so nothing is won by asking for one again
-        else if (change.kind !== 'link') issue ??= `Expected one check for id ${id} with contradicts, kept and ${statements} support arrays using sources 1 to ${sources}.`
+        else if (change.kind !== 'link') missing.push(`id ${id} with ${statements} support arrays using sources 1 to ${sources}`)
       }
-      return issue
+      // all of them, for a model that is told of one corrects that one
+      return missing.length > 0 ? `Expected one check for each id, with contradicts and kept: ${missing.join(', ')}.` : undefined
     }
-    const { call, rows } = await asked(model, words, 'checks', `[${batch.map(({ row }) => row).join(',')}]`, options, calls, cancel, problem)
+    const { call, rows } = await asked(models.check, words, 'checks', `[${batch.map(({ row }) => row).join(',')}]`, options, calls, cancel, problem)
     if (call.status !== 'readable') said.isComplete = false
     const verdicts = options.retryInvalid ? held : byNumber(rows, verdict, ({ id = 0 }) => id)
     for (const [i, { change, statements, sources, isFold }] of batch.entries()) {
@@ -137,7 +137,7 @@ export const verdictOn = (claim: DreamChange, feedback: DreamFeedback, note: str
 })
 
 /** Hold the intuitions in a window against what is new in it, and add what comes of it to `changes`. */
-export async function reviewIntuitions(changes: DreamChange[], callIndex: number, revised: Set<string>, active: DreamGeneration, { window, previous, model, options, calls, cancel, offered }: Judging): Promise<void> {
+export async function reviewIntuitions(changes: DreamChange[], callIndex: number, revised: Set<string>, active: DreamGeneration, { window, previous, models, options, calls, cancel, offered }: Judging): Promise<void> {
   const targets = window.flatMap((source) => previous.get(source.key) ?? []).filter((dream) => dream.intuitionAt && !revised.has(keyOf(dream)))
   if (targets.length === 0) return
   const originals = window.filter(({ key }) => !previous.has(key) && (!Object.hasOwn(active.inputs, key) || active.deferred.includes(key)))
@@ -148,7 +148,7 @@ export async function reviewIntuitions(changes: DreamChange[], callIndex: number
   // here .NET doesn't count the two bytes it leaves free in other prompts
   if (options.room.sizeOf(data) > options.room.beside(reviewAsked) + 2) return
 
-  const { index, rows } = await asked(model, reviewAsked, 'reviews', data, options, calls, cancel, rows => {
+  const { index, rows } = await asked(models.review, reviewAsked, 'reviews', data, options, calls, cancel, rows => {
     if (rows.length && rows.every(row => {
       const item = readAs(row, review)
       return !item?.target || !targets[item.target - 1] || !item.source || !sources[item.source - 1] || (item.outcome !== 'corrected' && item.outcome !== 'confirmed')

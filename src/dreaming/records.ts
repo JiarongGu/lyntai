@@ -163,8 +163,13 @@ export interface DreamRecipe {
   nearestOnly?: boolean
   /** Take turns between the newest and the oldest of what wasn't read. Needs `nearestOnly`. */
   bothEnds?: boolean
+  /**
+   * Compare texts by runs of two and three characters too, as a search does, in scripts without spaces. Off, a clause of Chinese is
+   * one word, so two of them are hardly ever close.
+   */
+  characterRuns?: boolean
 }
-const switches = ['compactRows', 'linkedRows', 'linkUse', 'increment', 'nearestOnly', 'bothEnds'] as const satisfies (keyof DreamRecipe)[]
+const switches = ['compactRows', 'linkedRows', 'linkUse', 'increment', 'nearestOnly', 'bothEnds', 'characterRuns'] as const satisfies (keyof DreamRecipe)[]
 
 /** `incremental` is the default. A dream costs what was added since the last one, and not what the memory holds. `checked` has no switch on. */
 export const dreamRecipes = {
@@ -208,9 +213,31 @@ export const dreamPresets = {
 } as const satisfies Record<string, Omit<DreamOptions, 'preset' | 'deleteOriginals'>>
 export type DreamPreset = keyof typeof dreamPresets
 
+/**
+ * Who does each kind of work of a dream, by the names in `clients`. What is left out is done by the `client` of the dream, or by
+ * `ask`, but for `shorten`, which is then not done.
+ */
+export interface DreamJobs {
+  /**
+   * Picks the passages that matter from each long original that a window is about to show, for `connect` to read in its place. It has
+   * to understand one text at a time and to copy exactly, and what isn't in the original is left out. Each is asked for once, see
+   * `headline` and `keepHeadline` of the policy.
+   */
+  shorten?: string
+  /** Finds what belongs together among many rows and writes it down. It has to hold all of them in mind and to infer. */
+  connect?: string
+  /** Compares one proposal at a time with the few originals it cites. It has to read closely, and needs nothing beyond them. */
+  check?: string
+  /** Compares earlier guesses with what is new. `false` asks nobody, and a guess is then settled by a later dream or by you. */
+  review?: string | false
+}
+const jobNames = ['shorten', 'connect', 'check', 'review'] as const satisfies (keyof DreamJobs)[]
+
 export interface DreamOptions {
   /** Select a named model function for this generation, including checks and reviews. Defaults to the journal's ask. */
   client?: string
+  /** Give some of the work to other named functions, or leave it out. */
+  jobs?: DreamJobs
   /** Start from the options of a measured recipe. Others given here take precedence. */
   preset?: DreamPreset
   /** Most rows of a prompt, with those of earlier dreams. Defaults to 12. */
@@ -234,7 +261,7 @@ export interface DreamOptions {
   /** Delete what was summarized once the dream is applied. That can't be undone. Needs a check. Defaults to false. */
   deleteOriginals?: boolean
 }
-const optionNames = ['client', 'preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals', 'retryInvalid', 'explainRejections'] as const satisfies (keyof DreamOptions)[]
+const optionNames = ['client', 'jobs', 'preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals', 'retryInvalid', 'explainRejections'] as const satisfies (keyof DreamOptions)[]
 
 /** What of a prompt is counted, and how much there is room for. */
 export interface Room {
@@ -271,9 +298,15 @@ export function planOptions(given: DreamOptions): PlanOptions {
   if (check !== 'hard' && check !== 'soft' && check !== false) throw new ArgumentError(`check is 'hard', 'soft' or false, and not '${String(check)}'`)
   if (!Object.hasOwn(wordings, instructions)) throw new ArgumentError(`There are no instructions '${instructions}'. There are ${Object.keys(wordings).join(', ')}.`)
   if (deleteOriginals && !check) throw new ArgumentError('What takes the place of originals that are deleted has to be checked.')
-  const { retryInvalid = false, explainRejections = false } = given
+  const { retryInvalid = false, explainRejections = false, jobs = {} } = given
+  onlyKnown('jobs', jobs, jobNames)
+  if (deleteOriginals && jobs.shorten !== undefined) throw new ArgumentError('A fold has to read all that it replaces, so it goes without jobs.shorten.')
+  for (const name of jobNames) {
+    const by = jobs[name]
+    if (by !== undefined && typeof by !== 'string' && !(name === 'review' && by === false)) throw new ArgumentError(`jobs.${name} is the name of a client${name === 'review' ? ' or false' : ''}, and not '${String(by)}'.`)
+  }
   for (const [name, value] of Object.entries({ retryInvalid, explainRejections })) {
     if (typeof value !== 'boolean') throw new ArgumentError(`dream.${name} must be a boolean.`)
   }
-  return { windowSize, maxTokens, maxCalls, check, instructions, deleteOriginals, retryInvalid, explainRejections, recipe, room: withinBytes(maxPromptBytes) }
+  return { jobs, windowSize, maxTokens, maxCalls, check, instructions, deleteOriginals, retryInvalid, explainRejections, recipe, room: withinBytes(maxPromptBytes) }
 }
