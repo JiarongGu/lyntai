@@ -1,242 +1,67 @@
-# Build on the same memory
+# Use the sample modules
 
-[Core API](api.md) · [Stories](reading.md#reconstruct-a-story) · [Dreams](dreaming.md) · [Tools](tools.md)
+Pass an engine with graph capabilities to these modules. Each keeps its own conventions for metadata, links and occurrences.
 
-## Open matters
+## Return to open matters
 
-Record a promise or unanswered question explicitly. At the start of a conversation,
-ask what is due. Only mark an item raised if someone actually mentioned it.
+Use `matterBook` to mark something as unsettled. Pass `{ from }` to delay the first reminder. `quiet` is in milliseconds. Record a reminder only when it was actually raised. Settle against the revision you hold.
 
 ```js
-import { openMemory } from 'lyntai'
-import { openMatters, tellMatters } from 'lyntai/matters'
+import assert from 'node:assert/strict'
+import { graphMemory, memoryGraph } from 'lyntai'
+import { matterBook } from 'lyntai/matters'
 
-const now = () => new Date(2026, 2, 6, 12)
-const memory = openMemory(':memory:', { now })
-const book = openMatters(memory, { now })
-const taskKey = 'home'
-const here = { taskKey, scope: 'people' }
-const bookLoan = await book.open({ ...here, content: 'Give Lin the book back.' })
-await book.open({ ...here, content: 'Call Mei.' }, { from: '2026-03-07' })
-const due = await book.due({ taskKey, quietDays: 3 })
-const opening = tellMatters(due)
-
-// Lin asked about the book and confirmed the return.
-const loan = due.find(m => m.id === bookLoan.id)
-if (loan && await book.raised(loan)) {
-  await book.settle(loan, { scope: 'people', content: 'Lin has the book.' })
-}
-const stillOpen = await book.all({ taskKey })
-console.log(stillOpen.map(m => m.content)) // ['Call Mei.']
-memory.close()
+const book = matterBook(graphMemory('notes', memoryGraph()))
+const place = { taskKey: 'me', scope: 'plans' }
+await book.open({ ...place, content: 'Ask about the tickets' })
+const [first] = await book.toRaise({ ...place, quiet: 3600000, limit: 2 })
+const seen = await book.raised(place.taskKey, first)
+assert.ok(await book.settle(seen, { ...place, content: 'Tickets collected' }))
+assert.deepEqual(await book.toRaise({ ...place, quiet: 0, limit: 2 }), [])
 ```
 
-`due` skips tomorrow's reminder. `all` includes it. The example passes the same
-clock to both `openMemory` and `openMatters`. Both default to the system clock.
-`openMatters(memory, { now? } = {})` returns a book whose methods
-are asynchronous. Keep the event that caused a matter in a separate entry.
-Pass its ID in the write's `from` array. The event stays true after resolution.
+`readMatter` interprets an item. `renderMatters` prepares prompt text. `openMatterTool` exposes opening a matter to a caller. A reminder uses confirmation and settlement uses supersession. The default settlement reason is `'settled'`.
 
-| Call | Result |
-| --- | --- |
-| `open(write, { from?, where? } = {})` | `{ id }`. `from` sets the first reminder time, a Date or local `YYYY-MM-DD`. Default is immediately. With `where`, a hidden matter in the same words stays as it is and a new one opens. |
-| `all({ taskKey, scope?, where? })` | All open `Matter` items, including future reminders. |
-| `due({ taskKey, scope?, where?, quietDays, limit = 10 })` | Due matters, never raised first, then least recently raised. `quietDays` is required. Supply a number or a function of the matter. Rescheduling to a date after the last mention overrides the quiet period. |
-| `raised(matter)` | Boolean. Records the mention. |
-| `settle(matter, outcome)` | New outcome ID or `undefined`. The outcome is a write without `taskKey`. It replaces the matter and gets a `'settles'` tie to it, so a walk from the original event can reach the outcome. Identical resolutions get distinct IDs by default. |
-| `drop(matter, reason)` | Boolean. Ends the matter without an outcome entry. |
-| `within(change)` | The six calls above for use in a transaction, [synchronous](#write-a-batch-as-one). |
+## Read feelings in order
 
-### Write a batch as one
-
-`book.within(change)` gives the same calls inside [`memory.change`](api.md#change). They return
-their results at once, without a promise, and take effect only if the whole callback succeeds.
+Install `feelingLenses` on the graph. Use `keep` with a thread, a date with a time zone and a source. Metadata uses `thread`, `moment.at`, `moment.source` and the optional `moment.felt`. Set `threadKey` when your thread links use a different key. Use `about` for a topic or `from` for a reference.
 
 ```js
-import { openMemory } from 'lyntai'
-import { openMatters } from 'lyntai/matters'
+import assert from 'node:assert/strict'
+import { graphMemory, memoryGraph } from 'lyntai'
+import { feelingLenses, feelingWander } from 'lyntai/feelings'
 
-const memory = openMemory(':memory:')
-const book = openMatters(memory)
-const here = { taskKey: 'home', scope: 'people' }
-
-async function keep(messages) {
-  return memory.change(change => {
-    const matters = book.within(change)
-    return messages.map(({ text, promise }) => {
-      const id = change.remember({ ...here, content: text })
-      return promise ? matters.open({ ...here, content: promise, from: [id] }).id : id
-    })
-  })
-}
-
-await keep([
-  { text: 'Otto lent us his ladder.', promise: 'Give Otto the ladder back.' },
-  { text: ' ' }, // Blank text is an error, so nothing above is stored either.
-]).catch(error => console.log(error.message))
-const none = await memory.entries({ taskKey: 'home' })
-const [ladder] = await keep([
-  { text: 'Otto lent us his ladder.', promise: 'Give Otto the ladder back.' },
-])
-const open = await book.all({ taskKey: 'home' })
-console.log(none.length, open[0].id === ladder) // 0 true
-memory.close()
-```
-
-### Find a matter by your own event ID
-
-A matter's `occurrence` reads back as `open-matter/` followed by the ID you gave, or by a
-random one. The prefix keeps the matter apart from an event told in the same words. So look
-one up with `memory.entries({ taskKey, occurrence: 'open-matter/m17' })`, and strip the prefix
-before you compare it with your ID. Pass `m17` without the prefix to `open`.
-
-### Revisions and repeats
-
-Pass the returned matter to include its `revision` in the check. Stale reads can fail.
-Repeatedly opening the same pending matter preserves its ID and date unless rescheduled.
-After resolution, use a fresh `occurrence` or omit it. The library never infers a matter
-from age, frequency or emotional intensity.
-
-`matterOf(item, now = new Date())` returns an open matter with optional `opens` and `raised`
-dates, or `undefined`. `tellMatters(matters, heading?)` returns one line per matter with
-its ID in brackets, or an empty string. [`matterTool`](tools.md#write-tools) exposes
-opening to a model.
-
-## Feelings
-
-Keep a reaction beside an event so it can guide tone without taking a search slot.
-
-```js
-import { openMemory } from 'lyntai'
-import { feelings } from 'lyntai/feelings'
-
-const memory = openMemory(':memory:', { apart: { feeling: true } })
-const heart = feelings(memory)
-const mei = { taskKey: 'mei', scope: 'chat' }
-const said = await memory.remember({
-  ...mei, content: 'I am afraid I will forget my lines.', by: 'Mei',
+const memory = graphMemory('notes', memoryGraph(), {}, { lenses: feelingLenses })
+const feelings = feelingWander(memory)
+const place = { taskKey: 'me', scope: 'travel' }
+await feelings.keep({ ...place, content: 'Excited about the ferry' }, {
+  thread: 'trip', at: '2026-01-04T07:30:00Z', source: 'chat/9',
 })
-await heart.keep({
-  ...mei, content: 'Her voice shook, and I wanted to stay.', by: 'Otto', from: [said.id],
-})
-const query = 'forget my lines'
-const { items } = await memory.recall({ taskKey: 'mei', query })
-const beside = await heart.beside({ taskKey: 'mei', items, query })
-memory.close()
+const moments = await feelings.about({ ...place, query: 'ferry' }, { maxItems: 4 })
+assert.equal(moments[0].source, 'chat/9')
 ```
 
-`feelings(memory, kind = 'feeling')` uses the kind you isolate. `await heart.keep(write)`
-sets that kind and returns a `WriteResult`. `await heart.beside({ taskKey, items, query?,
-limit = 3, where? })` returns full items. Direct reactions come first, newest first.
-Query matches can fill remaining slots. Emotional intensity doesn't decide rank.
-In [the .NET study](measurements.md#feelings), it predicted later questions no better
-than chance after controlling for length.
+`renderMoments` keeps the days with the words. `feelingTool` exposes a bounded lookup. A record describes the feeling on the day it was written.
 
-## Shared words and separate interpretations
+## Share words across companions
 
-Store a conversation once. Give each companion its own task for interpretations.
-A correction prompts reconsideration. It can't decide what a companion thinks.
+`sharedWords(engine, task)` defaults to task `'said'`. It stores `by` and `source` in metadata. Give each companion a separate task. A correction or withdrawal leaves each companion's own interpretation in place for review.
 
 ```js
-import { openMemory } from 'lyntai'
+import assert from 'node:assert/strict'
+import { graphMemory, memoryGraph } from 'lyntai'
 import { sharedWords } from 'lyntai/companions'
 
-const memory = openMemory(':memory:')
-const words = sharedWords(memory, 'said')
-const ahe = words.companionOf('companion/ahe')
-const heard = await words.keep("Let's stop here", { by: 'Xiaoman', source: 'table-7/12' })
-await ahe.understand(
-  'Xiaoman wants to be alone',
-  [{ on: heard, took: 'I heard a goodbye' }],
-  { source: 'table-7/13', why: 'That is how it went last time.' },
-)
-await words.correct(heard, "Let's stop the chapter here, and do stay", {
-  by: 'Xiaoman', source: 'table-9/2', why: 'Too few words.',
+const words = sharedWords(graphMemory('notes', memoryGraph()))
+const reader = words.companionOf('reader')
+const saying = await words.keep('I need a break', { by: 'Sam', source: 'chat/1' })
+await reader.understand('Sam may want to be alone', [
+  { on: saying, effect: 'Asked for a break' },
+], { source: 'thought/1' })
+await words.correct(saying, 'I need a lunch break', {
+  by: 'Sam', source: 'chat/2', why: 'Clarified over lunch',
 })
-const [again] = await ahe.toReconsider()
-await ahe.change(again, 'Xiaoman wants company', {
-  source: 'table-9/3', why: 'Stay was the word left out.',
-})
-const current = await ahe.recall('company')
-const pending = await ahe.toReconsider()
-memory.close()
+assert.equal((await reader.toReconsider()).length, 1)
 ```
 
-`sharedWords(memory, taskKey)` and `companionOf(taskKey)` select distinct tasks.
-Keep project work in another task. The helper looks up each task separately.
-Use a stable `source` for each event so you can replay the same events at startup.
-The following methods return promises.
-
-| Shared words | Result |
-| --- | --- |
-| `keep(text, { by, source })` | A `Saying` with `id`, `text`, `by`, `source`, `stands`, optional `because` and the underlying `entry`. |
-| `correct(old, text, { by, source, why })` | Replacement saying, or `undefined` on conflict. |
-| `withdraw(old, why)` | Boolean. Ends the saying. |
-| `read(id)`, `since(id)` | One saying or `undefined`, or an array following corrections from that ID. |
-| `recall(topic, limit = 5)` | Matching sayings including history. |
-
-| Companion | Result |
-| --- | --- |
-| `remember(text, { source, metadata? })` | ID of a personal experience. |
-| `understand(text, of, { source, why?, because?, metadata? })` | An `Understanding`. `of` is an array of `{ on: saying, took? }`. `because` lists experience IDs. |
-| `toReconsider()` | Interpretations affected by corrections, withdrawals or deletion. |
-| `change(old, text, { source, why, of?, because?, metadata? })` | New interpretation using updated or supplied sayings, or `undefined` on conflict. |
-| `keep(old, { source, why, because? })` | Reaffirmed interpretation or `undefined` on conflict. |
-| `recall(topic, limit = 5)`, `trace(id)` | Current interpretations by topic, or a specific interpretation including history (`undefined` if missing). |
-
-An understanding includes `id`, `text`, `source`, optional `why`, `influences`,
-`because`, `kept`, `before`, `stands` and `entry`. An influence lists `words`, optional
-`took` and whether they `changed`. Use `companionNumbers` when [moving tasks](files.md#move-one-task).
-The helper keeps its references to other entries in the entry's `internal` field, which
-reads with `where` leave out. `metadata` holds only what you supplied.
-
-## Build an extension
-
-A classifier can store the speaker's words immediately, wait for a model, then
-attach its results if the source still has the revision it read.
-
-```js
-import { openMemory } from 'lyntai'
-
-const memory = openMemory(':memory:')
-const ask = async () => JSON.stringify([{ kind: 'rule', text: 'Water the plants on Mondays.' }])
-const here = { taskKey: 'home', scope: 'people' }
-const { id } = await memory.remember({
-  ...here, kind: 'said', by: 'Mei', content: 'Please water the plants on Mondays.',
-})
-const [said] = await memory.entries({ taskKey: 'home', ids: [id] })
-if (said) {
-  const answer = await ask({
-    system: 'Extract rules and preferences as a JSON array of {kind, text}.',
-    user: said.content,
-  })
-  const found = JSON.parse(answer)
-  await memory.change(change => {
-    if (change.entry(id)?.revision !== said.revision) return
-    for (const { kind, text } of found) {
-      if (!['rule', 'preference'].includes(kind)) continue
-      change.remember({ ...here, kind, content: text, by: said.by, from: [id], derived: true })
-    }
-    change.note('home', 'classifier/last', id)
-  })
-}
-const rules = await memory.entries({ taskKey: 'home', kind: 'rule' })
-memory.close()
-```
-
-- Validate model output before writing. Keep the [transaction](api.md#change)
-  synchronous. An error rolls it back. The memory runs configured models after commit.
-- A derived write needs `from`. It can replace another derived entry, but never an
-  original. The core rejects that in `supersedes` and in `end` with `by`. If an
-  original no longer holds, `end` it with a reason and without `by`.
-- Ordinary and generated entries with identical text are separate.
-  Current recall hides a result when a source ends or changes
-  speaker, day, story or note. Forgetting a source deletes its derived dependents
-  and releases entries those dependents replaced.
-- A generated link can use `derived: true` too. Stating the same tie yourself
-  takes ownership. Store progress with `note` and `notes`. IDs are never reused.
-- Refer to another entry with `from`, `links` or `internal`. An ID inside `content`,
-  `reason` or `metadata` shows through a filter and goes stale when the task moves.
-- `entries` and `ties` don't call a model. `channels: ['words']` avoids query
-  embedding. A configured `verify` can still run. `expand(id, { chosen: false })`
-  opens an entry without learning.
+Use `since` for the chain of corrections and `recall` for a topic. A companion can `remember` private experience, `understand` a saying, `change` its interpretation or `keep` it with a reason. Give each event a stable source so replaying the event can find it again.

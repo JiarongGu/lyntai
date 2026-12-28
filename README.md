@@ -1,61 +1,31 @@
 # lyntai
 
-Give an agent or an application long-term memory in one SQLite file. Store what people said,
-find it again by words or by following links, and keep the reasons behind corrections.
+Give a Node.js application a memory it can search by words, follow through links and read as it stood on a particular day. Keep the data in SQLite, a folder of text files, PostgreSQL or memory. The package includes no server or model client.
 
-An archive may rank an old reference number first. A chat assistant may care more about
-yesterday's conversation. Start with the defaults and [change how entries rank, link or fade](docs/policies.md)
-when you know what matters to your readers.
-
-## Try it in five minutes
-
-Use Node.js 24 or later with built-in SQLite. You can also run it in an Electron main process
-with that support (for example, Electron 45). There are no runtime dependencies, server or UI.
-You supply the agent and any model clients. Word search works offline.
-The nightly dreams and the model tools have [been through a few days with Claude Haiku,
-Sonnet and Opus](docs/measurements.md#nights-with-this-package).
-
-Run `npm install lyntai`. Save this as `demo.mjs` and run `node demo.mjs`.
+Install with `npm install lyntai` on Node.js 24 or later. Run this as an ES module.
 
 ```js
-import { openMemory } from 'lyntai'
+import assert from 'node:assert/strict'
+import { graphMemory, sqliteStores } from 'lyntai'
 
-const memory = openMemory('memory.db')
-const here = { taskKey: 'home', scope: 'notes' }
-await memory.remember({ ...here, content: 'Mei has the spare key.' })
-await memory.remember({ ...here, content: 'Water the plants on Monday.' })
-
-const { items } = await memory.recall({
-  taskKey: 'home', query: 'spare key', lens: 'lookup', detail: 'full',
-})
-console.log(items[0].content) // Mei has the spare key.
-memory.close()
+const stores = sqliteStores('notebook.db')
+try {
+  const memory = graphMemory('memory', stores.graph)
+  const place = { taskKey: 'garden', scope: 'notes' }
+  await memory.remember({
+    ...place, content: 'The spare key is in the greenhouse.',
+    metadata: { by: 'Sam', source: 'notebook/12' },
+  })
+  const page = await memory.recall({
+    ...place, query: 'greenhouse', lens: 'lookup', detail: 'full',
+  })
+  assert.equal(page.items[0].content, 'The spare key is in the greenhouse.')
+} finally {
+  stores.close()
+}
 ```
 
-Run it again. The same two entries are still there. Repeating these writes refreshes them.
-`taskKey` separates memories. A `scope` groups entries within one task.
-
-## Where to go next
-
-| I want to… | Read |
-| --- | --- |
-| Write entries, correct a fact and explain why | [Writing and history](docs/writing.md) |
-| Find a match, follow a lead or reconstruct a story | [Lookup, wander and retrace](docs/reading.md) |
-| Check a method, option, default or return value | [API reference](docs/api.md) |
-| Change the ranking or add semantic search | [Policies and models](docs/policies.md) |
-| Give a model search tools or format a prompt | [Model tools](docs/tools.md) |
-| Run a model overnight, review its work or undo it | [Dreaming](docs/dreaming.md) |
-| Decide whether dreams are worth the tokens | [Nights with real models, and measurements from Lyntai for .NET](docs/measurements.md) |
-| Track open matters, feelings or different interpretations | [Extensions](docs/extensions.md) |
-| Find engine and task names, back up, move or delete data | [SQLite files](docs/files.md) |
-| Upgrade from 0.2 or 0.1, or open a .NET file read-only | [Migration and differences](docs/migration.md) |
-
-SQLite work runs on the calling thread. A large vector search can block it.
-
-## Credits and license
-
-Ported from the memory library and samples in [Lyntai for .NET](https://github.com/JiarongGu/Lyntai.Net).
-[Ombre-Brain](https://github.com/P0luz/Ombre-Brain) (MIT) inspired storing feelings separately
-and bringing up open matters without a query.
-
-MIT
+- [Choose an engine](docs/api.md) and [open a store](docs/files.md).
+- [Write and correct entries](docs/writing.md), [look up or follow a lead](docs/reading.md) and [choose policies](docs/policies.md).
+- [Offer tools](docs/tools.md), [run a dream](docs/dreaming.md) or [track matters, feelings and companions](docs/extensions.md).
+- [Migrate existing data](docs/migration.md) and [read the measurements](docs/measurements.md).
