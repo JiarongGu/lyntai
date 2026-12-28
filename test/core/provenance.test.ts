@@ -50,7 +50,7 @@ test('each family of shipped policies has unique single bits and a consumer cann
     const bits = family.map(policy => policy.provenance)
     assert.ok(bits.every(isSingleBit))
     assert.equal(new Set(bits).size, bits.length)
-    assert.equal(isSingleBit(3), false)
+    assert.throws(() => checkProvenance([3], () => 'invalid'), /single bit/)
     assert.throws(() => checkProvenance([...bits, bits[0]!], i => `policy ${i}`), ArgumentError)
   }
 })

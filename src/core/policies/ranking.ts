@@ -1,5 +1,6 @@
 // The order of what a recall found.
 
+import { matchedIn } from '../store.ts'
 import { ArgumentError } from '../errors.ts'
 import { onlyKnown, ranges, requireNumber } from '../options.ts'
 import { salienceOf } from '../signals.ts'
@@ -120,7 +121,7 @@ export function multiplicative(options: MultiplicativeOptions = {}): Ranking {
   return (candidates) => finish(rankable(candidates).map((candidate) => {
     const { node, retrievability, hop } = candidate
     const boost = salienceRankWeight <= 0 ? 1 : 1 + salienceRankWeight * Math.log(salienceOf(node.signals))
-    return { candidate, score: (node.matched === undefined ? 1 : node.relevance) * retrievability * boost * hopAttenuation ** hop }
+    return { candidate, score: (matchedIn(node) === undefined ? 1 : node.relevance) * retrievability * boost * hopAttenuation ** hop }
   }), relativeFloor)
 }
 

@@ -4,7 +4,7 @@ import type { MemoryEngine, Pruning } from './engine.ts'
 import { ArgumentError, UnsupportedError } from './errors.ts'
 import { contentId } from './keys.ts'
 import { isStopped, warn, type Cancel, type Log } from './models.ts'
-import { onlyKnown } from './options.ts'
+import { onlyKnown, requireCount } from './options.ts'
 import { emptyRecall, type Grade, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryRef, type MemoryWrite, type MemoryWriteResult } from './records.ts'
 import type { WordStore } from './stores.ts'
 
@@ -60,7 +60,8 @@ export class LexicalMemory implements MemoryEngine {
     return { reference: this.#refOf(write), ran: ['lexical'] }
   }
 
-  async recall({ taskKey, scope, query, limit }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+  async recall({ taskKey, scope, query, limit, spanChars }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+    requireCount(spanChars ?? 400, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
     cancel?.signal?.throwIfAborted()
     // whatever a store makes of a zero
     if (limit !== undefined && limit <= 0) return emptyRecall()

@@ -129,9 +129,11 @@ test('arguments that aren\'t JSON are none', async () => {
   assert.deepEqual((await answer(reading().recall, 'not json at all')).items, [])
 })
 
-test('an argument of the wrong type is answered with an error, and nothing is read', async () => {
+test('a limit of the wrong type throws before reading', async () => {
   const engine = asking(), { recall } = reading({}, engine)
-  for (const limit of ['5', null]) assert.ok((await answer(recall, { query: 'x', limit })).error.includes('\'limit\''))
+  for (const limit of ['3', '5', null]) await assert.rejects(recall.run({ query: 'x', limit }), TypeError)
+  await recall.run('{"query":"x","limit":1E0}')
+  assert.equal(engine.queries.pop()!.limit, undefined)
   assert.equal(engine.queries.length, 0)
 })
 

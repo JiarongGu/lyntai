@@ -62,3 +62,10 @@ export const warn: Log = ({ level, message, error }) => {
 
 /** Whether the caller stopped the call, in which case the error is theirs to see. */
 export const isStopped = (cancel?: Cancel): boolean => cancel?.signal?.aborted === true
+
+/** Keep cancellation details from a cooperating store. An unrelated failure cannot mask a caller's cancellation. */
+export function propagateStop(error: unknown, cancel?: Cancel): void {
+  if (!cancel?.signal?.aborted) return
+  if (error instanceof Error && error.name === 'AbortError') throw error
+  cancel.signal.throwIfAborted()
+}

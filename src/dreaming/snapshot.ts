@@ -1,3 +1,4 @@
+import type { Cancel } from '../core/models.ts'
 // A journal as it was read: its originals, what holds of the dreams over them, and what can be made of both.
 
 import { randomUUID } from 'node:crypto'
@@ -137,8 +138,8 @@ export class DreamSnapshot {
    * Put a reading of it into a graph of its own, to recall, open and walk. Without a `store` it is kept in this process. Each has a
    * name of its own, so a reference is good for one of them.
    */
-  build(reading: DreamReading = 'both', store?: GraphStore): Promise<DreamGraph> {
-    return buildGraph(this, insidesOf(this).links, reading, store)
+  build(reading: DreamReading = 'both', store?: GraphStore, cancel?: Cancel): Promise<DreamGraph> {
+    return buildGraph(this, insidesOf(this).links, reading, store, cancel)
   }
 }
 

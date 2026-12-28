@@ -2,7 +2,7 @@
 // entry stands without it.
 
 import { vectorCollection, vectorPrefix } from '../keys.ts'
-import { isStopped, type Cancel, type Embedder, type Log } from '../models.ts'
+import { propagateStop, type Cancel, type Embedder, type Log } from '../models.ts'
 import type { VectorMatch } from '../policies/contracts.ts'
 import type { MemoryWrite } from '../records.ts'
 import type { GraphNode } from '../store.ts'
@@ -41,11 +41,12 @@ export class VectorProjection {
     return vectorCollection(this.#engine, taskKey, scope)
   }
 
-  async embed(texts: string[], cancel?: Cancel): Promise<Float32Array[]> {
+  async embed(texts: string[], cancel?: Cancel, validate = true): Promise<Float32Array[]> {
     if (!this.enriches) throw new Error('No embedding provider is available.')
     const vectors = (await this.#embedder!.embed(texts, 'document', cancel)).map((vector) => Float32Array.from(vector))
     if (vectors.length !== texts.length) throw new Error(`the embedder returned ${vectors.length} vectors for ${texts.length} texts`)
-    if (!vectors.every((vector) => vector.length > 0 && vector.every(Number.isFinite))) throw new Error('the embedder returned a vector that is empty or holds something other than finite numbers')
+    cancel?.signal?.throwIfAborted()
+    if (validate && !vectors.every((vector) => vector.length > 0 && vector.every(Number.isFinite))) throw new Error('the embedder returned a vector that is empty or holds something other than finite numbers')
     return vectors
   }
 
@@ -65,7 +66,7 @@ export class VectorProjection {
   /** The same for a write that was embedded with others. */
   async nearest(write: MemoryWrite, vector: Float32Array, k: number, cancel?: Cancel): Promise<Near> {
     try {
-      return { vector, near: await this.#vectors!.search(this.collectionOf(write), vector, k + 1) }
+      return { vector, near: await this.#vectors!.search(this.collectionOf(write), vector, k + 1, undefined, cancel) }
     } catch (error) {
       this.#goOn('similarity search failed; storing without signals or links', error, cancel)
       return { vector, near: [] }
@@ -74,7 +75,7 @@ export class VectorProjection {
 
   async index(id: number, write: MemoryWrite, vector: Float32Array, cancel?: Cancel): Promise<boolean> {
     try {
-      await this.#vectors!.upsert(this.collectionOf(write), String(id), vector, write.content)
+      await this.#vectors!.upsert(this.collectionOf(write), String(id), vector, write.content, cancel)
       return true
     } catch (error) {
       this.#goOn('similarity enrichment failed; the entry is stored without its vector', error, cancel)
@@ -82,25 +83,26 @@ export class VectorProjection {
     }
   }
 
-  async upsert(node: GraphNode, vector: Float32Array): Promise<void> {
-    await this.#vectors!.upsert(this.collectionOf(node), String(node.id), vector, node.content)
+  async upsert(node: GraphNode, vector: Float32Array, cancel?: Cancel): Promise<void> {
+    await this.#vectors!.upsert(this.collectionOf(node), String(node.id), vector, node.content, cancel)
   }
 
   /** What is nearest to an entry by the vector it is stored with. */
-  async neighboursOfStored(node: GraphNode, k: number): Promise<VectorMatch[]> {
-    const collection = this.collectionOf(node), [held] = await this.#vectors!.get!(collection, [String(node.id)])
-    return held ? await this.#vectors!.search(collection, held.vector, k + 1) : []
+  async neighboursOfStored(node: GraphNode, k: number, cancel?: Cancel): Promise<VectorMatch[]> {
+    const collection = this.collectionOf(node), [held] = await this.#vectors!.get!(collection, [String(node.id)], cancel)
+    cancel?.signal?.throwIfAborted()
+    return held ? await this.#vectors!.search(collection, held.vector, k + 1, undefined, cancel) : []
   }
 
   async forget(taskKey: string, scope: string | undefined, scopes: () => Promise<Iterable<string>>, cancel?: Cancel): Promise<void> {
     const vectors = this.#vectors
     if (!vectors) return
-    if (scope !== undefined) return void await vectors.removeCollection(this.collectionOf({ taskKey, scope }))
+    if (scope !== undefined) return void await vectors.removeCollection(this.collectionOf({ taskKey, scope }), cancel)
     const collections = new Set([...await scopes()].map((one) => this.collectionOf({ taskKey, scope: one })))
-    for (const one of await vectors.listCollections?.(vectorPrefix(this.#engine, taskKey)) ?? []) collections.add(one)
+    for (const one of await vectors.listCollections?.(vectorPrefix(this.#engine, taskKey), cancel) ?? []) collections.add(one)
     for (const collection of collections) {
       cancel?.signal?.throwIfAborted()
-      await vectors.removeCollection(collection)
+      await vectors.removeCollection(collection, cancel)
     }
   }
 
@@ -109,7 +111,7 @@ export class VectorProjection {
     try {
       await this.#vectors!.delete(this.collectionOf({ taskKey, scope }), String(id))
     } catch (error) {
-      if (isStopped(cancel)) throw error
+      propagateStop(error, cancel)
       this.#log({ level: 'error', message: `a removal deleted entry ${id} of ${this.#engine} while it was being indexed, and its vector could not be taken back; forget its scope again to clear it`, error })
     }
   }
@@ -162,7 +164,7 @@ export class VectorProjection {
   }
 
   #goOn(what: string, error: unknown, cancel: Cancel | undefined): void {
-    if (isStopped(cancel)) throw error
+    propagateStop(error, cancel)
     this.#log({ level: 'warning', message: `${this.#engine}: ${what}`, error })
   }
 }

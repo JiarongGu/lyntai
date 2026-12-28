@@ -60,7 +60,7 @@ export interface DreamJournalOptions {
   /** The texts to read with `includeLog`. */
   log?: WordStore
   /** The messages of a conversation in their order, to read with `threadId`. */
-  conversations?(threadId: string): Awaitable<readonly DreamMessage[]>
+  conversations?(threadId: string, cancel?: Cancel): Awaitable<readonly DreamMessage[]>
   policy?: DreamSourcePolicy
   /** The vectors of that engine, for a fold to delete. */
   vectors?: VectorStore
@@ -153,7 +153,7 @@ export function dreamJournal(options: DreamJournalOptions) {
     const view = member.viewOf(taskKey)
     if (!view.engines.includes(name)) throw new UnsupportedError(`Select a graph member of '${name}' such as '${view.engines[0] ?? ''}'.`)
     if (!store?.exportTask) throw new UnsupportedError('Select a graph member with export and a read-only view.')
-    const { nodes, links } = await store.exportTask(name, taskKey, scope), sources: DreamSource[] = []
+    const { nodes, links } = await store.exportTask(name, taskKey, scope, cancel), sources: DreamSource[] = []
     for (const node of nodes) {
       cancel?.signal?.throwIfAborted()
       if (node.engine !== name || node.scope !== scope || node.taskKey !== taskKey || isDerived(node.metadata) || isCopy(node.metadata) || policy.isOriginalNode?.(node) === false) continue
@@ -169,14 +169,14 @@ export function dreamJournal(options: DreamJournalOptions) {
     let links: GraphLink[] = []
     if (threadId !== undefined) {
       if (!conversations) throw new UnsupportedError('This journal reads a conversation, and there is no `conversations` to ask for it.')
-      for (const message of await conversations(threadId)) {
+      for (const message of await conversations(threadId, cancel)) {
         const { id, kind, payload, createdAt, seq } = message
         if ((message.threadId ?? threadId) === threadId && !isBlank(payload) && isOriginalMessage(message, policy)) sources.push({ key: `event/${id}`, kind, text: payload, createdAt, grade: 'associative', sequence: seq })
       }
     }
     if (includeLog) {
       if (!log) throw new UnsupportedError('This journal reads a log, and there is no `log`.')
-      for (const entry of [...await log.recall(taskKey, scope, undefined, Infinity)].sort((a, b) => a.id - b.id)) {
+      for (const entry of [...await log.recall(taskKey, scope, undefined, Infinity, cancel)].sort((a, b) => a.id - b.id)) {
         if (entry.taskKey === taskKey && entry.scope === scope && !isBlank(entry.content) && policy.isOriginalLogEntry?.(entry) !== false) sources.push({ key: `log/${entry.id}`, kind: 'log', text: entry.content, createdAt: entry.createdAt, grade: 'associative' })
       }
     }
@@ -186,7 +186,7 @@ export function dreamJournal(options: DreamJournalOptions) {
       links = read.links
     }
     cancel?.signal?.throwIfAborted()
-    for (const note of [...await notes.list({ enabledOnly: true, taskKey, scope })].sort((a, b) => a.id - b.id)) {
+    for (const note of [...await notes.list({ enabledOnly: true, taskKey, scope }, cancel)].sort((a, b) => a.id - b.id)) {
       const { id, kind, content, createdAt, revision } = note
       if (kind === journalKind || !note.enabled || note.taskKey !== taskKey || note.scope !== scope || isBlank(content) || isSummary(kind) || isDerived(note.metadata) || policy.isOriginalNote?.(note) === false) continue
       sources.push({ key: `note/${id}`, kind, text: content, createdAt, revision, grade: policy.grade?.(note) ?? 'authoritative' })
@@ -194,8 +194,10 @@ export function dreamJournal(options: DreamJournalOptions) {
     return { sources, links }
   }
 
-  async function load(book: number): Promise<DreamState> {
-    const row = await notes.get(book)
+  async function load(book: number, cancel?: Cancel): Promise<DreamState> {
+    cancel?.signal?.throwIfAborted()
+    const row = await notes.get(book, cancel)
+    cancel?.signal?.throwIfAborted()
     if (row?.kind !== journalKind || row.enabled) throw new InvalidDataError('Missing or externally edited dream journal.')
     const state = stateFrom(row.content), { taskKey, scope } = state.selection
     if (taskKey !== row.taskKey || scope !== row.scope || state.revision !== row.revision) throw new InvalidDataError('Missing or externally edited dream journal.')
@@ -204,27 +206,28 @@ export function dreamJournal(options: DreamJournalOptions) {
 
   async function read(book: number, cancel?: Cancel): Promise<DreamSnapshot> {
     cancel?.signal?.throwIfAborted()
-    const state = await load(book)
+    const state = await load(book, cancel)
     if (state.pending) throw new Error(`Resume deletion of generation ${state.history.at(-1)?.id} first.`)
     return new DreamSnapshot({ book, state, now, ...await sourcesOf(state.selection, cancel) })
   }
 
   /** Write the next state, unless somebody else has written since this one was read. */
-  async function select(book: number, { pending: _, ...state }: DreamState, history: readonly DreamGeneration[], pending?: DreamState['pending']): Promise<boolean> {
+  async function select(book: number, { pending: _, ...state }: DreamState, history: readonly DreamGeneration[], cancel?: Cancel, pending?: DreamState['pending']): Promise<boolean> {
     const head = history.at(-1), next: DreamState = { ...state, revision: state.revision + 1, history, ...(pending && { pending }) }
-    return await notes.update(book, { content: stateText(next), metadata: head ? { 'dream.id': head.id } : {} }, state.revision) === 'updated'
+    cancel?.signal?.throwIfAborted()
+    return await notes.update(book, { content: stateText(next), metadata: head ? { 'dream.id': head.id } : {} }, state.revision, cancel) === 'updated'
   }
 
   // ——— publishing ———
 
-  async function publish({ before, after }: DreamPlan): Promise<boolean> {
-    const current = await read(before.book), { state, sources } = insidesOf(current)
+  async function publish({ before, after }: DreamPlan, cancel?: Cancel): Promise<boolean> {
+    const current = await read(before.book, cancel), { state, sources } = insidesOf(current)
     if (state.journal !== insidesOf(before).state.journal || current.revision !== before.revision || current.stale) return false
     const fingerprints = insidesOf(current).fingerprints.all()
     if (fingerprints.size !== Object.keys(after.inputs).length || !Object.entries(after.inputs).every(([key, hash]) => fingerprints.get(key) === hash)) return false
     const generation = carriedForward(current, after)
     if (outputsOf(generation).filter(({ accepted }) => accepted).length > mostInContext) throw new ArgumentError(`Accept at most ${mostInContext} short rules.`)
-    if (!generation.deleteOriginals) return select(current.book, state, [...state.history, generation])
+    if (!generation.deleteOriginals) return select(current.book, state, [...state.history, generation], cancel)
 
     const keys = new Set(generation.changes.flatMap(({ evidence }) => evidence.map(({ key }) => key))), pending = Object.fromEntries([...fingerprints].filter(([key]) => keys.has(key)))
     if (sources.some(({ key, grade }) => Object.hasOwn(pending, key) && grade === 'authoritative')) throw new Error('A fold cannot remove an authoritative source.')
@@ -233,7 +236,7 @@ export function dreamJournal(options: DreamJournalOptions) {
       ...generation, inputs: Object.fromEntries(Object.entries(generation.inputs).filter(([key]) => !keys.has(key))), changes: generation.changes.map((change) => ({ ...change, evidence: change.evidence.map((e) => ({ ...e, quote: '' })) })),
     }
     // what takes their place and what is to go are written down before the first is deleted
-    return await select(current.book, state, [compacted], pending) && resumeDeletion(current.book, generation.id)
+    return await select(current.book, state, [compacted], cancel, pending) && resumeDeletion(current.book, generation.id, cancel)
   }
 
   /**
@@ -241,7 +244,7 @@ export function dreamJournal(options: DreamJournalOptions) {
    * deleted: then this throws.
    */
   async function resumeDeletion(book: number, generation: string, cancel?: Cancel): Promise<boolean> {
-    const state = await load(book), { pending, history, selection } = state
+    const state = await load(book, cancel), { pending, history, selection } = state
     if (!pending || history.at(-1)?.id !== generation) return false
     const { sources } = await sourcesOf(selection, cancel), fingerprints = new Fingerprints(sources, state), isGoing = ({ key }: DreamSource) => Object.hasOwn(pending, key), going = sources.filter(isGoing)
     if (going.some(({ key, grade }) => fingerprints.of(key) !== pending[key] || grade === 'authoritative')) throw new Error('A folded source changed.')
@@ -249,24 +252,25 @@ export function dreamJournal(options: DreamJournalOptions) {
       cancel?.signal?.throwIfAborted()
       const [place, id] = [source.key.slice(0, source.key.indexOf('/')), source.key.slice(source.key.indexOf('/') + 1)], store = selection.graphEngine === undefined ? undefined : memberOf(selection.graphEngine)?.store
       if (policy.removeOriginal) await policy.removeOriginal(source, cancel)
-      else if (place === 'note') await notes.remove(Number(id))
+      else if (place === 'note') await notes.remove(Number(id), cancel)
       else if (place === 'graph' && store) {
         // the vector first: as long as the entry is there, another try can still find what it belongs to
-        await vectors?.delete(vectorCollection(selection.graphEngine!, selection.taskKey, selection.scope), id)
-        await store.delete(selection.graphEngine!, [Number(id)])
+        await vectors?.delete(vectorCollection(selection.graphEngine!, selection.taskKey, selection.scope), id, cancel)
+        await store.delete(selection.graphEngine!, [Number(id)], cancel)
       } else throw new UnsupportedError('Give the policy the `removeOriginal` again that it had.')
     }
     if ((await sourcesOf(selection, cancel)).sources.some(isGoing)) throw new Error('A folded source remains.')
-    return select(book, state, history)
+    return select(book, state, history, cancel)
   }
 
   return {
     /** Start a journal and return its ID in `notes`. Keep it: a journal isn't found by its scope. */
-    async create(selection: DreamScope): Promise<number> {
+    async create(selection: DreamScope, cancel?: Cancel): Promise<number> {
+      cancel?.signal?.throwIfAborted()
       onlyKnown('create', selection, ['taskKey', 'scope', 'threadId', 'graphEngine', 'includeLog'] satisfies (keyof DreamScope)[])
       const { taskKey, scope } = selection
       if (isBlank(taskKey) || isBlank(scope)) throw new ArgumentError('A journal needs a taskKey and a scope that aren\'t blank.')
-      return notes.add({ kind: journalKind, content: stateText({ journal: randomUUID(), selection, revision: 1, history: [] }), enabled: false, taskKey, scope })
+      return notes.add({ kind: journalKind, content: stateText({ journal: randomUUID(), selection, revision: 1, history: [] }), enabled: false, taskKey, scope }, cancel)
     },
 
     /** Read the originals and what holds of the dreams over them. */
@@ -279,7 +283,6 @@ export function dreamJournal(options: DreamJournalOptions) {
     async dream(book: number, options?: DreamOptions, cancel?: Cancel): Promise<DreamPlan> {
       const resolved = options && planOptions(options), client = options?.client
       const selected = client === undefined ? ask : Object.hasOwn(clients, client) ? clients[client] : undefined
-      if (resolved && !selected) throw new ArgumentError(`No dream model named '${client ?? 'ask'}'.`)
       const under = underwayOf(book)
       if (under.isClearing) throw new Error('This journal is being cleared.')
       under.count++
@@ -291,8 +294,8 @@ export function dreamJournal(options: DreamJournalOptions) {
           sources, fingerprints: fingerprints.all(), links: links.map(({ from, to, kind }) => ({ from: `graph/${from}`, to: `graph/${to}`, kind })), ...(before.active && { active: before.active }), unread: unread(),
           corrected: before.intuitions.filter(({ correctedAt }) => correctedAt).flatMap(({ claim }) => [claim.text, displayText(claim)]), ...(policy.related && { related: (source) => policy.related!(source) }),
           // by the index of words alone, for anything else could ask an embedder
-          ...(store && { matching: async (text, limit) => (await store.seed(name!, selection.taskKey, selection.scope, text, limit)).filter(({ matched }) => matched === true).map(({ id }) => `graph/${id}`) }),
-        }, { ask: selected!, client }, resolved, { now, cancel: own })
+          ...(store && { matching: async (text, limit) => (await store.seed(name!, selection.taskKey, selection.scope, text, limit, own)).filter(({ matched }) => matched === true).map(({ id }) => `graph/${id}`) }),
+        }, { ask: selected, client }, resolved, { now, cancel: own })
         return new DreamPlan(before, generation)
       } finally {
         if (--under.count === 0) {
@@ -306,40 +309,42 @@ export function dreamJournal(options: DreamJournalOptions) {
      * Approve a plan, or what you selected of it. Returns false if it has no changes, was applied before, or if the journal or an
      * original changed since. With `deleteOriginals` the summarized originals are deleted here.
      */
-    async apply(dream: DreamPlan): Promise<boolean> {
-      return dream.after.changes.length > 0 && publish(dream)
+    async apply(dream: DreamPlan, cancel?: Cancel): Promise<boolean> {
+      cancel?.signal?.throwIfAborted()
+      return dream.after.changes.length > 0 && publish(dream, cancel)
     },
 
     /**
      * Note what a dream has read and approve nothing of it, so that the next one reads on. `undo` takes that back too. Returns false
      * for a dream without a model, for a fold, and where `apply` would.
      */
-    async keepProgress(dream: DreamPlan): Promise<boolean> {
-      return dream.after.calls.length > 0 && !dream.after.deleteOriginals && publish(dream.select([]))
+    async keepProgress(dream: DreamPlan, cancel?: Cancel): Promise<boolean> {
+      cancel?.signal?.throwIfAborted()
+      return dream.after.calls.length > 0 && !dream.after.deleteOriginals && publish(dream.select([]), cancel)
     },
 
     /** Choose anew which approved rules are in the context, at most three, by their keys. `[]` clears it. */
-    async setContext(book: number, revision: number, keys: Iterable<string>): Promise<boolean> {
-      const current = await read(book), { active } = current, keep = new Set(keys)
+    async setContext(book: number, revision: number, keys: Iterable<string>, cancel?: Cancel): Promise<boolean> {
+      const current = await read(book, cancel), { active } = current, keep = new Set(keys)
       if (current.revision !== revision || !active) return false
       const rules = new Set(outputsOf(active).filter(({ promote }) => promote).map(keyOf))
       if (keep.size > mostInContext || ![...keep].every((key) => rules.has(key))) throw new ArgumentError(`Select up to ${mostInContext} proposed rules.`)
       const { state } = insidesOf(current), choose = (change: DreamChange): DreamChange => ({ ...change, accepted: keep.has(keyOf(change)) })
-      return select(book, state, [...state.history.slice(0, -1), { ...active, changes: active.changes.map(choose), retained: active.retained.map(choose) }])
+      return select(book, state, [...state.history.slice(0, -1), { ...active, changes: active.changes.map(choose), retained: active.retained.map(choose) }], cancel)
     },
 
     resumeDeletion,
 
     /** Take back the latest generation, by its ID and the revision you read. A stale one goes with all before it that no longer hold. A fold can't be undone. */
-    async undo(book: number, generation: string, revision: number): Promise<boolean> {
-      const current = await read(book), { history, stale, active, headId } = current
+    async undo(book: number, generation: string, revision: number, cancel?: Cancel): Promise<boolean> {
+      const current = await read(book, cancel), { history, stale, active, headId } = current
       if (current.revision !== revision || headId !== generation || history.length === 0 || active?.deleteOriginals) return false
-      return select(book, insidesOf(current).state, stale ? history : history.slice(0, -1))
+      return select(book, insidesOf(current).state, stale ? history : history.slice(0, -1), cancel)
     },
 
     /** Stop what is being dreamt here for this journal, wait for it, and erase the history. Other processes have to stop theirs first. */
-    async clear(book: number, revision: number): Promise<boolean> {
-      const state = await load(book)
+    async clear(book: number, revision: number, cancel?: Cancel): Promise<boolean> {
+      const state = await load(book, cancel)
       if (state.revision !== revision || state.pending) return false
       const under = underwayOf(book)
       if (under.isClearing) return false
@@ -347,7 +352,7 @@ export function dreamJournal(options: DreamJournalOptions) {
       try {
         under.stop.abort()
         if (under.count > 0) await under.drained.promise
-        return await select(book, state, [])
+        return await select(book, state, [], cancel)
       } finally {
         underway.delete(book)
       }

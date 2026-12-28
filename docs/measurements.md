@@ -1,6 +1,6 @@
 # Memory measurements
 
-These results come from Lyntai for .NET's `docs/memory-measurements.md`. They describe the measured .NET implementation and its prompts. The Node tests use fixed replies to check parsing and behavior. They give no estimate of answer quality or model cost. Returning originals from a dream lookup can also change the reader's page.
+These results come from Lyntai for .NET's `docs/memory-measurements.md`. They describe the measured .NET implementation and its prompts. The Node tests use fixed replies to check parsing and behavior. They give no estimate of answer quality or model cost. The historical comparison graded notes as `associative`. To reproduce that choice supply `policy: { grade: () => 'associative' }`. A private fixed prompt prefix from that run is unavailable. The current v7 implementation follows the current .NET handling of unread sources. The historical run recorded them differently in five of 40 comparisons. The reported 96.4% used the raw ranking. The current dream `lookup` shows originals and can produce a different page.
 
 ## Second and seventh recipes
 

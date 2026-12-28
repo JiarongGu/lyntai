@@ -9,11 +9,22 @@ Match each engine to its store. The graph, word log, curated catalog and vectors
 | `sqliteStores(path)` | `graph` | `words` | `curated` | `vectors` |
 | `postgresStores(pool)` | `graph` | `words` | `curated` | `vectors` with pgvector |
 
-The word log keeps the newest 500 entries per scope by default. Pass `eviction` to configure the bounds. Vector searches can scan the whole collection. Use `spacedVectors` to separate embedding spaces.
+The word log keeps the newest 500 entries per scope by default. Pass `eviction` to configure the bounds. Each word store accepts `recallLimit` (default 20). A limit on a recall takes precedence. TTLs are milliseconds and must produce a date in years 1 through 9999. Omit the TTL for the configured default. Vector searches can scan the whole collection. Use `spacedVectors` to separate embedding spaces.
+
+Use `evictionFromEnv(env, base)` to get an eviction policy. It reads `process.env` by default. Pass the result as `eviction`. Missing or invalid values leave the corresponding base option unchanged.
+
+| Variable | Result |
+| --- | --- |
+| `LYNTAI_MEMORY_MAX_ENTRIES` | Maximum entries per scope. Zero or less removes the bound. |
+| `LYNTAI_MEMORY_MAX_CHARS` | Maximum characters per scope. Zero or less removes the bound. |
+| `LYNTAI_MEMORY_EVICTION` | `Fifo` chooses `oldest` and `Lru` chooses `least-used`. |
+| `LYNTAI_MEMORY_TTL_SECONDS` | Positive seconds, converted to milliseconds for `defaultTtl`. |
 
 ## SQLite
 
-Pass a path, `':memory:'` or a `DatabaseSync` connection. Close the returned group with `close()`. The owner of a supplied connection is responsible for its lifetime. With `{ readOnly: true }`, open an existing file. A connection you supply must itself be read-only. For an older layout the reader can upgrade a copy in memory. See [migration](migration.md).
+Pass a path, `':memory:'` or a `DatabaseSync` connection. Close the returned group with `close()`. The owner of a supplied connection is responsible for its lifetime. With `{ readOnly: true }`, open an existing file. A connection you supply must itself be read-only. For an older .NET layout the reader can upgrade a copy in memory. See [migration](migration.md).
+
+By default the package manages all three memory features. Pass `features: ['Memory']` for `graph` and `words`, `'CuratedMemory'` for `curated` and `'Governance'` for `vectors`. Combine these names in the array to share a file. An empty array installs no tables. With `migrate: false` the application supplies the schema. Connections opened by the package wait up to 30 seconds for a busy database.
 
 ```js
 import assert from 'node:assert/strict'
@@ -40,7 +51,7 @@ try {
 
 ## Text files
 
-Open each store on a folder and call its `close()` when finished. A process keeps the index in memory and writes changes through to disk. Give one process exclusive use. Close all writers before editing the files. Unreadable records are skipped with a warning. Keep the journal with the files so interrupted changes can be recovered.
+Open each store on a folder and call its `close()` when finished. A process keeps the index in memory and writes changes through to disk. Give one process exclusive use. Close all writers before editing the files. The reader accepts .md and .MD records in UTF-8 or byte-order-marked UTF-16. Dates without an offset use local time. Unreadable records are skipped with a warning. Keep the journal with the files so interrupted changes can be recovered.
 
 ```js
 import assert from 'node:assert/strict'
@@ -69,7 +80,7 @@ Use PostgreSQL 12 or later with `pg_trgm`. The automatic schema mode runs migrat
 
 ## Implement a store
 
-Use `GraphStore`, `WordStore`, `CuratedStore` or `VectorStore` for the operations an engine needs. Pass an optional `{ signal }` as the final parameter to a data operation. Use `undefined` for any skipped optional parameters. A signal that is already aborted stops the call before it touches the store. Each graph method is one atomic step. Use `link(engine, from, to, kind, weight, symmetric)` to write one edge or `linkMany(engine, edges)` to commit a batch. Implement the optional methods your engine uses for history, operation keys, imports and maintenance. Use the corresponding contract in the source repository's `test/stores` to exercise an adapter.
+Use `GraphStore`, `WordStore`, `CuratedStore` or `VectorStore` for the operations an engine needs. Pass an optional `{ signal }` as the final parameter to a data operation. Use `undefined` for any skipped optional parameters. The in-memory word, catalog and vector stores ignore cancellation when called directly. Graph calls check the signal before store operations. A standalone SQLite review batch can retain the valid prefix when a later row fails. Use `link(engine, from, to, kind, weight, symmetric)` to write one edge or `linkMany(engine, edges)` to commit a batch. Implement the optional methods your engine uses for history, operation keys, imports and maintenance. Use the corresponding contract in the source repository's `test/stores` to exercise an adapter.
 
 `graphSql` exports the common SQL statements with named parameters. Map the column aliases to lower camel case, materialize timestamps as `Date` values and preserve signed 64-bit provenance columns. Pass rows to `nodeFromRow`, `linkFromRow` or `reviewFromRow`. The first two take the current encoding time as a second argument. `graphSql.classify` and `graphSql.classifyConfirm` interpret the state after a conditional write changed no row.
 
@@ -79,7 +90,7 @@ For a word store, `applyEviction` loads a scope with a size limit and calls the 
 
 ## Transfer entries
 
-Use the engine's portable lines for a task or one scope. Keep the lines in order. Graph import returns `imported`, `alreadyPresent`, `links`, `linksDropped` and `skipped`. Check these counts. The example buffers all lines for clarity. For large transfers pass a writer and an async iterable.
+Use the engine's portable lines for a task or one scope. Keep the lines in order. Graph import returns `imported`, `alreadyPresent`, `links` and `linksDropped`. Check these counts. The example buffers all lines for clarity. For large transfers pass a writer and an async iterable.
 
 ```js
 import assert from 'node:assert/strict'

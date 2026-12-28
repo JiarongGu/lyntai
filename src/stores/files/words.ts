@@ -14,7 +14,7 @@ import type { FileRoot } from './root.ts'
 /** A folder that can't be read, or a file of a newer version. A recall finds nothing then, and doesn't fail its caller. */
 export const isUnreadableFolder = (error: unknown): boolean => isRefusal(error) || error instanceof InvalidDataError
 
-export function wordsIn(root: FileRoot, rules: EvictionRules, now: () => Date = () => new Date()): AtOnce<WordStore> {
+export function wordsIn(root: FileRoot, rules: EvictionRules, now: () => Date = () => new Date(), recallLimit = 20): AtOnce<WordStore> {
   const folder = root.join('memory')
   const files = new CopiedFiles()
   let held: EntryLog | undefined
@@ -64,7 +64,7 @@ export function wordsIn(root: FileRoot, rules: EvictionRules, now: () => Date = 
       write(log, row)
       remove(log, evicted)
     },
-    recall(taskKey, scope, query, limit) {
+    recall(taskKey, scope, query, limit = recallLimit) {
       const at = new Date(now())
       try {
         const log = logOf()

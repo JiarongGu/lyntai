@@ -1,6 +1,7 @@
+import { propagateStop } from './models.ts'
 // What a judge says of the best that was found, and what that does to the order.
 
-import { isStopped, type Cancel, type Log } from './models.ts'
+import { type Cancel, type Log } from './models.ts'
 import { noOpinion, verificationCandidate, type Ranked, type Verification, type Verify } from './policies/contracts.ts'
 
 const idOf = ({ candidate }: Ranked): string => String(candidate.node.id)
@@ -12,8 +13,8 @@ export async function askVerdict(verify: Verify | undefined, query: string, show
     const candidates = shown.map(({ candidate: { node } }) => verificationCandidate(String(node.id), node.headline, node.relevance, node.content))
     return await verify({ query, candidates }, cancel) ?? noOpinion
   } catch (error) {
-    if (isStopped(cancel)) throw error
-    log({ level: 'warning', message: `memory verification failed for ${engine}; reinforcing what was returned`, error })
+    propagateStop(error, cancel)
+    log({ level: 'info', message: `memory verification failed for ${engine}; reinforcing what was returned`, error })
     return noOpinion
   }
 }

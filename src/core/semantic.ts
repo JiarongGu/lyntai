@@ -1,11 +1,14 @@
+import { propagateStop } from './models.ts'
+import { selectEmbedder } from './embedding.ts'
+import type { RoutingOptions } from './providers.ts'
 // Finding by meaning alone: texts and their vectors, one collection for each task and scope, and an engine over them.
 
 import type { MemoryEngine } from './engine.ts'
 import { ArgumentError, UnsupportedError } from './errors.ts'
 import { compareOrdinal, contentId, contentKey, semanticCollection, semanticPrefix, semanticScopeOf } from './keys.ts'
 import { plainItem, refuseAuthoritative, refuseUnheld } from './lexical.ts'
-import { isStopped, warn, type Cancel, type Embedder, type Log } from './models.ts'
-import { onlyKnown } from './options.ts'
+import { warn, type Cancel, type Embedder, type Log } from './models.ts'
+import { onlyKnown, requireCount } from './options.ts'
 import { emptyRecall, type Grade, type MemoryQuery, type MemoryRecall, type MemoryWrite, type MemoryWriteResult } from './records.ts'
 import type { VectorStore } from './stores.ts'
 import { isBlank } from './text/search-terms.ts'
@@ -28,7 +31,8 @@ export interface SemanticMemory {
 
 export interface SemanticStoreOptions {
   /** Without one every write fails, and every recall finds nothing. */
-  embedder?: Embedder
+  embedder?: Embedder | readonly Embedder[]
+  routing?: RoutingOptions
   /** A recall without a scope needs its `listCollections`. */
   vectors: VectorStore
   /** Told when a recall fails, which then finds nothing. Defaults to a process warning. */
@@ -37,13 +41,14 @@ export interface SemanticStoreOptions {
 
 /** Texts found by meaning. After a change of the embedding model, forget and remember them again. */
 export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
-  onlyKnown('semanticStore', options, ['embedder', 'vectors', 'log'] satisfies (keyof SemanticStoreOptions)[])
-  const { embedder, vectors, log = warn } = options
-  if (embedder !== undefined && typeof embedder?.embed !== 'function') throw new ArgumentError('semanticStore needs an embedder with an embed function.')
+  onlyKnown('semanticStore', options, ['embedder', 'vectors', 'log', 'routing'] satisfies (keyof SemanticStoreOptions)[])
+  const { vectors, log = warn } = options
+  const embedder = selectEmbedder(options.embedder, undefined, log, options.routing)
+  if (options.embedder && !Array.isArray(options.embedder) && !embedder) throw new ArgumentError('semanticStore needs an embedder with an embed function.')
   let isToldUnlistable = false
 
   async function embed(text: string, role: 'document' | 'query', cancel?: Cancel): Promise<Float32Array> {
-    if (!embedder || embedder.available === false) throw new Error('Semantic memory needs to embed. Pass an available `embedder` to `semanticStore`.')
+    if (!embedder || embedder.available === false) throw new UnsupportedError('Semantic memory needs to embed. Pass an available `embedder` to `semanticStore`.')
     cancel?.signal?.throwIfAborted()
     const [vector, ...others] = await embedder.embed([text], role, cancel)
     if (!vector || others.length > 0) throw new Error(`the embedder returned ${vector ? others.length + 1 : 0} vectors for 1 text`)
@@ -58,12 +63,12 @@ export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
       return []
     }
     const prefix = semanticPrefix(taskKey), found: Required<SemanticHit>[] = []
-    for (const collection of await vectors.listCollections(prefix)) {
+    for (const collection of await vectors.listCollections(prefix, cancel)) {
       // a graph engine that is named like the task has collections with the same beginning
       const scope = semanticScopeOf(collection, prefix)
       if (scope === undefined) continue
       cancel?.signal?.throwIfAborted()
-      for (const { payload, score } of await vectors.search(collection, vector, k)) if (score >= minScore) found.push({ content: payload, score, scope })
+      for (const { payload, score } of await vectors.search(collection, vector, k, undefined, cancel)) if (score >= minScore) found.push({ content: payload, score, scope })
     }
     return found.sort((a, b) => b.score - a.score || compareOrdinal(a.scope, b.scope) || compareOrdinal(a.content, b.content)).slice(0, k)
   }
@@ -71,7 +76,7 @@ export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
   return {
     async remember(taskKey, scope, content, cancel) {
       if (isBlank(content)) return
-      await vectors.upsert(semanticCollection(taskKey, scope), contentKey(content), await embed(content, 'document', cancel), content)
+      await vectors.upsert(semanticCollection(taskKey, scope), contentKey(content), await embed(content, 'document', cancel), content, cancel)
     },
 
     async recall(taskKey, scope, query, { k = 5, minScore = 0 } = {}, cancel) {
@@ -79,9 +84,9 @@ export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
       try {
         const vector = await embed(query, 'query', cancel)
         if (scope === undefined) return await acrossScopes(taskKey, vector, k, minScore, cancel)
-        return (await vectors.search(semanticCollection(taskKey, scope), vector, k)).filter(({ score }) => score >= minScore).map(({ payload, score }) => ({ content: payload, score }))
+        return (await vectors.search(semanticCollection(taskKey, scope), vector, k, undefined, cancel)).filter(({ score }) => score >= minScore).map(({ payload, score }) => ({ content: payload, score }))
       } catch (error) {
-        if (isStopped(cancel)) throw error
+        propagateStop(error, cancel)
         log({ level: 'warning', message: `semantic recall failed for ${taskKey}/${scope ?? ''}; returning nothing (embed again after a change of the model)`, error })
         return []
       }
@@ -89,7 +94,7 @@ export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
 
     async forget(taskKey, scope, cancel) {
       cancel?.signal?.throwIfAborted()
-      await vectors.removeCollection(semanticCollection(taskKey, scope))
+      await vectors.removeCollection(semanticCollection(taskKey, scope), cancel)
     },
   }
 }
@@ -127,7 +132,8 @@ export class SemanticMemoryEngine implements MemoryEngine {
     return { reference: { engine: this.name, id: contentId(taskKey, scope, content) }, ran: isBlank(content) ? [] : ['semantic'] }
   }
 
-  async recall({ taskKey, scope, query, limit }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+  async recall({ taskKey, scope, query, limit, spanChars }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+    requireCount(spanChars ?? 400, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
     cancel?.signal?.throwIfAborted()
     if (query === undefined || isBlank(query) || (limit !== undefined && limit <= 0)) return emptyRecall()
     try {
@@ -137,7 +143,7 @@ export class SemanticMemoryEngine implements MemoryEngine {
       const refOf = (hit: SemanticHit) => ({ engine: this.name, id: contentId(taskKey, hit.scope ?? scope ?? '', hit.content) })
       return { items: hits.map((hit) => plainItem(refOf(hit), hit.content, Math.min(Math.max(hit.score, 0), 1))), ran: ['semantic'] }
     } catch (error) {
-      if (isStopped(cancel)) throw error
+      propagateStop(error, cancel)
       this.#log({ level: 'warning', message: `semantic recall failed for ${this.name}/${taskKey}; returning nothing`, error })
       return emptyRecall()
     }

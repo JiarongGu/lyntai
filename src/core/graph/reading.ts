@@ -7,7 +7,7 @@ import { requireCount } from '../options.ts'
 import { rankingCandidate, type Candidate, type Ranked, type Ranking, type SeedSource, type Verification } from '../policies/contracts.ts'
 import { competitionRanks } from '../policies/ranking.ts'
 import { admits, refKey, type CandidateOutcome, type Expansion, type ItemRelation, type Learning, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryWrite, type Reach, type RecallCandidate, type SeedRank, limits } from '../records.ts'
-import { validityOf, type GraphEdgeWrite, type GraphNeighbour, type GraphNode, type GraphTouch, type ReviewWrite } from '../store.ts'
+import { matchedIn, validityOf, type GraphEdgeWrite, type GraphNeighbour, type GraphNode, type GraphTouch, type ReviewWrite } from '../store.ts'
 import { cutToBudget } from '../text/budget.ts'
 import { matcherOf } from '../text/matcher.ts'
 import { applyVerdict, askVerdict } from '../verdicts.ts'
@@ -102,6 +102,7 @@ export async function recall(core: GraphCore, query: MemoryQuery, { learns = tru
 
   const { reserved, others } = reserveAuthoritative(candidates, ranked, Math.min(limit, options.authoritativeReserve ?? limit))
   const shown = others.slice(0, Math.max(limit, options.verificationDepth ?? limit * 4)), verdict = await askVerdict(core.verify, query.query ?? '', shown, core.log, core.name, cancel)
+  cancel?.signal?.throwIfAborted()
   const order = applyVerdict(others, verdict, options.verdictCombination), page = Math.max(0, limit - reserved.length), relevant = new Set(verdict.relevantIds)
   let placed = [...order.slice(0, page), ...reserved], kept = placed
   if (verdict.judged && options.verificationFilters) {
@@ -210,8 +211,7 @@ async function gatherWindow(core: GraphCore, query: MemoryQuery, read: LensedRea
       if (!found.has(node.id)) found.set(node.id, { node, hop: 0, ranks: [] })
       if (!isAdmitted(node)) continue
       admittedHere++
-      // a search by words that was asked for nothing matches all it returns, whether or not its store says so
-      if (node.matched ?? source.kind === 'lexical') eligible.push(node)
+      if (matchedIn(node)) eligible.push(node)
     }
     if (produced.length >= window && admittedHere < here.size && admittedHere < wanted) isCutShort = true
     if (source.pins) for (const node of eligible) { const one = found.get(node.id)!; one.pin = Math.max(one.pin ?? node.relevance, node.relevance) }
@@ -251,9 +251,9 @@ async function stoodIn(core: GraphCore, found: Gathered[], standIns: NonNullable
   const told = new Map<number, Gathered>()
   for (const one of found) {
     for (const other of instead.get(one.node.id) ?? [one.node]) {
-      const isItself = other.id === one.node.id, held = told.get(other.id), { relevance, matched } = one.node
+      const isItself = other.id === one.node.id, held = told.get(other.id), { relevance } = one.node
       const next: Gathered = isItself ? one : {
-        ...one, node: { ...other, relevance, ...(matched !== undefined && { matched }) },
+        ...one, node: { ...other, relevance, matched: matchedIn(one.node) },
         reach: { steps: (one.reach?.steps ?? 0) + 1, origin: one.reach?.origin ?? core.refOf(one.node.id), from: core.refOf(one.node.id), kind: 'comes-from', weight: 1 },
       }
       told.set(other.id, held ? together(held, next, isItself) : next)

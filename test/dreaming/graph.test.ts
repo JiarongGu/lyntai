@@ -247,8 +247,9 @@ test('lookup through a term unique to a refinement leads to original text in the
   assert.equal(raw!.headline,'Fast transfers bypass the queue')
   const result = await graph.recall(query)
   assert.deepEqual(result.items.map(i=>i.content),['Slow transfers'])
-  assert.deepEqual(result.items,result.original.items)
-  assert.deepEqual((await graph.expand({reference:raw!.reference,lens:'lookup'})).items.map(i=>i.content),['Slow transfers','Fast transfers'])
+  assert.deepEqual(result.original.items,result.items)
+  assert.deepEqual(result.additions.map(i=>i.content),['Fast transfers'])
+  assert.deepEqual((await graph.expand({reference:raw!.reference,lens:'lookup',detail:'full'})).items.map(i=>i.content),[raw!.headline,'Slow transfers','Fast transfers'])
   assert.deepEqual((await graph.recall({...query,limit:5,charBudget:1})).items.map(i=>i.content),['Slow transfers'])
   const { engine } = raw!.reference
   for (const [removed, expected] of [['Slow transfers', 'Fast transfers'], ['Fast transfers', raw!.headline]] as const) {
@@ -256,7 +257,7 @@ test('lookup through a term unique to a refinement leads to original text in the
     assert.equal(store.delete(engine, [source.id]), 1)
     assert.deepEqual((await graph.recall(query)).items.map(i => i.content), [expected])
     const opened = await graph.expand({ reference: raw!.reference, lens: 'lookup', detail: 'full' })
-    assert.deepEqual(opened.items.map(i => i.content), [expected])
+    assert.deepEqual(opened.items.map(i => i.content), removed === 'Slow transfers' ? [raw!.headline, expected] : [expected])
   }
 })
 
@@ -285,9 +286,9 @@ for (const lens of ['lookup','wander']) test('every citation opens without assoc
   assert.equal(seed!.headline,lesson.text)
   const request = {reference:seed!.reference,lens,taskKey:'t',detail:'full'} as const
   const opened = await graph.expand(request)
-  assert.equal(opened.items.length,lens==='lookup'?3:4)
+  assert.equal(opened.items.length,4)
   assert.deepEqual(opened.additions,[])
-  for (const item of opened.items.slice(lens==='lookup'?0:1)) {
+  for (const item of opened.items.slice(1)) {
     if (lens==='wander') {
       assert.equal(item.reach?.kind,'learns-from')
       assert.deepEqual(item.reach?.from,seed!.reference)
@@ -296,7 +297,7 @@ for (const lens of ['lookup','wander']) test('every citation opens without assoc
     assert.ok(item.content)
   }
   assert.deepEqual((await graph.expand({...request,taskKey:'other'})).items,[])
-  assert.equal((await graph.expand({...request,hops:0})).items.length,lens==='lookup'?3:1)
+  assert.equal((await graph.expand({...request,hops:0})).items.length,1)
   assert.equal((await graph.expand({...request,charBudget:1})).items.length,1)
 })
 
@@ -323,7 +324,8 @@ test('the top refinement keeps the first-hit budget exception in the underlying 
   assert.equal(raw.items.length,1)
   assert.ok(raw.items[0]!.content!.length>55)
   const page = await graph.recall(query)
-  assert.deepEqual(page.items.map(i=>i.content),['Blue job uses queue A','Red job uses queue A'])
+  assert.deepEqual(page.items.map(i=>i.content),['Blue job uses queue A'])
+  assert.deepEqual(page.additions.map(i=>i.content),['Red job uses queue A'])
 })
 
 test('four readings isolate edges from searchable refinements',async () => {

@@ -1,13 +1,12 @@
 // Carries what an older file holds into a new one, once.
 
-import { upgradeLegacy } from './upgrade.ts'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { ArgumentError, InvalidDataError } from '../../core/errors.ts'
 import { compareOrdinal } from '../../core/keys.ts'
-import { appliedIn, columnsOf, holdsMemory, inTransaction, openDatabase, tablesIn, upgrade } from './database.ts'
+import { appliedIn, columnsOf, holdsMemory, inTransaction, openDatabase, refuseNode, tablesIn, upgrade } from './database.ts'
 import { featureOf } from './migrations.ts'
 import { codeOf, codes } from './sql.ts'
 
@@ -32,7 +31,7 @@ const behind: Record<string, string> = {
 const besides = ['-wal', '-shm', '-journal']
 
 /**
- * Make a new file at `to` from an older one at `from`, whether the .NET library made it or this package. Every entry keeps its ID,
+ * Make a new file at `to` from an older one at `from`, written by the .NET library. Every entry keeps its ID,
  * its metadata, its links, its history and how well it was remembered.
  *
  * The old file is only read. The new one appears whole or not at all, so `if (!existsSync(path))` is a safe way to import once.
@@ -128,10 +127,11 @@ function requireUnused(path: string): void {
 function bringUpToDate(copy: string, old: string): ImportedDatabase['left'] {
   const database = new DatabaseSync(copy)
   try {
+    refuseNode(database, old)
     if (!holdsMemory(database)) throw new InvalidDataError(`'${old}' holds no memory.`)
     if ([...appliedIn(database) ?? []].some((version) => !featureOf.has(version))) throw new InvalidDataError(`'${old}' was made by a later version of Lyntai than this one knows.`)
     database.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
-    inTransaction(database, 'BEGIN IMMEDIATE', () => upgrade(database, { upgradeLegacy }))
+    inTransaction(database, 'BEGIN IMMEDIATE', () => upgrade(database))
     return removeStrays(database)
   } catch (error) {
     if (codeOf(error) !== codes.corrupt && codeOf(error) !== codes.notADatabase) throw error

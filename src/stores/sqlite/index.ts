@@ -8,8 +8,7 @@ import { onlyKnown, requireCount } from '../../core/options.ts'
 import type { CuratedStore, Eviction, VectorStore, WordStore } from '../../core/stores.ts'
 import type { AtOnce, EntryStoreAtOnce } from '../graph-state.ts'
 import { sqliteCurated } from './curated.ts'
-import { upgradeLegacy } from './upgrade.ts'
-import { openDatabase } from './database.ts'
+import { openDatabase, type SqliteFeature } from './database.ts'
 import { sqliteGraph } from './graph.ts'
 import { codeOf, codes, sqlOf } from './sql.ts'
 import type { Sql } from './sql.ts'
@@ -19,7 +18,13 @@ import { sqliteWords } from './words.ts'
 export { importDatabase } from './import.ts'
 export type { ImportedDatabase } from './import.ts'
 
+export type { SqliteFeature } from './database.ts'
+
 export interface SqliteOptions {
+  /** Select the .NET migration groups and their stores. Defaults to all three. */
+  features?: readonly SqliteFeature[]
+  /** Set false when the application manages its schema. */
+  migrate?: boolean
   /** Defaults to the time of the system. */
   now?: () => Date
   /** Receives what a store went on without. Defaults to a process warning. */
@@ -56,11 +61,11 @@ export interface SqliteStores {
  * is read through a copy in memory, which doesn't follow what others write to it afterwards.
  */
 export function sqliteStores(at: string | DatabaseSync, options: SqliteOptions = {}): SqliteStores {
-  onlyKnown('sqliteStores', options, ['now', 'log', 'eviction', 'recallLimit', 'readOnly'])
+  onlyKnown('sqliteStores', options, ['now', 'log', 'eviction', 'recallLimit', 'readOnly', 'features', 'migrate'])
   const { now = () => new Date(), log = warn, recallLimit = 20, readOnly } = options
   const rules = evictionOf(options.eviction)
   requireCount(recallLimit, 0, 'sqliteStores', 'recallLimit', 'a recall returns whole texts')
-  const { database, isOurs } = openDatabase(at, { readOnly, upgradeLegacy })
+  const { database, isOurs } = openDatabase(at, { readOnly, features: options.features, migrate: options.migrate })
   const sql = sqlOf(database)
   const close = (): void => { if (isOurs && database.isOpen) database.close() }
   return {
@@ -82,7 +87,7 @@ function scrub({ database, get, run }: Sql, isOurs: boolean): boolean {
   if (loose) throw new Error(`The rows of table '${loose.name}' have no INTEGER PRIMARY KEY and may get other numbers when the file is rebuilt. If nothing goes by these, run VACUUM yourself.`)
   try {
     // an index holds the words of what was deleted until its parts are merged
-    for (const index of ['lyntai_memory_node_fts', 'lyntai_memory_fts', 'lyntai_curated_fts']) run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`)
+    for (const index of ['lyntai_memory_node_fts', 'lyntai_memory_fts', 'lyntai_curated_fts']) if (get('SELECT 1 FROM sqlite_master WHERE name = @index', { index })) run(`INSERT INTO ${index}(${index}) VALUES ('optimize')`)
     const { bytes } = get<{ bytes: number }>('SELECT page_count * page_size AS bytes FROM pragma_page_count, pragma_page_size')!
     // this drops the temporary tables of a connection, so it is only for one of ours
     if (isOurs) database.exec(`PRAGMA temp_store = ${bytes > rebuiltInMemory ? 'FILE' : 'MEMORY'}`)

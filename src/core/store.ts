@@ -34,7 +34,7 @@ export interface GraphNode {
   ages: AgeSample
   /** Match signal, from 0 to 1. Only on what `seed` returns. */
   relevance: number
-  /** Whether the query matched. False for an authoritative entry that `seed` returns in any case, absent where nothing was asked. */
+  /** Whether the query matched. False for an authoritative entry that `seed` returns in any case, explicitly undefined where nothing was asked. An omitted field defaults to true. */
   matched?: boolean
   /** Number of links that help keep it. */
   degree: number
@@ -424,3 +424,35 @@ export interface EntryStore extends Omit<GraphStore, Needed | 'link'>, Required<
    */
   transaction?<T>(work: () => T): T
 }
+
+// Counts include the final cancellation argument. Check these against the interface, including optional parameters.
+export type Calls<T> = {
+  [K in Exclude<keyof T, 'close'>]-?: NonNullable<T[K]> extends (...args: infer P) => unknown ? Required<P>['length'] : never
+}
+
+export const graphCalls = {
+  upsert: 2, seed: 6, neighbours: 4, get: 3, preceding: 4, removeEdges: 5,
+  touch: 3, link: 7, linkMany: 3, writeBack: 3, prune: 7, delete: 3,
+  forget: 4, recordReviews: 4, reviews: 2, recordSubjects: 4, nodesBySubject: 6, knownSubjects: 5,
+  count: 4, supersede: 3, end: 3, confirm: 3, due: 7, linksAmong: 5,
+  receipt: 5, upsertKeyed: 3, linkKeyed: 7, confirmKeyed: 4, endKeyed: 4, supersedeWith: 6,
+  find: 6, deleteIfUnchanged: 3, exportTask: 4, importNodes: 4, importLinks: 3,
+} satisfies Calls<GraphStore>
+
+/** Bind a call's signal to every graph step, including steps taken inside a policy or a generator. */
+export function forSignal(store: GraphStore, cancel: Cancel): GraphStore {
+  const result: GraphStore = Object.create(store)
+  for (const [name, count] of Object.entries(graphCalls)) {
+    const method = Reflect.get(store, name)
+    if (typeof method !== 'function') continue
+    Object.defineProperty(result, name, { enumerable: true, value(...args: unknown[]) {
+      cancel.signal?.throwIfAborted()
+      args[count - 1] ??= cancel
+      return Reflect.apply(method, store, args)
+    } })
+  }
+  return result
+}
+
+/** Like the optional constructor argument in .NET, omission means true. A read by ID explicitly has no match verdict. */
+export const matchedIn = (node: GraphNode): boolean | undefined => Object.hasOwn(node, 'matched') ? node.matched : true

@@ -1,3 +1,4 @@
+import type { CuratedEntry } from './stores.ts'
 // What was recalled, written into a prompt: the exact facts in one section and what may be stale in another.
 
 import type { MemoryEngine } from './engine.ts'
@@ -103,4 +104,29 @@ export function promptComposer(engine: MemoryEngine, options: CompositionOptions
       if (engine.supported.length > 0) await engine.remember({ taskKey, scope, content }, cancel)
     },
   }
+}
+
+export interface CuratedSectionOptions {
+  header?: (kind: string) => string
+  bullet?: string
+  taskKey?: string
+  scopes?: readonly string[]
+}
+
+/** Render enabled catalog entries, ordered by kind, creation time and ID. */
+export function composeCurated(entries: Iterable<CuratedEntry>, options: CuratedSectionOptions = {}): string {
+  onlyKnown('composeCurated', options, ['header', 'bullet', 'taskKey', 'scopes'] satisfies (keyof CuratedSectionOptions)[])
+  const { taskKey, scopes = [], header = kind => '## ' + kind, bullet = '- ' } = options
+  const groups = new Map<string, CuratedEntry[]>()
+  for (const entry of entries) {
+    if (!entry.enabled) continue
+    if (taskKey !== undefined && ((entry.taskKey !== undefined && entry.taskKey !== taskKey) ||
+      (scopes.length && entry.scope && !scopes.includes(entry.scope)))) continue
+    if (!groups.has(entry.kind)) groups.set(entry.kind, [])
+    groups.get(entry.kind)!.push(entry)
+  }
+  return [...groups.keys()].sort().map(kind => {
+    const group = groups.get(kind)!.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id)
+    return [header(flatten(kind)), ...group.map(entry => bullet + flatten(entry.content))].join('\n')
+  }).join('\n\n').replace(/\n+$/, '')
 }

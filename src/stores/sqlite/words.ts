@@ -1,3 +1,4 @@
+import { expiry } from '../../core/time.ts'
 // Texts by task and scope in SQLite, found by their words. A recall that fails is told of and returns nothing.
 
 import { capEvictSql } from '../cap.ts'
@@ -56,7 +57,7 @@ export function sqliteWords({ all, get, run, whole }: Sql, { now, log, rules, re
       const at = now()
       const { id: writtenId } = get<{ id: number }>(`INSERT INTO lyntai_memory_entry (task_key, scope, content, created_at, last_accessed_at, expires_at) VALUES (@taskKey, @scope, @content, @now, @now, @expiresAt)
         ON CONFLICT (task_key, scope, content) DO UPDATE SET created_at = @now, last_accessed_at = @now, expires_at = @expiresAt RETURNING id`, {
-        taskKey, scope, content, now: at, expiresAt: ttl === undefined ? undefined : shifted(at, ttl) })!
+        taskKey, scope, content, now: at, expiresAt: expiry(at, ttl) })!
       if (rules.maxCharsPerScope < Infinity) {
         const rows = all<{ id: number; createdAt: string; lastAccessedAt: string; expiresAt: string | null; length: number }>(`SELECT id, created_at AS createdAt, COALESCE(last_accessed_at, created_at) AS lastAccessedAt, expires_at AS expiresAt,
           LENGTH(content) AS length FROM lyntai_memory_entry WHERE task_key = @taskKey AND scope = @scope`, { taskKey, scope })

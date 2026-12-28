@@ -2,7 +2,7 @@
 
 import { evictionOf } from '../../core/eviction.ts'
 import type { Log } from '../../core/models.ts'
-import { onlyKnown } from '../../core/options.ts'
+import { onlyKnown, requireCount } from '../../core/options.ts'
 import type { CuratedStore, Eviction, WordStore } from '../../core/stores.ts'
 import type { AtOnce, EntryStoreAtOnce } from '../graph-state.ts'
 import { curatedIn } from './curated.ts'
@@ -32,10 +32,11 @@ export function fileGraph(folder: string, options: FileOptions = {}): EntryStore
 }
 
 /** Texts in a folder, found by their words. What `fileGraph` says of the folder holds here too, and both can have the same one. */
-export function fileWords(folder: string, options: FileOptions & { eviction?: Eviction } = {}): AtOnce<WordStore> {
-  onlyKnown('fileWords', options, ['now', 'log', 'eviction'])
+export function fileWords(folder: string, options: FileOptions & { eviction?: Eviction; recallLimit?: number } = {}): AtOnce<WordStore> {
+  onlyKnown('fileWords', options, ['now', 'log', 'eviction', 'recallLimit'])
+  requireCount(options.recallLimit ?? 20, 0, 'fileWords', 'recallLimit', 'a recall returns whole texts')
   const rules = evictionOf(options.eviction)
-  return wordsIn(rootFor(folder, 'memory', options), rules, options.now)
+  return wordsIn(rootFor(folder, 'memory', options), rules, options.now, options.recallLimit)
 }
 
 /** Rules and facts in a folder. What `fileGraph` says of the folder holds here too, and both can have the same one. */

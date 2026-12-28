@@ -1,3 +1,4 @@
+import { instantOf } from './core/time.ts'
 // Explicit reminders for unresolved questions and promises. Only the application decides when to raise or settle them.
 
 import { randomUUID } from 'node:crypto'
@@ -144,7 +145,7 @@ export function matterBook(engine: MemoryEngine, { now = () => new Date() }: { n
         const { items: [held] } = await engine.viewOf(taskKey).expand(reference, { hops: 0 }, cancel), opened = held?.standing === 'current' ? readMatter(held.item) : undefined
         if (!opened) throw new Error('The matter was written and does not read as open: its own valid time says it is not current, or it was settled meanwhile.')
         return opened
-      })
+      }, cancel)
     },
 
     /** All that is open, also what waits for its day. Changes nothing. */
@@ -190,7 +191,7 @@ export function matterBook(engine: MemoryEngine, { now = () => new Date() }: { n
           links: [...outcome.links ?? [], { to: entry, kind: 'settles', symmetric: true }],
         }
         return (await engine.supersede({ successor, predecessors: [{ entry, expectedRevision: revision }], reason }, cancel)).applied
-      })
+      }, cancel)
     },
 
     /** End a matter with a reason and no outcome. Returns false if it was settled, written again or brought up since you read it. */
@@ -205,12 +206,6 @@ export type MatterBook = ReturnType<typeof matterBook>
 
 const refused = JSON.stringify({ error: '\'matter\' is a text and \'from\' an ISO 8601 date such as 2026-03-06; nothing was written' })
 
-/** An ISO 8601 date or date and time. In UTC where no offset is stated. */
-function instantIn(text: string): Date | undefined {
-  const [, date, time = '00:00', offset = 'Z'] = /^\s*(\d{4}-\d\d-\d\d)(?:[Tt ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?)\s*([Zz]|[+-]\d\d:\d\d)?)?\s*$/.exec(text) ?? [], at = new Date(`${date}T${time}${offset.toUpperCase()}`)
-  // February 30 would be a day in March
-  return !date || Number.isNaN(at.getTime()) || !new Date(`${date}T00:00Z`).toISOString().startsWith(date) ? undefined : at
-}
 
 /**
  * A tool by which a model notes in a `matterBook` what somebody left unsettled. It opens and never settles: add `engineWriteTools`
@@ -225,13 +220,14 @@ export const openMatterTool = (book: Pick<MatterBook, 'open'>, { name, place }: 
       matter: { type: 'string', description: matterText }, from: { type: 'string', description: 'Only if they gave a time: the ISO 8601 date before which there is nothing to ask.' },
     },
   },
-  async run(given) {
+  async run(given, cancel) {
+    cancel?.signal?.throwIfAborted()
     let stated = given
     if (typeof given === 'string') try { stated = JSON.parse(given) } catch { return refused }
-    const { matter, from: date } = (typeof stated === 'object' && stated !== null && !Array.isArray(stated) ? stated : {}) as { matter?: unknown; from?: unknown }, from = typeof date === 'string' ? instantIn(date) : undefined
+    const { matter, from: date } = (typeof stated === 'object' && stated !== null && !Array.isArray(stated) ? stated : {}) as { matter?: unknown; from?: unknown }, from = typeof date === 'string' ? instantOf(date) : undefined
     if (((matter ?? undefined) !== undefined && typeof matter !== 'string') || ((date ?? undefined) !== undefined && !from)) return refused
     if (typeof matter !== 'string' || isBlank(matter)) return JSON.stringify({ error: 'say in \'matter\' what is unsettled; nothing was written' })
-    const open = await book.open({ ...place(), content: trim(matter) }, { from })
+    const open = await book.open({ ...place(), content: trim(matter) }, { from }, cancel)
     return JSON.stringify({ open: open.text, from: open.from ? roundTrip(open.from) : null })
   },
 })

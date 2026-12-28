@@ -1,3 +1,6 @@
+import { propagateStop } from '../models.ts'
+import { checkedTime } from '../time.ts'
+import { isBlank, trim } from '../text/search-terms.ts'
 // Writing an entry, in three parts: a look at it with the models, before anything is written; the writing itself, step by step, so
 // that it can be one of several changes in a transaction; and what is made of the entry once it is there.
 
@@ -82,7 +85,9 @@ async function replayed(core: GraphCore, { id, receipt }: Pick<Stored, 'id' | 'r
 
 /** Checks a write, and what it names. */
 export function* resolveWrite(core: GraphCore, write: MemoryWrite): Steps<Resolved> {
-  if (typeof write.content !== 'string' || !write.content.trim()) throw new ArgumentError('content is blank')
+  if (typeof write.content !== 'string' || isBlank(write.content)) throw new ArgumentError('content is blank')
+  if (write.validFrom) checkedTime(write.validFrom)
+  if (write.validTo) checkedTime(write.validTo)
   checkLength(core, write)
   const predecessors = yield* resolvePredecessors(core, write), relations = yield* resolveRelations(core, write), declared = yield* resolveDeclared(core, write)
   checkRecheck(core, write)
@@ -210,7 +215,8 @@ async function annotated(core: GraphCore, write: MemoryWrite, cancel?: Cancel): 
     const annotation = await annotate({ write, recent, known }, cancel)
     return annotation && annotation.answered !== false ? { annotation, isAnnotated: true } : unlooked
   } catch (error) {
-    core.goOn('memory annotation failed; storing without it', error, cancel)
+    propagateStop(error, cancel)
+    core.log({ level: 'info', message: 'memory annotation failed; storing without it', error })
     return unlooked
   }
 }
@@ -314,7 +320,7 @@ function* endPredecessors(core: GraphCore, successor: number, predecessors: read
 const kindNames: Record<OperationKind, string> = { remember: 'Remember', relate: 'Relate', confirm: 'Confirm', end: 'End', supersede: 'Supersede' }
 
 export function checkKey(key: string): void {
-  if (typeof key !== 'string' || !key.trim() || key.length > limits.operationKeyChars) {
+  if (typeof key !== 'string' || isBlank(key) || key.length > limits.operationKeyChars) {
     throw new ArgumentError(`An operation key is between 1 and ${limits.operationKeyChars} characters and not blank; got ${typeof key === 'string' ? `${key.length} characters` : 'none'}.`)
   }
 }
@@ -378,12 +384,12 @@ const indexUnlessRemoved = (core: GraphCore, id: number, write: MemoryWrite, vec
       return false
     }
     return await core.vectors.index(id, write, vector, cancel) && !await retractIfRemoved(core, id, write.taskKey, write.scope, cancel)
-  })
+  }, cancel)
 
 /** Another process can delete an entry between the look and the indexing. */
 export async function retractIfRemoved(core: GraphCore, id: number, taskKey: string, scope: string, cancel?: Cancel): Promise<boolean> {
   try {
-    if (await core.store.get(core.name, id)) return false
+    if (await core.cleanup.get(core.name, id)) return false
   } catch (error) {
     core.goOn(`re-reading entry ${id} after indexing failed; its vector is taken back`, error, cancel)
   }
@@ -456,7 +462,7 @@ export function readerOf({ name, store, vectors }: GraphCore, { taskKey, scope }
 // ——— taking the place of others as they were read ———
 
 export async function supersede(core: GraphCore, supersession: Supersession, cancel?: Cancel): Promise<SupersessionResult> {
-  const { successor: write, predecessors: named, operationKey } = supersession, { name } = core, reason = supersession.reason?.trim(), atomic = atomicIn(core)
+  const { successor: write, predecessors: named, operationKey } = supersession, { name } = core, reason = trim(supersession.reason ?? ''), atomic = atomicIn(core)
   if (!atomic) throw new UnsupportedError(`Memory engine '${name}' cannot apply a supersession as one change: its store has no \`supersedeWith\`, and storing the successor then ending the predecessors would leave a window in which both are current. Nothing was written.`)
   if (!reason) throw new ArgumentError('A supersession states why: the reason is required.')
   if (named.length === 0) throw new ArgumentError('A supersession names at least one predecessor.')
@@ -469,6 +475,8 @@ export async function supersede(core: GraphCore, supersession: Supersession, can
     expected.set(id, revision)
   }
   const ids = [...expected.keys()]
+  if (write.validFrom) checkedTime(write.validFrom)
+  if (write.validTo) checkedTime(write.validTo)
   checkLength(core, write)
   checkRecheck(core, write)
   checkOccurrence(core, write)

@@ -14,14 +14,22 @@ const files = (dir: string, suffix: string) => readdirSync(dir, { recursive: tru
 
 const methods = new Map<string, string>()
 const sources = files(join(reference, 'Memory'), '.cs').map(file => 'Memory/' + file)
-sources.push('Storage/MemoryStoreContract.cs', 'Storage/CuratedMemoryStoreContract.cs')
+sources.push('Storage/MemoryStoreContract.cs', 'Storage/CuratedMemoryStoreContract.cs',
+  'Cortex/CuratedMemorySectionsTests.cs', 'Cortex/CuratedMemorySectionsContainmentTests.cs',
+  'Agents/ChatMemoryRoundTripTests.cs', 'Jobs/MemoryPruneJobTests.cs', 'Jobs/MemoryPruneJobEngineTests.cs',
+  'Vectors/EmbeddingRoutingTests.cs', 'LyntaiOptionsTests.cs')
+// Keep the entire folder suite, including methods for the other domains sharing its files.
+const outsideMemory = /^(?:ChatThreads|ConfigurableKeyPrefix|Conversation|InMemoryScore|KeyedLock|KeyValue|PostgresScore|Prompt|ResponseCache|SqliteScore|Trace|UsageTracker)/
+for (const file of files(join(reference, 'Storage'), 'Tests.cs')) {
+  if (!outsideMemory.test(file)) sources.push('Storage/' + file)
+}
 for (const file of sources) {
   const shared = /\/(MemoryGraphStore|MemoryStore|CuratedMemoryStore|VectorStore)Contract\.cs$/.test(file)
   let suite = '', attributed = false
   for (const [i, line] of lines(join(reference, file)).entries()) {
     const declaration = /^(?:public|internal) (?:\w+ )*class (\w+)/.exec(line)
     if (declaration) suite = declaration[1]!
-    if (/^\s*\[\w*(?:Fact|Theory)\b/.test(line)) {
+    if (/^\s*\[(?!ExcludesFact)\w*(?:Fact|Theory)\b/.test(line)) {
       assert.ok(!attributed, file + ' has an unrecognised declaration before line ' + (i + 1))
       attributed = true
     }

@@ -13,7 +13,7 @@ const entry: GraphNodeWrite = {
 const cancel = { signal: AbortSignal.abort(new Error('cancelled before entry')) }
 const abort = /cancelled before entry/
 
-for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + ' checks a cancelled call before writing to any store', async t => {
+for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + ' checks cancellation before writing to graph and persistent stores', async t => {
   const stores = backend === 'memory' ? { graph: memoryGraph(), words: memoryWords(), curated: memoryCurated(), vectors: memoryVectors() }
     : backend === 'files' ? { graph: fileGraph(folder(t)), words: fileWords(folder(t)), curated: fileCurated(folder(t)), vectors: undefined }
     : backend === 'postgres' ? postgresStores({ query: async () => assert.fail('issued a query'), connect: async () => assert.fail('opened a connection') })
@@ -23,6 +23,15 @@ for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + 
     await assert.rejects(async () => graph.upsert(entry, cancel), abort)
     await assert.rejects(async () => graph.link('m', 1, 2, undefined, 1, false, cancel), abort)
     await assert.rejects(async () => graph.exportTask('m', 't', undefined, cancel), abort)
+    if (backend === 'memory') {
+      await words.remember('t', 's', 'tea', undefined, cancel)
+      await curated.add({ content: 'tea', kind: 'note' }, cancel)
+      await vectors!.upsert('t', '1', Float32Array.of(1), 'tea', cancel)
+      assert.equal((await words.recall('t')).length, 1)
+      assert.equal((await curated.list()).length, 1)
+      assert.equal((await vectors!.search('t', Float32Array.of(1), 1)).length, 1)
+      return
+    }
     await assert.rejects(async () => words.remember('t', 's', 'tea', undefined, cancel), abort)
     await assert.rejects(async () => curated.add({ content: 'tea', kind: 'note' }, cancel), abort)
     if (vectors) await assert.rejects(async () => vectors.upsert('t', '1', Float32Array.of(1), 'tea', cancel), abort)

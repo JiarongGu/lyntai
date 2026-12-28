@@ -176,7 +176,7 @@ export function defaultMemory(given: DefaultMemoryOptions): CompositeMemory {
   if (isBlank(name)) throw new ArgumentError('`defaultMemory` needs a name that isn\'t blank.')
   if (!graph && !words) throw new Error('A memory engine needs a store to keep its entries in. Pass `graph` or `words` to `defaultMemory`.')
   if (graph && parts.seeds?.length === 0) throw new ArgumentError(`No seed source selected for '${member}'. Omit seeds to use the defaults.`)
-  const engine = compositeMemory(name, [graph ? graphMemory(member, graph, options, { ...(log && { log }), ...defaultParts(), ...parts }) : lexicalMemory(member, words!, { log })], composite)
-  if (!graph) for (const { message } of inspectWiring([engine], parts)) (log ?? warn)({ level: 'warning', message: `memory wiring: ${message}` })
+  const engine = compositeMemory(name, [graph ? graphMemory(member, graph, options, { ...(log && { log }), ...parts, retention: parts.retention ?? defaultParts().retention }) : lexicalMemory(member, words!, { log })], composite)
+  for (const { message } of inspectWiring([engine], parts)) (log ?? parts.log ?? warn)({ level: 'warning', message: `memory wiring: ${message}` })
   return engine
 }

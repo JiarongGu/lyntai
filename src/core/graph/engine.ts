@@ -1,3 +1,5 @@
+import { isBlank } from '../text/search-terms.ts'
+import { checkedTime } from '../time.ts'
 // A memory of linked entries that fade unless they are used. How it reads, writes and keeps them is in the files beside this one.
 
 import type { MemoryEngine, MemoryView, Permits, Pruning } from '../engine.ts'
@@ -53,27 +55,27 @@ export class GraphMemory implements MemoryEngine {
   /** Every write is annotated, and no channel finds an entry by its subjects. */
   get recordsSubjectsWithoutSeeding(): boolean { return this.#core.annotate !== undefined && !this.#core.mightSeed('subject') }
   /** A provider was selected but the graph has nowhere to keep its vectors. */
-  get pinsWithoutIndex(): boolean { return !!this.#core.options.vectorProviderId?.trim() && !this.#core.vectors.isWired }
+  get pinsWithoutIndex(): boolean { return !isBlank(this.#core.options.vectorProviderId) && !this.#core.vectors.isWired }
 
   async remember(write: MemoryWrite, cancel?: Cancel): Promise<MemoryWriteResult> {
-    return remember(this.#core, write, cancel)
+    return remember(this.#core.forCall(cancel), write, cancel)
   }
 
   async supersede(supersession: Supersession, cancel?: Cancel): Promise<SupersessionResult> {
     cancel?.signal?.throwIfAborted()
-    return supersede(this.#core, supersession, cancel)
+    return supersede(this.#core.forCall(cancel), supersession, cancel)
   }
 
   async recall(query: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
-    return (await reading.recall(this.#core, query, {}, cancel)).recall
+    return (await reading.recall(this.#core.forCall(cancel), query, {}, cancel)).recall
   }
 
   async expand(expansion: Expansion, cancel?: Cancel): Promise<MemoryRecall> {
-    return (await reading.expand(this.#core, expansion, {}, cancel)).recall
+    return (await reading.expand(this.#core.forCall(cancel), expansion, {}, cancel)).recall
   }
 
   async findUpdates(write: MemoryWrite, limit = 10, cancel?: Cancel): Promise<UpdateCandidate[]> {
-    const core = this.#core
+    const core = this.#core.forCall(cancel)
     return (await reading.findUpdates(core, write, limit, {}, cancel)).map(({ node, score, byWords, byMeaning }) => {
       const { recheck: _, confirmedAt: _c, ...item } = core.itemOf(node, { content: node.content, relevance: score })
       return { item, byWords, byMeaning }
@@ -82,80 +84,81 @@ export class GraphMemory implements MemoryEngine {
 
   async find(taskKey: string, scope: string, content: string, occurrence?: string, cancel?: Cancel): Promise<MemoryItem | undefined> {
     cancel?.signal?.throwIfAborted()
-    const { store, name } = this.#core
-    if (!store.find) throw holdsNoOccurrence(this.#core, 'an entry could not be told from another')
+    const core = this.#core.forCall(cancel), { store, name } = core
+    if (!store.find) throw holdsNoOccurrence(core, 'an entry could not be told from another')
     const node = await store.find(name, taskKey, scope, content, occurrence)
-    return node && this.#core.opened(node)
+    return node && core.opened(node)
   }
 
   async end(taskKey: string, entry: MemoryRef, ending: Ending, cancel?: Cancel): Promise<EndResult> {
     cancel?.signal?.throwIfAborted()
-    return run(changing.end(this.#core, taskKey, entry, ending))
+    return run(changing.end(this.#core.forCall(cancel), taskKey, entry, ending))
   }
 
   async confirm(taskKey: string, entry: MemoryRef, confirmation: Confirmation, cancel?: Cancel): Promise<ConfirmResult> {
     cancel?.signal?.throwIfAborted()
-    return run(changing.confirm(this.#core, taskKey, entry, confirmation))
+    return run(changing.confirm(this.#core.forCall(cancel), taskKey, entry, confirmation))
   }
 
   async due(taskKey: string, notConfirmedSince: Date, { scope, limit = 50 }: { scope?: string; limit?: number } = {}, cancel?: Cancel): Promise<MemoryItem[]> {
     cancel?.signal?.throwIfAborted()
-    const { store, name, now } = this.#core
+    const core = this.#core.forCall(cancel), { store, name, now } = core
+    checkedTime(notConfirmedSince)
     if (!store.due) throw new UnsupportedError(`Memory engine '${name}' cannot answer what is due: its store has no \`due\`.`)
-    return (await store.due(name, taskKey, scope, notConfirmedSince, now(), bounded(limit))).map((node) => this.#core.opened(node))
+    return (await store.due(name, taskKey, scope, notConfirmedSince, now(), bounded(limit))).map((node) => core.opened(node))
   }
 
   async relate(taskKey: string, from: MemoryRef, to: MemoryRef, relation: Relation, operationKey?: string, cancel?: Cancel): Promise<Receipt | undefined> {
     cancel?.signal?.throwIfAborted()
-    return run(changing.relate(this.#core, taskKey, from, to, relation, operationKey))
+    return run(changing.relate(this.#core.forCall(cancel), taskKey, from, to, relation, operationKey))
   }
 
   async receipt(taskKey: string, key: string, cancel?: Cancel): Promise<Receipt | undefined> {
     cancel?.signal?.throwIfAborted()
     checkKey(key)
-    const store = keyedIn(this.#core)
+    const core = this.#core.forCall(cancel), store = keyedIn(core)
     if (!store) throw new UnsupportedError(`Memory engine '${this.name}' holds no receipts: its store has no keyed calls.`)
     const held = await store.receipt(this.name, taskKey, key, this.#core.now())
-    return held && receiptOf(this.#core, held, false)
+    return held && receiptOf(core, held, false)
   }
 
   async link(from: MemoryRef, to: MemoryRef, how?: { kind?: string; weight?: number; symmetric?: boolean }, cancel?: Cancel): Promise<void> {
     cancel?.signal?.throwIfAborted()
-    return run(changing.link(this.#core, from, to, how))
+    return run(changing.link(this.#core.forCall(cancel), from, to, how))
   }
 
   async relink(taskKey: string, which?: { scope?: string; kinds?: readonly string[] }, cancel?: Cancel): Promise<number> {
-    return keeping.relink(this.#core, taskKey, which, cancel)
+    return keeping.relink(this.#core.forCall(cancel), taskKey, which, cancel)
   }
 
   async prune(taskKey: string, which?: Pruning, cancel?: Cancel): Promise<number> {
-    return keeping.prune(this.#core, taskKey, which, cancel)
+    return keeping.prune(this.#core.forCall(cancel), taskKey, which, cancel)
   }
 
   async count(taskKey: string, which?: { scope?: string; minRetrievability?: number }, cancel?: Cancel): Promise<GraphCounts | undefined> {
     cancel?.signal?.throwIfAborted()
-    return keeping.count(this.#core, taskKey, which)
+    return keeping.count(this.#core.forCall(cancel), taskKey, which)
   }
 
   async forget(taskKey: string, scope?: string, cancel?: Cancel): Promise<void> {
     cancel?.signal?.throwIfAborted()
-    return keeping.forget(this.#core, taskKey, scope, cancel)
+    return keeping.forget(this.#core.forCall(cancel), taskKey, scope, cancel)
   }
 
   async reindex(taskKey: string, scope?: string, cancel?: Cancel): Promise<ReindexResult> {
-    return keeping.reindex(this.#core, taskKey, scope, cancel)
+    return keeping.reindex(this.#core.forCall(cancel), taskKey, scope, cancel)
   }
 
   async export(taskKey: string, scope: string | undefined, write: (line: string) => void | Promise<void>, cancel?: Cancel): Promise<ExportResult> {
-    return keeping.exportTo(this.#core, taskKey, scope, write, cancel)
+    return keeping.exportTo(this.#core.forCall(cancel), taskKey, scope, write, cancel)
   }
 
   async import(taskKey: string, scope: string | undefined, lines: Iterable<string> | AsyncIterable<string>, cancel?: Cancel): Promise<ImportResult> {
-    return keeping.importFrom(this.#core, taskKey, scope, lines, cancel)
+    return keeping.importFrom(this.#core.forCall(cancel), taskKey, scope, lines, cancel)
   }
 
   viewOf(taskKey: string, permits?: Permits): MemoryView {
-    if (!taskKey?.trim()) throw new ArgumentError('taskKey is blank')
+    if (isBlank(taskKey)) throw new ArgumentError('taskKey is blank')
     if (!this.holdsView) throw refuseView(this.name)
     return graphView(this.#core, taskKey, permits)
   }

@@ -5,7 +5,7 @@ import type { MemoryEngine, MemoryView } from './engine.ts'
 import { ArgumentError, isCallerMistake, KeyConflictError, UnsupportedError } from './errors.ts'
 import { isStopped, type Cancel } from './models.ts'
 import { hasEndedBy, refKey, type MemoryRef, type MemoryWrite, type ViewItem } from './records.ts'
-import { isBlank } from './text/search-terms.ts'
+import { isBlank, trim } from './text/search-terms.ts'
 
 /** An entry to end. `revision` is the one that was read, and it ends only while it is at that. */
 export interface ChangeTarget {
@@ -100,7 +100,7 @@ export function changeGate(approvers: Iterable<Approver>): ChangeGate {
     if (targets.length === 0) return { status: 'refused', message: 'Name the entry to end.' }
     if (isBlank(stated)) return { status: 'refused', message: 'Say why: a reason is required.' }
     if (targets.some(({ revision }) => isBlank(revision))) return { status: 'refused', message: 'Pass the revision you read for each entry, from the recall that returned it: an approval is bound to it.' }
-    const { taskKey, write, at } = rest, reason = stated.trim()
+    const { taskKey, write, at } = rest, reason = trim(stated)
     // that somebody observed something doesn't depend on what it ends
     const successor = write ? (await engine.remember(write, cancel)).reference : named, about = { ...(successor && { successor }) }
     const refused = await refusal(engine, taskKey, targets, successor, write !== undefined, at, cancel)
@@ -112,9 +112,10 @@ export function changeGate(approvers: Iterable<Approver>): ChangeGate {
       let decision: ChangeDecision | undefined
       try {
         decision = await approve(request, cancel)
+        cancel?.signal?.throwIfAborted()
       } catch (error) {
         // whoever can't answer hasn't approved
-        if (isStopped(cancel)) throw error
+        cancel?.signal?.throwIfAborted()
       }
       if (decision?.approved !== true) return { status: 'denied', message: `Not approved: ${decision?.reason || 'the approver gave no answer.'}${write ? ` The ${kept}` : ''}`, ...about }
     }

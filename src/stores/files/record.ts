@@ -1,3 +1,4 @@
+import { checkedTime, instantOf } from '../../core/time.ts'
 // One record in a file: a header of `name: JSON` lines between `---`, and then its text as it is. The header is valid YAML too, so
 // tools for Markdown read it, and the text is what somebody opens the file for.
 
@@ -25,17 +26,18 @@ function jsonOf(value: Value): string {
 }
 
 /** As the .NET library writes a time, to the ten-millionth of a second. */
-export const timeText = (at: number): string => `${new Date(at).toISOString().slice(0, -1)}0000+00:00`
+export const timeText = (at: number): string => `${new Date(checkedTime(new Date(at))).toISOString().slice(0, -1)}0000+00:00`
 
 export function timeOf(text: string): number {
-  const at = Date.parse(text)
-  if (Number.isNaN(at)) throw new Unreadable(`'${text}' is not a time`)
-  return at
+  const at = instantOf(text, true)
+  if (!at) throw new Unreadable(`'${text}' is not a time`)
+  return at.getTime()
 }
 
 /** Text of a file, without a byte order mark that an editor put there. */
 export const decode = (bytes: Uint8Array, keepsMark = false): string => {
-  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: keepsMark }).decode(bytes) } catch (cause) { throw new Unreadable('it is not valid UTF-8', { cause }) }
+  const encoding = keepsMark ? 'utf-8' : bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8'
+  try { return new TextDecoder(encoding, { fatal: true, ignoreBOM: keepsMark }).decode(bytes) } catch (cause) { throw new Unreadable('it is not valid UTF-8', { cause }) }
 }
 
 export function parseJson(text: string, revive?: (key: string, value: unknown) => unknown): unknown {

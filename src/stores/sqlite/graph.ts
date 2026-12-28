@@ -96,7 +96,7 @@ function nodeOf(row: NodeRow, { encodedAt }: Totals): GraphNode {
   const node: GraphNode = {
     id: row.id, engine: row.engine, taskKey: row.taskKey, scope: row.scope, headline: row.headline, content: row.content, grade: row.grade === grades.authoritative ? 'authoritative' : 'associative',
     createdAt: timeOf(row.createdAt), recallCount: row.recallCount, stability: row.stability, difficulty: row.difficulty, age: row.age, ages: { ordinal: row.ordinalAge, volume: row.volumeAge, elapsedDays: daysBetween(encodedAt, row.encodingAt) },
-    relevance: 0, degree: row.degree, strength: row.strength, strengthAge: row.strengthAge, strengthAges: { ordinal: row.strengthOrdinalAge, volume: row.strengthVolumeAge, elapsedDays: daysBetween(encodedAt, row.strengthenedAt) },
+    relevance: 0, matched: undefined, degree: row.degree, strength: row.strength, strengthAge: row.strengthAge, strengthAges: { ordinal: row.strengthOrdinalAge, volume: row.strengthVolumeAge, elapsedDays: daysBetween(encodedAt, row.strengthenedAt) },
     signals: signalsFromJson(row.signals), provenanceRetrievability: readBits(row.provenanceRetrievability), provenanceSalience: readBits(row.provenanceSalience), revision: row.revision,
   }
   const metadata = metadataFromJson(row.metadata)
@@ -363,6 +363,8 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
   function reviewsWithin(engine: string, reviews: readonly ReviewWrite[], cap: number): void {
     const at = now()
     for (const review of reviews) {
+      // node:sqlite silently binds NaN as NULL, which is a valid ungraded review.
+      if (Number.isNaN(review.reviewGrade)) throw new RangeError('A review grade cannot be NaN.')
       run(insertReview, {
         engine, now: at, nodeId: review.nodeId, batchId: review.batchId, preAge: review.preAge, preStability: finiteStability(review.preStability), preDifficulty: finiteDifficulty(review.preDifficulty), preStrength: review.preStrength,
         preStrengthAge: review.preStrengthAge, reviewGrade: review.reviewGrade, postStability: finiteStability(review.postStability), postDifficulty: finiteDifficulty(review.postDifficulty),
@@ -375,7 +377,7 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     if (!crossesTrimBoundary(before, reviews.length, kept)) return
     run('DELETE FROM lyntai_memory_review WHERE engine = @engine AND id <= (SELECT id FROM lyntai_memory_review WHERE engine = @engine ORDER BY id DESC LIMIT 1 OFFSET @kept)', { engine, kept: atMost(kept) })
   }
-  const recordReviews = (engine: string, reviews: readonly ReviewWrite[], cap: number): void => { if (reviews.length > 0) whole(() => reviewsWithin(engine, reviews, cap)) }
+  const recordReviews = (engine: string, reviews: readonly ReviewWrite[], cap: number): void => { if (reviews.length > 0) reviewsWithin(engine, reviews, cap) }
 
   function subjectsWithin(engine: string, nodeId: number, subjects: readonly string[]): void {
     for (const subject of canonicalSubjects(subjects)) run(insertSubject, { engine, nodeId, subject })

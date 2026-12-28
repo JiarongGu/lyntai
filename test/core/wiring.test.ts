@@ -38,14 +38,23 @@ test('an empty selection of channels fails when composing the default graph', ()
   assert.deepEqual(coreOf(graphMemory('g', memoryGraph(), {}, { seeds })).lensed(undefined, undefined).seeds.map(s => s.kind), ['lexical', 'subject'])
 })
 
-test('explicit policies reach the graph and keep the supplied hop attenuation', () => {
+test('explicit policies reach the graph and keep the supplied hop attenuation', async () => {
   const salience: Salience = { provenance: 2 ** 32, signals: () => ({ salience: 2 }) }
-  const ranking = multiplicative({ hopAttenuation: 0.9 })
+  const score = multiplicative({ hopAttenuation: 0.9 })
+  let invoked = false
+  const ranking: typeof score = (candidates, context) => {
+    invoked = true
+    assert.equal(candidates[0]!.node.signals.salience, 2)
+    return score(candidates, context)
+  }
   const engine = graphMemory('g', memoryGraph(), {}, { ranking, salience: [salience] })
   const core = coreOf(engine), chosen = core.lensed(undefined, undefined).ranking
   assert.deepEqual(core.salience, [salience])
   assert.equal(chosen, ranking)
-  assert.equal(chosen([candidateOf(1, { hop: 1, relevance: 1 })], { engine: 'g', limit: 10 })[0]!.score, 0.9)
+  await engine.remember(say('tea'))
+  await engine.recall({ taskKey: say('').taskKey, query: 'tea' })
+  assert.equal(invoked, true)
+  assert.equal(chosen([candidateOf(1, { hop: 1, relevance: 1, signals: { salience: 2 } })], { engine: 'g', limit: 10 })[0]!.score, 0.9)
 })
 
 test('a supplied semantic provider must implement embedding', () => {

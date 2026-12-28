@@ -1,3 +1,5 @@
+import { checkedTime } from '../time.ts'
+import { isBlank, trim } from '../text/search-terms.ts'
 // What can be done to an entry once it is there, besides writing it again: to end it, to confirm it, and to say how it stands to
 // another. Each is a number of steps, so that it can be one of several changes in a transaction.
 
@@ -25,21 +27,22 @@ function expectedIn(expectedRevision: string | undefined): number | undefined {
 export function* end(core: GraphCore, taskKey: string, entry: MemoryRef, ending: Ending): Steps<EndResult> {
   const { reason, at, successor, expectedRevision, operationKey } = ending
   const call = operationKey === undefined ? undefined
-    : keyOf(core, operationKey, taskKey, 'end', fingerprint('end', core.name, taskKey, entry.engine, entry.id, reason?.trim(), at, successor?.engine, successor?.id, expectedRevision))
+    : keyOf(core, operationKey, taskKey, 'end', fingerprint('end', core.name, taskKey, entry.engine, entry.id, trim(reason ?? ''), at, successor?.engine, successor?.id, expectedRevision))
   return yield* endWith(core, taskKey, entry, ending, call)
 }
 
 function* endWith(core: GraphCore, taskKey: string, entry: MemoryRef, { reason, at: stated, successor: named, expectedRevision }: Ending, call: Call | undefined): Steps<EndResult> {
   const { name, store } = core
-  if (typeof reason !== 'string' || !reason.trim()) throw new ArgumentError('An end states why: the reason is required.')
+  if (typeof reason !== 'string' || !trim(reason)) throw new ArgumentError('An end states why: the reason is required.')
   if (!store.end) throw new UnsupportedError(`Memory engine '${name}' cannot end an entry with a reason: its store has no \`end\`, so the end would be dropped or applied without its guard.`)
   const answered = call && (yield* heldFor(core, call))
   if (answered) return { outcome: 'already-ended', revision: String(answered.revision), receipt: receiptOf(core, answered, true) }
   const held = yield* readOwn(core, entry, taskKey), successor = named && (yield* readOwn(core, named, taskKey))
   if (successor?.id === held.id) throw new ArgumentError(`Entry '${entry.id}' cannot be its own successor.`)
   const at = stated ?? successor?.validFrom ?? core.now()
+  checkedTime(at)
   if (held.validFrom && at < held.validFrom) throw new ArgumentError(`Entry '${entry.id}' began at ${held.validFrom.toISOString()}, after the ${at.toISOString()} this would end it: an entry cannot end before it started.`)
-  const expected = expectedIn(expectedRevision), ending = { id: held.id, reason: reason.trim(), at, ...(successor && { by: successor.id }), ...(expected !== undefined && { expectedRevision: expected }) }
+  const expected = expectedIn(expectedRevision), ending = { id: held.id, reason: trim(reason), at, ...(successor && { by: successor.id }), ...(expected !== undefined && { expectedRevision: expected }) }
   const { value: result, receipt }: { value: GraphEndResult; receipt?: Receipt } = call ? outcomeOf(core, yield* wait(call.store.endKeyed(name, ending, call.key))) : { value: yield* wait(store.end(name, ending)) }
   switch (result.outcome) {
     case 'ended': case 'already-ended': return { outcome: result.outcome, ...revisionIn(result), ...(receipt && { receipt }) }
@@ -58,8 +61,9 @@ export function* confirm(core: GraphCore, taskKey: string, entry: MemoryRef, { o
     : keyOf(core, operationKey, taskKey, 'confirm', fingerprint('confirm', name, taskKey, entry.engine, entry.id, outcome === 'held' ? 'Held' : 'Failed', stated, note, expectedRevision))
   if (outcome !== 'held' && outcome !== 'failed') throw new ArgumentError(`A check comes out as 'held' or 'failed', and not as '${outcome}'.`)
   if (!store.confirm) throw new UnsupportedError(`Memory engine '${name}' cannot record a confirmation: its store has no \`confirm\`.`)
-  if (outcome === 'failed' && !note?.trim()) throw new ArgumentError('A failed check states why: the note is required, and becomes the entry\'s reason.')
+  if (outcome === 'failed' && isBlank(note)) throw new ArgumentError('A failed check states why: the note is required, and becomes the entry\'s reason.')
   const at = stated ?? core.now()
+  checkedTime(at)
   if (outcome === 'failed') return yield* endWith(core, taskKey, entry, { reason: note!, at, ...(expectedRevision !== undefined && { expectedRevision }) }, call)
   const held = yield* readOwn(core, entry, taskKey, 'confirms'), expected = expectedIn(expectedRevision), confirming = { id: held.id, at, ...(expected !== undefined && { expectedRevision: expected }) }
   const { value: result, receipt }: { value: GraphConfirmResult; receipt?: Receipt } = call ? outcomeOf(core, yield* wait(call.store.confirmKeyed(name, confirming, call.key))) : { value: yield* wait(store.confirm(name, confirming)) }

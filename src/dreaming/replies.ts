@@ -1,13 +1,13 @@
 // Asking the model, and reading what it says. A reply that can't be used is noted of the call and stops nothing.
 
-import { isStopped, type Cancel } from '../core/models.ts'
+import type { Cancel } from '../core/models.ts'
 import { flag, listOf, objectOf, orNull, parsed, text, whole, type Parsed } from './json.ts'
 import type { DreamAsk, DreamCall, PlanOptions } from './records.ts'
 import type { Asked } from './words.ts'
 
 /** Who proposes, and who checks and reviews. */
 export interface Model {
-  ask: DreamAsk
+  ask?: DreamAsk
   client?: string
 }
 
@@ -29,7 +29,8 @@ export async function asked(model: Model, isChecking: boolean, { instructions, s
   const said = (status: DreamCall['status'], rows: Parsed[] = [], issue?: string) => ({ call: { client, ...attempt, status, ...(issue !== undefined && { issue }), rejected: 0, checking: isChecking }, rows })
   let reply: string
   try {
-    const answer = await ask({ system: instructions, user: data, schema, maxTokens, temperature: 0 }, cancel)
+    if (!ask) return said('failed', [], 'KeyNotFoundException')
+    const answer = await ask({ consumer: 'memory', system: instructions, user: data, schema, maxTokens, temperature: 0 }, cancel)
     cancel?.signal?.throwIfAborted()
     if (typeof answer === 'string') reply = answer
     else {
@@ -39,14 +40,14 @@ export async function asked(model: Model, isChecking: boolean, { instructions, s
       reply = text ?? ''
     }
   } catch (error) {
-    if (isStopped(cancel)) throw error
-    return said('failed', [], String(error))
+    cancel?.signal?.throwIfAborted()
+    return said('failed', [], error instanceof Error && error.name !== 'Error' ? error.name : 'InvalidOperationException')
   }
   try {
     const answer = parsed(reply), [first, ...more] = answer !== null && typeof answer === 'object' && 'members' in answer ? answer.members : []
-    return first && more.length === 0 && first[0] === field && Array.isArray(first[1]) ? said('readable', first[1]) : said('invalid-response', [], `Expected an object with nothing but a list of ${field}.`)
+    return first && more.length === 0 && first[0] === field && Array.isArray(first[1]) ? said('readable', first[1], attempt.provider ? undefined : 'No provider attempt observed (possibly cached).') : said('invalid-response', [], `Expected a ${field} array.`)
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    return said('invalid-response', [], 'The reply is not JSON.')
+    return said('invalid-response', [], 'JsonReaderException')
   }
 }

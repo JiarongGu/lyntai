@@ -1,6 +1,6 @@
 // What becomes of a SQLite file when it is opened: a new one, one of the .NET library at any of its steps, and one without a record of
-// them. `files/net-schema.sql` is what the .NET library makes, `files/net-3.5.3.sql` a file that its version 3.5.3 wrote, and
-// `files/first.sql` one by the first version of this package. All that they say is made up.
+// them. `files/net-schema.sql` is what the .NET library makes, `files/net-3.5.3.sql` a file that its version 3.5.3 wrote.
+
 
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -322,56 +322,20 @@ test('a file of a later .NET version is opened as it is, and what it has more st
 
 // ——— files without a record of the steps ———
 
-test('a file without a record of its steps gets what it lacks, and tells what it told', (t) => {
-  const { path, open, database } = folderOf(t)
-  const at = fileOf(path, 'first')
-  const answers = ({ graph }: SqliteStores) => [
-    graph.exportTask('memory', 'me', undefined), graph.seed('memory', 'me', undefined, 'Mei lives', 5), graph.seed('memory', 'me', undefined, '巴黎', 5), graph.seed('memory', 'me', undefined, '住在巴黎', 5), graph.list('memory', 'me', { metadata: { source: true } }), graph.numbered(),
-  ]
-  const bytes = readFileSync(at)
-  const before = answers(open(readOnly(at)))
-  assert.ok(readFileSync(at).equals(bytes))
-  const stores = open(at)
-  assert.deepEqual(answers(stores), before)
-
-  const { graph } = stores
-  const nodes = graph.exportTask('memory', 'me', undefined).nodes
-  assert.deepEqual(nodes.map((node) => [node.id, node.grade, node.supersededBy, node.metadata?.source, node.ages.ordinal, node.ages.volume]), [[1, 'associative', 3, 'letter, 5 January', 2, 27], [2, 'authoritative', undefined, undefined, 1, 20], [3, 'associative', undefined, undefined, 0, 0]])
-  assert.deepEqual(graph.seed('memory', 'me', undefined, '住在巴黎', 5).map((node) => [node.id, node.matched]), [[2, true]])
-  assert.equal(graph.upsert({ ...write('Mei lives in Berlin.'), engine: 'memory', taskKey: 'me', scope: 'home' }), 3, 'the same words are the entry they were')
-  const file = database(at)
-  assert.deepEqual(stepsIn(file), all)
-  assert.equal(rows(file, 'PRAGMA integrity_check')[0]!.integrity_check, 'ok')
-  // the .NET library goes by these, so all that it makes has to be there now
-  const parts = new Set(partsIn(file))
-  const missing = text('net-schema').split('\n').filter((line) => /^CREATE (?:UNIQUE |VIRTUAL )?(?:INDEX|TRIGGER)/.test(line) && !parts.has(line))
-  assert.deepEqual(missing, [])
-})
-
-// ——— files of the earlier Node package ———
-
-test('a file of the earlier Node package is left alone until somebody brings its data over', (t) => {
-  const { path, database } = folderOf(t)
-  const at = fileOf(path, 'main')
-  const bytes = readFileSync(at)
-  for (const way of [at, readOnly(at)]) assert.throws(() => openDatabase(way), /earlier version of this package.*Nothing was changed/)
-  assert.ok(readFileSync(at).equals(bytes))
-
-  // what is made of it is one change with the rest
-  assert.throws(() => openDatabase(at, { upgradeLegacy: () => { throw new Error('half done') } }), /half done/)
-  const file = database(at)
-  assert.ok(!rows(file, "SELECT name FROM sqlite_master WHERE name = 'lyntai_version_info'").length)
-  const upgradeLegacy = (given: DatabaseSync): void => {
-    assert.ok(given.isTransaction)
-    assert.ok(rows(given, 'SELECT encoding_ordinal, recall_count, signals FROM lyntai_memory_node').length > 0, 'the columns of today are there')
-    given.exec(`DROP TRIGGER IF EXISTS lyntai_memory_node_pairs_ad; DROP TRIGGER IF EXISTS lyntai_memory_beside_ai; DROP TRIGGER IF EXISTS lyntai_memory_beside_ad; DROP TRIGGER IF EXISTS lyntai_memory_beside_au; DROP TRIGGER IF EXISTS lyntai_memory_beside_pairs_ad;
-      DROP TABLE IF EXISTS lyntai_memory_node_pairs; DELETE FROM lyntai_memory_node WHERE standing IN ('gone', 'dreaming', 'cue', 'beside-cue'); DROP INDEX IF EXISTS ix_lyntai_memory_node_kind; DROP INDEX IF EXISTS ix_lyntai_memory_node_standing; ALTER TABLE lyntai_memory_node DROP COLUMN entry_kind`)
-  }
-  const copy = openDatabase(readOnly(at), { upgradeLegacy }).database
-  const counted = 'SELECT count(*) AS n FROM lyntai_memory_node'
-  const { database: brought } = openDatabase(at, { upgradeLegacy })
-  assert.deepEqual(rows(brought, counted), rows(copy, counted))
-  assert.equal(rows(brought, 'PRAGMA integrity_check')[0]!.integrity_check, 'ok')
-  copy.close(), brought.close()
-  sqliteStores(at).close()
-})
+for (const marker of ['CREATE TABLE lyntai_memory_node (entry_kind TEXT)', 'CREATE TABLE lyntai_memory_node_pairs (id INTEGER)']) {
+  test('unreleased Node file is refused before any change using ' + marker, t => {
+    const { path } = folderOf(t)
+    const at = join(path, 'node.db')
+    const file = new DatabaseSync(at)
+    file.exec('PRAGMA journal_mode = WAL')
+    file.exec(marker)
+    file.close()
+    const bytes = readFileSync(at)
+    const names = readdirSync(path)
+    for (const way of [readOnly(at), at]) {
+      assert.throws(() => openDatabase(way), /cannot open.*commit 1ef85b2/)
+      assert.deepEqual(readFileSync(at), bytes)
+      assert.deepEqual(readdirSync(path), names)
+    }
+  })
+}

@@ -217,12 +217,13 @@ export const feelingTool = (feelings: Pick<FeelingWander, 'about'>, { name, plac
   name,
   description: 'Look back on how something was for the person and how that changed: what they said about it, each with its day, oldest first. It is what they said then. It does not say how they feel now.',
   parameters: { type: 'object', required: ['topic'], properties: { topic: { type: 'string', description: 'What to look back on, in a word or two the person would have used.' } } },
-  async run(given) {
+  async run(given, cancel) {
+    cancel?.signal?.throwIfAborted()
     let stated = given
     if (typeof given === 'string') try { stated = JSON.parse(given) } catch { stated = undefined }
     const topic = typeof stated === 'object' && stated !== null && 'topic' in stated ? stated.topic : undefined
     if (typeof topic !== 'string' || isBlank(topic)) return JSON.stringify({ error: 'say in \'topic\', as a text, what to look back on' })
-    const moments = await feelings.about({ ...place(), query: trim(topic) }, { maxItems })
+    const moments = await feelings.about({ ...place(), query: trim(topic) }, { maxItems }, cancel)
     return moments.length === 0 ? JSON.stringify({ found: 'nothing kept is about this' }) : renderMoments(moments)
   },
 })

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import { ArgumentError, ArgumentRangeError, InvalidDataError } from '../../src/core/errors.ts'
+import { semanticStore } from '../../src/core/semantic.ts'
 import { graphMemory } from '../../src/core/graph/engine.ts'
 import type { Notice } from '../../src/core/models.ts'
 import { perWrite } from '../../src/core/policies/aging.ts'
@@ -757,4 +758,28 @@ for (const [call, growingScope] of reads) test(`what starts from named entries d
     // or the next one's first measurement reads the pages that this one leaves behind, and nothing after it looks like growth
     await db.exec('VACUUM lyntai_memory_node'); await db.exec('VACUUM lyntai_memory_node_meta'); await db.exec('VACUUM lyntai_memory_subject'); await db.exec('VACUUM lyntai_memory_edge')
   }
+})
+
+test('a PostgreSQL toggle preserves a separate content edit and locks before reading', async () => {
+  const { curated } = await opened()
+  const id = await curated.add({ content: 'old', kind: 'race' })
+  await db.query("UPDATE lyntai_curated_memory SET content = 'X', revision = revision + 1 WHERE id = $1", [id])
+  await curated.update(id, { enabled: false })
+  const entry = await curated.get(id)
+  assert.deepEqual([entry!.content, entry!.enabled], ['X', false])
+})
+
+test('PostgreSQL applies the configured recall limit and rejects an invalid expiry', async () => {
+  const { words } = await opened({ recallLimit: 1 })
+  await assert.rejects(words.remember('limited', 's', 'lost', Infinity))
+  for (const text of ['a', 'b']) await words.remember('limited', 's', text)
+  assert.equal((await words.recall('limited')).length, 1)
+  assert.equal((await words.recall('limited', 's', undefined, 10)).length, 2)
+})
+
+test('semantic recall over pgvector uses document and query vectors', { skip: !hasVectors }, async () => {
+  const { vectors } = await opened()
+  const store = semanticStore({ vectors, embedder: { model: 'test', async embed(texts) { return texts.map(t => t === 'tea' ? [0, 1] : [1, 0]) } } })
+  for (const text of ['tea', 'coffee']) await store.remember('semantic', 'drinks', text)
+  assert.equal((await store.recall('semantic', 'drinks', 'tea'))[0]!.content, 'tea')
 })

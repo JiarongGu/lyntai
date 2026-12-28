@@ -65,7 +65,7 @@ export interface Pruning {
 /** Whether an entry may be opened through a view. */
 export type Permits = (reference: MemoryRef) => boolean | Promise<boolean>
 
-export interface ViewQuery extends Omit<MemoryQuery, 'taskKey' | 'explain'> {}
+export interface ViewQuery extends Omit<MemoryQuery, 'taskKey' | 'explain' | 'spanChars'> {}
 
 /** A task as somebody else may read it: nothing is learned from it, and nothing can be written. */
 export interface MemoryView {

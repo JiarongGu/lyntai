@@ -17,7 +17,7 @@ import type {
 import { isBlank, matchCount, substringTerms } from '../core/text/search-terms.ts'
 import { canonicalSubjects, isUsableSubject, normalizeSubject } from '../core/text/subject.ts'
 import { isUnchanged } from '../core/unchanged.ts'
-import { identityOf } from './identity.ts'
+import { checkedTime } from '../core/time.ts'
 
 // Everything below is replaced and never altered, so that a plan can hold what was and what will be. Times are milliseconds.
 
@@ -115,7 +115,7 @@ export const newChange = (): GraphChange => ({ totals: new Map(), rows: [], edge
 const nothingYet: Totals = { position: 0, ordinal: 0, chars: 0, at: -62_135_596_800_000 }
 
 const day = 86_400_000
-const time = (date: Date | undefined): number | undefined => date?.getTime()
+const time = (date: Date | undefined): number | undefined => date === undefined ? undefined : checkedTime(date)
 
 /** The store's own copy, which its caller can't alter. */
 export const ownMetadata = <T extends Metadata | undefined>(metadata: T): T => metadata && Object.freeze({ ...metadata })
@@ -143,7 +143,7 @@ export const statesEnd = ({ supersededAt, validTo, endedReason }: EntryRecord): 
 /** One infinite step would make every age infinite for good. */
 const advanceOf = (advance: number): number => (Number.isFinite(advance) ? Math.max(0, advance) : 0)
 
-const identityKey = (engine: string, taskKey: string, scope: string, entry: { content: string; occurrence?: string; metadata?: Metadata }): string => JSON.stringify([engine, taskKey, scope, identityOf(entry)])
+const identityKey = (engine: string, taskKey: string, scope: string, entry: { content: string; occurrence?: string; metadata?: Metadata }): string => JSON.stringify([engine, taskKey, scope, entry.content, entry.occurrence])
 const identityOfRecord = (record: EntryRecord): string => identityKey(record.engine, record.taskKey, record.scope, record)
 const receiptKey = (engine: string, taskKey: string, key: string): string => JSON.stringify([engine, taskKey, key])
 const noteKey = ({ engine, taskKey, name }: TaskNote): string => JSON.stringify([engine, taskKey, name])
@@ -173,7 +173,7 @@ export class GraphState {
   #undo?: (() => void)[]
 
   constructor(now: () => Date = () => new Date()) {
-    this.#now = () => now().getTime()
+    this.#now = () => checkedTime(now())
   }
 
   /** The highest ID ever given or set aside. */
@@ -322,7 +322,7 @@ export class GraphState {
     for (const { superseded, by, at } of supersessions) {
       const row = planned.get(superseded) ?? this.#within(engine, superseded)
       if (!row || (by !== undefined && this.#isTaken(row.record, by))) continue
-      planned.set(superseded, { ...row, record: { ...row.record, supersededBy: by ?? row.record.supersededBy, supersededAt: at.getTime(), revision: row.record.revision + 1 } })
+      planned.set(superseded, { ...row, record: { ...row.record, supersededBy: by ?? row.record.supersededBy, supersededAt: checkedTime(at), revision: row.record.revision + 1 } })
       written++
     }
     for (const [id, after] of planned) change.rows.push({ before: this.#rows.get(id)!, after })
@@ -343,7 +343,7 @@ export class GraphState {
     if (expectedRevision !== undefined && expectedRevision !== revision) return { change, result: { outcome: 'changed', revision } }
     if (by !== undefined && this.#isTaken(record, by)) return { change, result: { outcome: 'refused', revision } }
     if (record.endedReason !== undefined) return { change, result: { outcome: 'already-ended', revision } }
-    const at = end.getTime()
+    const at = checkedTime(end)
     change.rows.push({
       before: row,
       after: {
@@ -366,7 +366,7 @@ export class GraphState {
     const { revision } = record
     if (expectedRevision !== undefined && expectedRevision !== revision) return { change, result: { outcome: 'changed', revision } }
     if (record.endedReason !== undefined) return { change, result: { outcome: 'ended', revision } }
-    const at = confirmed.getTime()
+    const at = checkedTime(confirmed)
     if (record.confirmedAt !== undefined && record.confirmedAt >= at) return { change, result: { outcome: 'unchanged', revision } }
     change.rows.push({ before: row, after: { ...row, record: { ...record, confirmedAt: at, revision: revision + 1 } } })
     return { change, result: { outcome: 'stamped', revision: revision + 1 } }
@@ -430,7 +430,7 @@ export class GraphState {
 
     const change = this.planUpsert(successor)
     const { record: after } = change.rows[0]!.after
-    const start = after.validFrom ?? at.getTime()
+    const start = after.validFrom ?? checkedTime(at)
     // the words may be those of an entry that has ended by then, and such a one takes no place
     const isOver = after.endedReason !== undefined || (after.supersededAt !== undefined && after.supersededAt <= start) || (after.validTo !== undefined && after.validTo <= start)
     const ended: Row[] = []
@@ -772,8 +772,8 @@ export class GraphState {
 
   due(engine: string, taskKey: string, scope: string | undefined, notConfirmedSince: Date, now: Date, limit: number): GraphNode[] {
     if (!(limit > 0)) return []
-    const since = notConfirmedSince.getTime()
-    const at = now.getTime()
+    const since = checkedTime(notConfirmedSince)
+    const at = checkedTime(now)
     return this.#inScope(engine, taskKey, scope)
       .filter(({ record: r }) => r.recheck !== undefined && r.endedReason === undefined && (r.confirmedAt === undefined || r.confirmedAt < since)
         && (r.validTo === undefined || r.validTo > at) && (r.supersededAt === undefined || r.supersededAt > at) && (r.validFrom === undefined || r.validFrom <= at))
@@ -863,7 +863,7 @@ export class GraphState {
     const isLinked = edges.length > 0
     const node: GraphNode = {
       id: r.id, engine: r.engine, taskKey: r.taskKey, scope: r.scope, headline: r.headline, content: r.content, grade: r.grade, createdAt: new Date(r.createdAt), recallCount: s.recallCount, stability: s.stability, difficulty: s.difficulty,
-      age: position - s.position, ages: { ordinal: ordinal - s.ordinal, volume: chars - s.chars, elapsedDays: (at - s.at) / day }, relevance: 0, degree: edges.length,
+      age: position - s.position, ages: { ordinal: ordinal - s.ordinal, volume: chars - s.chars, elapsedDays: (at - s.at) / day }, relevance: 0, matched: undefined, degree: edges.length,
       strength: edges.reduce((sum, edge) => sum + edge.weight, 0), strengthAge: isLinked ? position - most(edges.map((edge) => edge.position)) : 0,
       strengthAges: isLinked ? { ordinal: ordinal - most(edges.map((edge) => edge.ordinal)), volume: chars - most(edges.map((edge) => edge.chars)), elapsedDays: (at - most(edges.map((edge) => edge.at))) / day } : { ordinal: 0, volume: 0, elapsedDays: 0 },
       signals: s.signals, provenanceRetrievability: s.provenanceRetrievability, provenanceSalience: s.provenanceSalience, revision: r.revision,

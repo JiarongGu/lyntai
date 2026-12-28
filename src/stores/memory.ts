@@ -1,3 +1,4 @@
+import { expiry } from '../core/time.ts'
 // Stores that keep everything in this process: for tests, and for what needn't outlive it. What texts and rules mean is decided here
 // for the stores in files too, which write a planned change down before they apply it.
 
@@ -6,7 +7,7 @@ import { ArgumentError } from '../core/errors.ts'
 import { evicted, evictionOf } from '../core/eviction.ts'
 import type { EvictionRow, EvictionRules } from '../core/eviction.ts'
 import { compareUtf8, scrub, scrubMetadata, scrubQuery } from '../core/keys.ts'
-import { onlyKnown } from '../core/options.ts'
+import { onlyKnown, requireCount } from '../core/options.ts'
 import type { Metadata } from '../core/records.ts'
 import type { CuratedChange, CuratedEntry, CuratedFilter, CuratedStore, CuratedWrite, Eviction, LogEntry, WordStore } from '../core/stores.ts'
 import { extractTerms, hasShortSpacelessTerms, isBlank, matchCount, substringTerms, trim } from '../core/text/search-terms.ts'
@@ -55,9 +56,10 @@ export class EntryLog {
     requireTexts({ taskKey: task, scope: inScope, content: text })
     const [taskKey, scope, content] = [scrub(task), scrub(inScope), scrub(text)]
     const lasts = ttl ?? this.#rules.defaultTtl
+    const expiresAt = expiry(now, lasts)
     const scoped = [...this.#rows.values()].filter((row) => row.taskKey === taskKey && row.scope === scope)
     const held = scoped.find((row) => row.content === content)
-    const write: LogRow = { id: held?.id ?? this.#highest + 1, taskKey, scope, content, createdAt: now, lastAccessedAt: now, ...(lasts !== undefined && { expiresAt: new Date(now.getTime() + lasts) }), length: held?.length ?? codePoints(content) }
+    const write: LogRow = { id: held?.id ?? this.#highest + 1, taskKey, scope, content, createdAt: now, lastAccessedAt: now, ...(expiresAt && { expiresAt }), length: held?.length ?? codePoints(content) }
     return { write, evicted: evicted(this.#rules, [...scoped.filter((row) => row !== held), write], now, write.id) }
   }
 
@@ -113,8 +115,9 @@ export const codePoints = (text: string): number => {
 export const logEntryOf = ({ id, taskKey, scope, content, createdAt }: LogRow): LogEntry => ({ id, taskKey, scope, content, createdAt: new Date(createdAt) })
 
 /** Texts in this process, found by their words. `now` defaults to the time of the system. */
-export function memoryWords(options: { eviction?: Eviction; now?: () => Date } = {}): AtOnce<WordStore> {
-  onlyKnown('memoryWords', options, ['eviction', 'now'])
+export function memoryWords(options: { eviction?: Eviction; recallLimit?: number; now?: () => Date } = {}): AtOnce<WordStore> {
+  onlyKnown('memoryWords', options, ['eviction', 'now', 'recallLimit'])
+  requireCount(options.recallLimit ?? 20, 0, 'memoryWords', 'recallLimit', 'a recall returns whole texts')
   const { now = () => new Date() } = options
   const log = new EntryLog(evictionOf(options.eviction))
   const remove = (ids: number[]): number => {
@@ -129,7 +132,7 @@ export function memoryWords(options: { eviction?: Eviction; now?: () => Date } =
     },
     recall(taskKey, scope, query, limit) {
       const at = new Date(now())
-      const hits = log.recall(taskKey, scope, query, limit, at)
+      const hits = log.recall(taskKey, scope, query, limit ?? options.recallLimit, at)
       if (log.touches(query)) for (const hit of hits) log.apply({ ...hit, lastAccessedAt: at })
       return hits.map(logEntryOf)
     },

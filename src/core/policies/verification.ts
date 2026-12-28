@@ -1,3 +1,4 @@
+import { routeOver, verdictOf, type RoutingOptions } from '../providers.ts'
 // Whether what was found answers the query. A judge that fails has no opinion, which is not the same as nothing being relevant:
 // the one leaves the order alone, the other says that the recall found nothing.
 
@@ -80,8 +81,8 @@ export function askVerification(options: AskVerificationOptions): Verify {
       log({ level: 'info', message: 'verification returned nothing; leaving the ranking alone' })
       return noOpinion
     } catch (error) {
-      if (isStopped(cancel)) throw error
-      log({ level: 'warning', message: 'verification failed; leaving the ranking alone', error })
+      if (isStopped(cancel) && error === cancel?.signal?.reason) throw error
+      log({ level: 'info', message: 'verification failed; leaving the ranking alone', error })
       return noOpinion
     }
   }
@@ -92,6 +93,7 @@ export interface ScoringVerificationOptions {
   score: Score | readonly { id: string; score: Score }[]
   /** Use only the named scorer. A blank or absent ID allows fallback in order. */
   providerId?: string
+  routing?: RoutingOptions
   /** How many of the best to endorse. Set it to the limit you recall with: more than a page takes the place of the ranking instead of refining it. 0 or less turns the judge off. Defaults to 20. */
   endorseCount?: number
   /** Defaults to a process warning. */
@@ -100,56 +102,31 @@ export interface ScoringVerificationOptions {
 
 function scorers({ score, providerId }: ScoringVerificationOptions): Score[] {
   if (typeof score === 'function') {
-    if (providerId?.trim()) throw new ArgumentError('Selecting a providerId requires named scorers.')
+    if ((providerId && !isBlank(providerId))) throw new ArgumentError('Selecting a providerId requires named scorers.')
     return [score]
   }
-  if (!providerId?.trim()) return score.map(p => p.score).filter(s => typeof s === 'function')
+  if (!(providerId && !isBlank(providerId))) return score.map(p => p.score).filter(s => typeof s === 'function')
   const chosen = score.find(p => p.id.toLowerCase() === providerId.toLowerCase())
   if (!chosen) throw new ArgumentError(`Unknown providerId '${providerId}'. Available scorers include ${score.map(p => p.id).join(', ') || '(none)'}.`)
   if (typeof chosen.score !== 'function') throw new ArgumentError(`Provider '${providerId}' cannot score candidates.`)
   return [chosen.score]
 }
 
-// The reference provider classifier recognises these context and credential errors in thrown requests.
-const contextLimit = /context[\s_-]?(?:window|length)|max(?:imum)?\s+context|context_length_exceeded|prompt\s+is\s+too\s+long|input\s+is\s+too\s+long|too\s+many\s+(?:input\s+)?tokens|exceeds\s+the\s+.{0,20}token|physical\s+batch\s+size/i
-const authentication = /(?:invalid|incorrect|missing|expired)\s+(?:api[\s_-]?key|token|credential)|api[\s_-]?key\s+(?:not\s+)?(?:valid|found|provided)|authentication\s+(?:failed|error|required)|401\s+unauthorized|(?:api[\s_-]?key|token|credential|access|auth\w*)[\s\S]{0,40}unauthorized|unauthorized[\s\S]{0,40}(?:api[\s_-]?key|token|credential|access|client)|(?:http|status(?:\s+code)?|error|code)\s*[:=]?\s*40[13]\b|refresh\s+token\s+(?:has\s+expired|was\s+(?:already\s+used|revoked))|access\s+token\s+could\s+not\s+be\s+refreshed/i
-
-function repeatsOnRetry(error: unknown): boolean {
-  if (error && typeof error === 'object' && 'status' in error) {
-    if (error.status === 429) return false
-    if (error.status === 401 || error.status === 403) return true
-  }
-  const seen = new Set<unknown>()
-  while (error && !seen.has(error)) {
-    seen.add(error)
-    if (contextLimit.test(String(error)) || authentication.test(String(error))) return true
-    error = error instanceof Error ? error.cause : undefined
-  }
-  return false
-}
-
 /** Endorse the candidates that a scoring model puts first. */
 export function scoringVerification(options: ScoringVerificationOptions): Verify {
-  onlyKnown('scoringVerification', options, ['score', 'providerId', 'endorseCount', 'log'] satisfies (keyof ScoringVerificationOptions)[])
+  onlyKnown('scoringVerification', options, ['score', 'providerId', 'endorseCount', 'log', 'routing'] satisfies (keyof ScoringVerificationOptions)[])
   const { endorseCount = 20, log = warn } = options, endorses = endorseCount > 0, providers = scorers(options)
+  const route = routeOver<Score>(options.score, options.routing)
   if (!endorses) log({ level: 'warning', message: `endorseCount is ${endorseCount}, so scoring verification endorses nothing and reports no opinion on every recall` })
   return async ({ query, candidates }, cancel) => {
     if (candidates.length === 0 || !endorses || isBlank(query)) return noOpinion
     const texts = candidates.map(({ content, headline }) => content ?? headline)
-    let scores: number[] | undefined, failure: unknown
-    for (const score of providers) {
+    let scores: number[]
+    try {
+      scores = Array.from(await route(providers, score => score(query, texts, cancel), score => score.name, cancel))
+    } catch (failure) {
       cancel?.signal?.throwIfAborted()
-      try {
-        scores = Array.from(await score(query, texts, cancel))
-        break
-      } catch (error) {
-        if (isStopped(cancel)) throw error
-        failure = error
-      }
-    }
-    if (!scores) {
-      // Report a repeatable request error. A transient outage would otherwise warn on every recall.
-      const repeats = repeatsOnRetry(failure)
+      const repeats = ['AuthFailed', 'ContextWindowExceeded', 'Refused', 'Unsupported'].includes(verdictOf(failure))
       log({ level: repeats ? 'warning' : 'info', message: 'scoring verification failed; reporting no opinion', error: failure })
       return noOpinion
     }

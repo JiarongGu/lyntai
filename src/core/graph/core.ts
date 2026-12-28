@@ -1,9 +1,11 @@
+import { propagateStop } from '../models.ts'
+import { isBlank } from '../text/search-terms.ts'
 // A graph engine put together: its parts, checked against one another, and what reading and writing both need of them.
 
 import { selectEmbedder } from '../embedding.ts'
 import { ArgumentError, ArgumentRangeError } from '../errors.ts'
 import { minimumStability } from '../finite.ts'
-import { warn, isStopped, type Cancel, type Log } from '../models.ts'
+import { warn, type Cancel, type Log } from '../models.ts'
 import { resolveAges } from '../policies/aging.ts'
 import {
   decayState, isReservedKind, linkKinds, type Annotate, type DecayState, type Forgetting, type Lens, type Linking, type Ranking, type Salience, type SalienceComposition, type SeedKind, type SeedSource, type Traversal, type Verify,
@@ -18,7 +20,7 @@ import { lexicalSeeds, subjectSeeds } from '../policies/seeds.ts'
 import { defaultTraversal } from '../policies/traversal.ts'
 import { checkProvenance } from '../provenance.ts'
 import { ranOf, type Grade, type Learning, type MemoryItem, type MemoryRef, type Source } from '../records.ts'
-import { validityOf, type GraphNeighbour, type GraphNode, type GraphStore } from '../store.ts'
+import { forSignal, validityOf, type GraphNeighbour, type GraphNode, type GraphStore } from '../store.ts'
 import { checkParts, resolveOptions, type GraphOptions, type GraphParts, type ResolvedOptions } from './options.ts'
 import { VectorProjection } from './projection.ts'
 
@@ -43,10 +45,19 @@ export const statesEnd = (node: GraphNode): boolean => node.supersededAt !== und
 export class Lock {
   #last: Promise<unknown> = Promise.resolve()
 
-  hold<T>(work: () => Promise<T>): Promise<T> {
-    const done = this.#last.then(work)
-    this.#last = done.then(undefined, () => {})
-    return done
+  hold<T>(work: () => Promise<T>, cancel?: Cancel): Promise<T> {
+    const { signal } = cancel ?? {}
+    // A cancelled waiter must leave the queue intact until the previous writer releases it.
+    const waiting = Promise.withResolvers<T>()
+    const stop = () => waiting.reject(signal!.reason)
+    signal?.addEventListener('abort', stop, { once: true })
+    if (signal?.aborted) stop()
+    this.#last = this.#last.then(async () => {
+      signal?.removeEventListener('abort', stop)
+      if (signal?.aborted) return
+      try { waiting.resolve(await work()) } catch (error) { waiting.reject(error) }
+    })
+    return waiting.promise
   }
 }
 
@@ -67,6 +78,13 @@ const namesOf = (map: ReadonlyMap<string, unknown>): string => [...map.keys()].j
 export class GraphCore {
   readonly name: string
   readonly store: GraphStore
+  /** Finish cleanup for committed deletions even when the caller has stopped. */
+  readonly cleanup: GraphStore
+
+  forCall(cancel?: Cancel): GraphCore {
+    if (!cancel?.signal) return this
+    return Object.create(this, { store: { value: forSignal(this.store, cancel) } })
+  }
   readonly options: ResolvedOptions
   readonly log: Log
   readonly now: () => Date
@@ -80,30 +98,30 @@ export class GraphCore {
   readonly verify: Verify | undefined
   /** Deleting an entry and indexing one wait for each other, or a vector could outlive its entry. */
   readonly removals = new Lock()
-  readonly #ranking: Ranking
-  readonly #rankings: ReadonlyMap<string, Ranking>
-  readonly #seeds: readonly SeedSource[]
-  readonly #traversal: Traversal
-  readonly #lenses: ReadonlyMap<string, Lens>
+  private readonly ranking: Ranking
+  private readonly rankings: ReadonlyMap<string, Ranking>
+  private readonly seeds: readonly SeedSource[]
+  private readonly traversal: Traversal
+  private readonly lenses: ReadonlyMap<string, Lens>
 
   constructor(name: string, store: GraphStore, options?: GraphOptions, parts: GraphParts = {}) {
     checkParts(parts)
     this.name = name
     if (!store) throw new ArgumentError(`Graph engine '${name}' needs a GraphStore.`)
-    this.store = store
+    this.store = this.cleanup = store
     this.options = resolveOptions(options)
     this.log = parts.log ?? warn
     this.now = parts.now ?? (() => new Date())
     this.forgetting = forgettingOf(parts)
     this.ages = resolveAges(parts.aging, parts.ageComposition)
-    this.vectors = new VectorProjection(name, selectEmbedder(parts.embedder, this.options.vectorProviderId), parts.vectors, this.log)
+    this.vectors = new VectorProjection(name, selectEmbedder(parts.embedder, this.options.vectorProviderId, this.log, parts.routing), parts.vectors, this.log)
     this.salience = salienceIn(parts.salience)
     this.salienceComposition = parts.salienceComposition ?? maximalSalience
-    this.#ranking = parts.ranking ?? rankFusion()
-    this.#rankings = new Map(Object.entries(parts.rankings ?? {}))
-    this.#seeds = seedsIn(parts.seeds)
-    this.#traversal = parts.traversal ?? defaultTraversal()
-    this.#lenses = lensesIn(parts.lenses)
+    this.ranking = parts.ranking ?? rankFusion()
+    this.rankings = new Map(Object.entries(parts.rankings ?? {}))
+    this.seeds = seedsIn(parts.seeds)
+    this.traversal = parts.traversal ?? defaultTraversal()
+    this.lenses = lensesIn(parts.lenses)
     this.linking = linkingIn(parts.linking, name)
     this.annotate = parts.annotate
     this.verify = parts.verify
@@ -117,7 +135,7 @@ export class GraphCore {
   }
 
   mightSeed(kind: SeedKind): boolean {
-    return this.#seeds.some((source) => (source.kind ?? 'custom') === kind || (source.kind ?? 'custom') === 'custom')
+    return this.seeds.some((source) => (source.kind ?? 'custom') === kind || (source.kind ?? 'custom') === 'custom')
   }
 
   /** Whether links of this kind are written by the engine itself, so that nobody else may state one. */
@@ -127,39 +145,39 @@ export class GraphCore {
 
   /** `seeds` takes the place of what the lens says of the channels. */
   lensed(lens: string | undefined, ranking: string | undefined, seeds?: (source: SeedSource) => boolean): LensedRead {
-    const chosen = this.#lens(lens), isRead = seeds ?? chosen?.seeds
+    const chosen = this.lens(lens), isRead = seeds ?? chosen?.seeds
     return {
-      seeds: isRead ? this.#seeds.filter(isRead) : this.#seeds,
-      ranking: ranking !== undefined ? this.#rankingNamed(ranking) : this.#rankingOf(chosen),
-      traversal: chosen?.traversal ?? this.#traversal,
+      seeds: isRead ? this.seeds.filter(isRead) : this.seeds,
+      ranking: ranking !== undefined ? this.rankingNamed(ranking) : this.rankingOf(chosen),
+      traversal: chosen?.traversal ?? this.traversal,
       recallHops: chosen?.recallHops ?? this.options.hops,
       expandHops: chosen?.expandHops ?? this.options.hops,
-      learning: this.#learningOf(chosen),
+      learning: this.learningOf(chosen),
     }
   }
 
-  #lens(name: string | undefined): Lens | undefined {
+  private lens(name: string | undefined): Lens | undefined {
     if (name === undefined) return undefined
-    if (!name.trim()) throw new ArgumentError(`A lens name on memory engine '${this.name}' may not be empty or blank; leave it out for the engine's own read.`)
-    const lens = this.#lenses.get(name)
-    if (!lens) throw new ArgumentRangeError(`No lens named '${name}' is registered on memory engine '${this.name}'. Registered: ${namesOf(this.#lenses)}.`)
+    if (isBlank(name)) throw new ArgumentError(`A lens name on memory engine '${this.name}' may not be empty or blank; leave it out for the engine's own read.`)
+    const lens = this.lenses.get(name)
+    if (!lens) throw new ArgumentRangeError(`No lens named '${name}' is registered on memory engine '${this.name}'. Registered: ${namesOf(this.lenses)}.`)
     return lens
   }
 
-  #rankingNamed(name: string): Ranking {
-    const ranking = this.#rankings.get(name)
-    if (!ranking) throw new ArgumentRangeError(`No ranking policy named '${name}' is registered on memory engine '${this.name}'. Registered: ${this.#rankings.size === 0 ? '(none)' : namesOf(this.#rankings)}.`)
+  private rankingNamed(name: string): Ranking {
+    const ranking = this.rankings.get(name)
+    if (!ranking) throw new ArgumentRangeError(`No ranking policy named '${name}' is registered on memory engine '${this.name}'. Registered: ${this.rankings.size === 0 ? '(none)' : namesOf(this.rankings)}.`)
     return ranking
   }
 
-  #rankingOf(lens: Lens | undefined): Ranking {
+  private rankingOf(lens: Lens | undefined): Ranking {
     // a ranking that is registered under the name of the lookup lens takes the place of its own
-    const named = lens === lookupLens ? 'lookup' : lens?.ranking, ranking = named === 'lookup' && !this.#rankings.has(named) ? lookupLens.ranking : named
+    const named = lens === lookupLens ? 'lookup' : lens?.ranking, ranking = named === 'lookup' && !this.rankings.has(named) ? lookupLens.ranking : named
     if (typeof ranking === 'function') return ranking
-    return ranking === undefined ? this.#ranking : this.#rankingNamed(ranking)
+    return ranking === undefined ? this.ranking : this.rankingNamed(ranking)
   }
 
-  #learningOf(lens: Lens | undefined): Learning {
+  private learningOf(lens: Lens | undefined): Learning {
     const { reinforceOn, coRecallCap } = this.options, own: Learning = { ...reinforceOn, together: coRecallCap, weight: 1, walked: false }
     if (!lens?.learning) return own
     const stated: Learning = { recall: false, expand: false, together: 0, weight: 1, walked: false, ...present(lens.learning) }
@@ -209,20 +227,20 @@ export class GraphCore {
   /** What was reached, by what a way of following links makes of each, the heaviest first. */
   walked(reached: readonly GraphNeighbour[], traversal: Traversal | undefined): GraphNeighbour[] {
     const weighed = reached.map((neighbour) => {
-      const decayedWeight = this.#effectiveWeight(neighbour)
+      const decayedWeight = this.effectiveWeight(neighbour)
       return { neighbour, weight: traversal ? traversal.weigh({ from: neighbour.from, to: neighbour.node.id, kind: neighbour.kind, weight: neighbour.weight, decayedWeight }) : decayedWeight }
     })
     return weighed.filter(({ weight }) => !traversal || weight > 0).sort((a, b) => b.weight - a.weight || b.neighbour.node.id - a.neighbour.node.id).map(({ neighbour }) => neighbour)
   }
 
-  #effectiveWeight({ weight, ages, age: accumulated }: GraphNeighbour): number {
+  private effectiveWeight({ weight, ages, age: accumulated }: GraphNeighbour): number {
     const { edgeHalfLife } = this.options, age = this.ages.compose(ages, accumulated)
     return age <= 0 || edgeHalfLife <= 0 ? weight : weight * 2 ** (-age / edgeHalfLife)
   }
 
   /** Goes on without a part that failed, unless the caller stopped the call. */
   goOn(what: string, error: unknown, cancel?: Cancel): void {
-    if (isStopped(cancel)) throw error
+    propagateStop(error, cancel)
     this.log({ level: 'warning', message: `${this.name}: ${what}`, error })
   }
 }
@@ -266,7 +284,7 @@ function seedsIn(given: readonly SeedSource[] = []): readonly SeedSource[] {
 function lensesIn(given: Readonly<Record<string, Lens>> = {}): ReadonlyMap<string, Lens> {
   const all = new Map<string, Lens>([['lookup', lookupLens], ['wander', wanderLens]])
   for (const [name, lens] of Object.entries(given)) {
-    if (!name.trim()) throw new ArgumentError('A lens has a name that isn\'t blank.')
+    if (isBlank(name)) throw new ArgumentError('A lens has a name that isn\'t blank.')
     if (!lens) throw new ArgumentError(`Lens '${name}' is missing.`)
     all.set(name, lens)
   }

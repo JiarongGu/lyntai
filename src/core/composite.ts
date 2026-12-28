@@ -5,7 +5,7 @@ import type { MemoryEngine, MemoryView, Permits, Pruning } from './engine.ts'
 import { ArgumentError, ArgumentRangeError, isCallerMistake, UnsupportedError } from './errors.ts'
 import { statesValidity } from './lexical.ts'
 import { isStopped, warn, type Cancel, type Log } from './models.ts'
-import { onlyKnown } from './options.ts'
+import { onlyKnown, requireCount } from './options.ts'
 import { readPortable, refuseLine, type PortableLine } from './portable.ts'
 import {
   emptyRecall, ranOf, refKey, type ConfirmResult, type Confirmation, type Ending, type EndResult, type Expansion, type ExportResult, type Grade, type ImportResult, type MemoryItem, type MemoryQuery, type MemoryRecall,
@@ -151,6 +151,7 @@ export class CompositeMemory implements MemoryEngine {
 
   /** Candidates of every member that could end them, one of each in turn. */
   async findUpdates(write: MemoryWrite, limit = 10, cancel?: Cancel): Promise<UpdateCandidate[]> {
+    if (limit < 0) throw new ArgumentRangeError('limit cannot be negative.')
     const lists: UpdateCandidate[][] = [], found: UpdateCandidate[] = []
     for (const member of this.#capable(write)) if (isTimed(member) && member.findUpdates) lists.push(await member.findUpdates(write, limit, cancel))
     for (let rank = 0; found.length < limit && lists.some((list) => rank < list.length); rank++) found.push(...lists.flatMap((list) => list.slice(rank, rank + 1)))
@@ -161,6 +162,7 @@ export class CompositeMemory implements MemoryEngine {
 
   /** A member that fails is told of and left out. `limit` holds for all of them together, and drops even authoritative items past it. */
   async recall(query: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+    requireCount(query.spanChars ?? 400, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
     const offered: MemoryItem[] = [], ran: Source[] = [], judged: Pick<MemoryRecall, 'answered'> = {}, explained: Pick<MemoryRecall, 'candidates'> = {}
     const reading = async (what: string, read: () => Promise<MemoryRecall>) => {
       cancel?.signal?.throwIfAborted()

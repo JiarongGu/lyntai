@@ -3,7 +3,7 @@
 import { ArgumentError } from '../../core/errors.ts'
 import { warn } from '../../core/models.ts'
 import type { Log } from '../../core/models.ts'
-import { onlyKnown } from '../../core/options.ts'
+import { onlyKnown, requireCount } from '../../core/options.ts'
 import type { Eviction } from '../../core/stores.ts'
 import { databaseOf, once } from './client.ts'
 import type { PostgresClient } from './client.ts'
@@ -27,6 +27,7 @@ export interface PostgresOptions {
   log?: Log
   /** How much `words` keeps of a scope. Defaults to the 500 newest texts. */
   eviction?: Eviction
+  recallLimit?: number
   /**
    * `'automatic'` makes and updates the tables before the first statement. With `'manual'` that is left to `migrate`. The table of
    * the vectors is made on their first use in either case, so that nobody else needs pgvector. Defaults to `'automatic'`.
@@ -49,14 +50,15 @@ export interface PostgresStores {
  * extension `pg_trgm`, which comes with PostgreSQL, and the right to create it unless it is there.
  */
 export function postgresStores(client: PostgresClient, options: PostgresOptions = {}): PostgresStores {
-  onlyKnown('postgresStores', options, ['now', 'log', 'eviction', 'schema'])
+  onlyKnown('postgresStores', options, ['now', 'log', 'eviction', 'schema', 'recallLimit'])
+  requireCount(options.recallLimit ?? 20, 0, 'postgresStores', 'recallLimit', 'a recall returns whole texts')
   const { now = () => new Date(), log = warn, eviction, schema = 'automatic' } = options
   if (schema !== 'automatic' && schema !== 'manual') throw new ArgumentError(`postgresStores.schema is 'automatic' or 'manual' (got ${String(schema)})`)
   const migrated = once(() => migrate(client))
   const db = databaseOf(client, schema === 'automatic' ? migrated : async () => {})
   return {
     graph: postgresGraph(db, now),
-    words: postgresWords(db, eviction, now, log),
+    words: postgresWords(db, eviction, now, log, options.recallLimit),
     curated: postgresCurated(db, now, log),
     vectors: postgresVectors(databaseOf(client, once(() => makeVectorTable(client)))),
     migrate: () => migrate(client),

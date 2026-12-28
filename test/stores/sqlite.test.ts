@@ -351,8 +351,9 @@ test('a short query is searched for one by one', () => {
 test('a time without an end keeps everything', () => {
   const { graph, words, db } = open()
   graph.upsert(write('alpha'))
-  words.remember('t', 's', 'beta', Infinity)
-  assert.equal(db.prepare('SELECT expires_at FROM lyntai_memory_entry').get()!.expires_at, '9999-12-31 23:59:59.999+00:00')
+  assert.throws(() => words.remember('t', 's', 'beta', Infinity))
+  words.remember('t', 's', 'beta')
+  assert.equal(db.prepare('SELECT expires_at FROM lyntai_memory_entry').get()!.expires_at, null)
   assert.deepEqual([graph.prune('e', 't', undefined, undefined, Infinity), words.prune(undefined, Infinity), words.recall('t').length], [0, 0, 1])
 })
 

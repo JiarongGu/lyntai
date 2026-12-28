@@ -1,3 +1,4 @@
+import type { RoutingOptions } from '../providers.ts'
 import { ArgumentRangeError } from '../errors.ts'
 import type { Embedder, Log } from '../models.ts'
 import { onlyKnown, ranges, requireCount, requireNumber } from '../options.ts'
@@ -95,6 +96,7 @@ export interface GraphParts {
   lenses?: Readonly<Record<string, Lens>>
   /** With `vectors`, compares every write with what is there. Add `semanticSeeds` to `seeds` to search by meaning. */
   embedder?: Embedder | readonly Embedder[]
+  routing?: RoutingOptions
   vectors?: VectorStore
   now?: () => Date
   log?: Log
@@ -111,7 +113,7 @@ const optionNames: Record<keyof GraphOptions, true> = {
 }
 const partNames: Record<keyof GraphParts, true> = {
   forgetting: true, retention: true, retentionComposition: true, aging: true, ageComposition: true, salience: true, salienceComposition: true, ranking: true, rankings: true, annotate: true, verify: true, seeds: true,
-  traversal: true, linking: true, lenses: true, embedder: true, vectors: true, now: true, log: true,
+  traversal: true, linking: true, lenses: true, embedder: true, routing: true, vectors: true, now: true, log: true,
 }
 
 const owner = 'GraphOptions', zeroIsOff = 'zero already means none, so a negative count can only be a mistake.', mostTogether = 100

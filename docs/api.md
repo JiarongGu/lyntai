@@ -35,7 +35,7 @@ Engine operations return promises. Pass `{ signal }` as the final cancellation a
 | Connect | `link` writes a weighted edge. `relate` records a directed dispute or amendment. `relink` recomputes links and returns a count. |
 | Review | `due` lists items for checking. `confirm`, `end` and `supersede` report outcomes. `receipt` looks up an operation key. |
 | Maintain | `count` returns graph counts, `reindex` reports indexed, failed, skipped and resumed work, `prune` returns a count and `forget` removes task or scope data. |
-| Transfer | `export` emits lines through a callback. `import` consumes a synchronous or asynchronous iterable of lines. Both return counts and skipped work. |
+| Transfer | `export` emits lines through a callback. `import` consumes a synchronous or asynchronous iterable of lines. Both return counts. Only `export` lists skipped members. |
 
 Check optional methods on `MemoryEngine` when accepting engines supplied by callers. Store capabilities matter too. A minimal `GraphStore` can omit optional operations such as keyed writes and portable import. `MemoryWrite`, `MemoryQuery`, `GraphOptions` and `GraphParts` are exported types. The declarations include the exact types of policy arguments and results.
 

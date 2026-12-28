@@ -95,8 +95,8 @@ export function askAnnotation(options: AskAnnotationOptions): Annotate {
       return unanswered
     } catch (error) {
       // the model's own timeout is a failure like any other
-      if (isStopped(cancel)) throw error
-      log({ level: 'warning', message: 'annotation failed; storing without subjects', error })
+      if (isStopped(cancel) && error === cancel?.signal?.reason) throw error
+      log({ level: 'info', message: 'annotation failed; storing without subjects', error })
       return unanswered
     }
   }

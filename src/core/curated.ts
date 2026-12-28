@@ -4,7 +4,7 @@ import type { MemoryEngine } from './engine.ts'
 import { ArgumentError, UnsupportedError } from './errors.ts'
 import { plainItem, refuseUnheld } from './lexical.ts'
 import { isStopped, warn, type Cancel, type Log } from './models.ts'
-import { onlyKnown } from './options.ts'
+import { onlyKnown, requireCount } from './options.ts'
 import { fieldsOf, inKeyOrder, mapIn, portableLine, portableRecord, readPortable, refuseLine, stringIn, whole } from './portable.ts'
 import { emptyRecall, type ExportResult, type Grade, type ImportResult, type MemoryQuery, type MemoryRecall, type MemoryWrite, type MemoryWriteResult } from './records.ts'
 import type { CuratedEntry, CuratedStore, CuratedWrite } from './stores.ts'
@@ -63,7 +63,8 @@ export class CuratedMemory implements MemoryEngine {
   }
 
   /** Without a query it returns everything that holds in the task. */
-  async recall({ taskKey, scope, query, limit }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+  async recall({ taskKey, scope, query, limit, spanChars }: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+    requireCount(spanChars ?? 400, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
     cancel?.signal?.throwIfAborted()
     if (limit !== undefined && limit <= 0) return emptyRecall()
     try {

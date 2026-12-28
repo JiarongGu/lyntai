@@ -5,6 +5,9 @@ import { InvalidDataError } from '../../core/errors.ts'
 import { foldCase, likeClause } from '../../core/text/search-terms.ts'
 import type { LikeClause } from '../../core/text/search-terms.ts'
 
+// SQLite LIKE in the reference uses invariant uppercase, including long s.
+const sqliteFold = (text: string): string => foldCase(text.replaceAll('ſ', 'S'))
+
 export type Values = Record<string, SQLInputValue | boolean | Date | undefined>
 
 /** One connection. `T` is what the statement selects, by its column names. */
@@ -30,7 +33,7 @@ const kept = 200
 
 export function sqlOf(database: DatabaseSync): Sql {
   // SQLite's LIKE folds the letters of ASCII alone
-  database.function('lyntai_fold', { deterministic: true }, (text) => (text === null ? null : foldCase(String(text))))
+  database.function('lyntai_fold', { deterministic: true }, (text) => (text === null ? null : sqliteFold(String(text))))
   const statements = new Map<string, StatementSync>()
 
   function prepare(sql: string): StatementSync {
@@ -96,7 +99,7 @@ export const atMost = (limit: number): number => Math.min(limit, Number.MAX_SAFE
 /** SQL to match the terms of a query in these columns, whatever the case. */
 export function foldedClause(query: string | undefined, ...columns: string[]): LikeClause {
   const clause = likeClause(query, columns.map((column) => `lyntai_fold(${column})`))
-  return { ...clause, parameters: Object.fromEntries(Object.entries(clause.parameters).map(([name, pattern]) => [name, foldCase(pattern)])) }
+  return { ...clause, parameters: Object.fromEntries(Object.entries(clause.parameters).map(([name, pattern]) => [name, sqliteFold(pattern)])) }
 }
 
 // ——— times ———

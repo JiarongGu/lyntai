@@ -100,7 +100,7 @@ export class FileRoot {
    */
   load<T>(folder: string, read: (file: string, fields: RecordFields, body: string) => T): T[] {
     deleteStrays(folder)
-    return filesIn(folder).filter((name) => name.endsWith('.md')).flatMap((name) => {
+    return filesIn(folder).filter((name) => /\.md$/i.test(name)).flatMap((name) => {
       const file = join(folder, name)
       try {
         const { fields, body } = parseRecord(decode(readFileSync(file)))
@@ -121,7 +121,10 @@ export class FileRoot {
     const file = join(folder, highWater)
     if (!isFile(file)) return 0
     const text = readFileSync(file, 'utf8').trim()
-    if (/^\d+$/.test(text)) return Number(text)
+    if (/^\d+$/.test(text) && BigInt(text) <= 9223372036854775807n) {
+      if (!Number.isSafeInteger(Number(text) + 1)) throw new RangeError('The next ID is outside the safe integer range.')
+      return Number(text)
+    }
     this.log({ level: 'warning', message: `ignoring ${file}: it does not hold an ID` })
     return 0
   }
@@ -161,7 +164,7 @@ export const foldersIn = (folder: string): string[] => namesIn(folder, true).map
 export const isFile = (path: string): boolean => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false
 
 /** The IDs that files in a folder are named by, whether or not they can be read. */
-export const numberedIds = (folder: string): number[] => filesIn(folder).map((name) => Number(/^(\d+)\.md$/.exec(name)?.[1] ?? 0)).filter((id) => id > 0)
+export const numberedIds = (folder: string): number[] => filesIn(folder).map((name) => Number(/^(\d+)\.md$/i.exec(name)?.[1] ?? 0)).filter((id) => id > 0)
 
 export function deleteFile(file: string): void {
   if (isFile(file)) unlinkSync(file)

@@ -1,3 +1,4 @@
+import { isBlank } from '../text/search-terms.ts'
 // What is done to a whole task: deleting, counting, embedding and linking anew, and carrying it elsewhere.
 
 import { ArgumentError, ArgumentRangeError, UnsupportedError } from '../errors.ts'
@@ -42,17 +43,21 @@ export function prune(core: GraphCore, taskKey: string, { scope, minRetrievabili
     const cutoff = core.forgetting.candidateCutoff(floor), unset = core.forgetting.initialStability, isPast = ({ age, stability }: GraphNode) => age / (stability > 0 ? Math.max(stability, minimumStability) : unset) > cutoff
     const isFaded = (node: GraphNode) => floor > 0 && (ages.anyDerivable ? core.retrievability(node) < floor : isPast(node))
     const isDue = (node: GraphNode) => node.grade !== 'authoritative' && !statesEnd(node) && (isFaded(node) || (before !== undefined && node.createdAt < before)) && !extra?.keeps(node)
-    for (const candidate of (await all(core, taskKey, scope)).filter(isDue)) {
-      // it may have been used since the list was read, and what is deleted doesn't come back
-      const now = await store.get(name, candidate.id)
-      if (now?.taskKey !== taskKey || !isDue(now)) continue
-      const deleted = store.deleteIfUnchanged ? (await store.deleteIfUnchanged(name, [now])).length : await store.delete(name, [now.id])
-      if (deleted > 0) doomed.push(now)
+    try {
+      for (const candidate of (await all(core, taskKey, scope)).filter(isDue)) {
+        // it may have been used since the list was read, and what is deleted doesn't come back
+        const now = await store.get(name, candidate.id)
+        if (now?.taskKey !== taskKey || !isDue(now)) continue
+        const deleted = store.deleteIfUnchanged ? (await store.deleteIfUnchanged(name, [now])).length : await store.delete(name, [now.id])
+        if (deleted > 0) doomed.push(now)
+      }
+    } finally {
+      extra?.removed(doomed)
+      if (doomed.length > 0 && vectors.isWired) await vectors.remove(doomed, await core.cleanup.seed(name, taskKey, scope, undefined, everything))
     }
-    if (doomed.length > 0 && vectors.isWired) await vectors.remove(doomed, await all(core, taskKey, scope), cancel)
-    extra?.removed(doomed)
+    cancel?.signal?.throwIfAborted()
     return doomed.length
-  })
+  }, cancel)
 }
 
 /** Where only the store knows an entry's age, it is the one to say which are past it. */
@@ -62,8 +67,9 @@ async function pruneInStore(core: GraphCore, taskKey: string, scope: string | un
   if (!vectors.isWired) return work()
   const before = await all(core, taskKey, scope), count = await work()
   if (count === 0) return 0
-  const surviving = await all(core, taskKey, scope), ids = new Set(surviving.map((node) => node.id))
-  await vectors.remove(before.filter((node) => !ids.has(node.id)), surviving, cancel)
+  const surviving = await core.cleanup.seed(name, taskKey, scope, undefined, everything), ids = new Set(surviving.map((node) => node.id))
+  await vectors.remove(before.filter((node) => !ids.has(node.id)), surviving)
+  cancel?.signal?.throwIfAborted()
   return count
 }
 
@@ -76,9 +82,10 @@ export function forget(core: GraphCore, taskKey: string, scope: string | undefin
     await vectors.forget(taskKey, scope, readScopes, cancel)
     if (scope === undefined && vectors.isWired) await readScopes()
     await store.forget(name, taskKey, scope)
-    // once more, for an entry that another process indexed meanwhile
-    await vectors.forget(taskKey, scope, readScopes, cancel)
-  })
+    // Finish the second sweep even if cancellation arrived during the deletion.
+    await vectors.forget(taskKey, scope, async () => scopes)
+    cancel?.signal?.throwIfAborted()
+  }, cancel)
 }
 
 export async function count(core: GraphCore, taskKey: string, { scope, minRetrievability }: { scope?: string; minRetrievability?: number } = {}): Promise<GraphCounts | undefined> {
@@ -111,7 +118,7 @@ export async function reindex(core: GraphCore, taskKey: string, scope: string | 
     const collections = [...new Set(batch.map((node) => vectors.collectionOf(node)))]
     let made: Float32Array[]
     try {
-      made = await vectors.embed(batch.map((node) => node.content), cancel)
+      made = await vectors.embed(batch.map((node) => node.content), cancel, false)
     } catch (error) {
       core.goOn(`re-embedding a batch of ${batch.length} failed; they keep their old vectors`, error, cancel)
       failed += batch.length
@@ -131,11 +138,11 @@ const indexBatch = (core: GraphCore, batch: readonly GraphNode[], made: readonly
     let done = 0
     for (const [i, node] of batch.entries()) {
       if (!await core.store.get(core.name, node.id)) continue
-      await core.vectors.upsert(node, made[i]!)
+      await core.vectors.upsert(node, made[i]!, cancel)
       if (!await retractIfRemoved(core, node.id, node.taskKey, node.scope, cancel)) done++
     }
     return done
-  })
+  }, cancel)
 
 // ——— linking anew ———
 
@@ -154,7 +161,7 @@ export async function relink(core: GraphCore, taskKey: string, { scope, kinds }:
   for (const subject of await store.knownSubjects(name, taskKey, scope, everything)) {
     for (const id of await store.nodesBySubject(name, taskKey, scope, subject, everything)) subjectsOf.set(id, [...subjectsOf.get(id) ?? [], subject])
   }
-  if (isCompared && vectors.isReadable) for (const node of nodes) nearestOf.set(node.id, (await vectors.neighboursOfStored(node, options.similarityK)).filter((match) => match.id !== String(node.id)))
+  if (isCompared && vectors.isReadable) for (const node of nodes) nearestOf.set(node.id, (await vectors.neighboursOfStored(node, options.similarityK, cancel)).filter((match) => match.id !== String(node.id)))
   await store.removeEdges(name, taskKey, scope, [...relinked])
   const policies = linking.filter((policy) => policy.kinds.some((kind) => relinked.has(kind)))
   let written = 0
@@ -181,7 +188,7 @@ function portableIn({ name, store }: GraphCore): PortableStore {
   return store as PortableStore
 }
 
-const checkTask = (taskKey: string): void => { if (!taskKey?.trim()) throw new ArgumentError('taskKey is blank') }
+const checkTask = (taskKey: string): void => { if (isBlank(taskKey)) throw new ArgumentError('taskKey is blank') }
 
 export async function exportTo(core: GraphCore, taskKey: string, scope: string | undefined, write: (line: string) => void | Promise<void>, cancel?: Cancel): Promise<ExportResult> {
   checkTask(taskKey)
@@ -196,7 +203,7 @@ export async function exportTo(core: GraphCore, taskKey: string, scope: string |
 /** Every line is checked before the first entry is written. */
 export async function importFrom(core: GraphCore, taskKey: string, scope: string | undefined, lines: Iterable<string> | AsyncIterable<string>, cancel?: Cancel): Promise<ImportResult> {
   checkTask(taskKey)
-  if (scope !== undefined && !scope.trim()) throw new ArgumentError('scope is blank')
+  if (scope !== undefined && isBlank(scope)) throw new ArgumentError('scope is blank')
   const { name } = core, store = portableIn(core), { nodes, links } = readGraphLines(await readPortable(lines, cancel), name, scope)
   if (!store.supersede && nodes.some(isTimed)) throw new UnsupportedError(`Memory engine '${name}' cannot import valid time: its store has no \`supersede\`, so the file's entries would arrive without it. Nothing was imported.`)
   if (!store.confirm && nodes.some(hasConfirmation)) throw new UnsupportedError(`Memory engine '${name}' cannot import re-checks: its store has no \`confirm\`, so the file's entries would arrive without them. Nothing was imported.`)

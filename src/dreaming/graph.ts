@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { MemoryEngine } from '../core/engine.ts'
-import { ArgumentError, UnsupportedError } from '../core/errors.ts'
+import { ArgumentError, ArgumentRangeError, UnsupportedError } from '../core/errors.ts'
 import { graphMemory, type GraphMemory } from '../core/graph/engine.ts'
 import type { Cancel } from '../core/models.ts'
 import { onlyKnown } from '../core/options.ts'
@@ -28,7 +28,7 @@ export interface DreamPage {
   /** The search below it, with its diagnostics. */
   original: MemoryRecall
   items: MemoryItem[]
-  /** Associations of what was opened, at most two. They have room of their own. */
+  /** Additional originals or associations of what was opened, at most two. They have room of their own. */
   additions: MemoryItem[]
 }
 
@@ -92,7 +92,8 @@ const refinementsFirst = (before: ReadonlyMap<number, readonly number[]>, basis:
   return result
 }
 
-export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphLink[], reading: DreamReading, store: GraphStore = memoryGraph()): Promise<DreamGraph> {
+export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphLink[], reading: DreamReading, store: GraphStore = memoryGraph(), cancel?: Cancel): Promise<DreamGraph> {
+  cancel?.signal?.throwIfAborted()
   if (!store.importLinks) throw new UnsupportedError('A reading of a journal needs a store that can import links.')
   const { selection: { taskKey, scope }, active, entries } = snapshot, name = `dream-${randomUUID().replaceAll('-', '')}`, before = new Map<number, number[]>()
   const off = (kinds: readonly string[]) => Object.fromEntries(kinds.map((kind) => [kind, 0]))
@@ -117,7 +118,7 @@ export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphL
           'dream.parents': jsonText(change.parents), 'dream.parentDates': jsonText(change.parentDates), 'dream.evidence': jsonText(change.evidence.map(({ key, createdAt, revision }) => ({ Key: key, CreatedAt: createdAt ?? null, Revision: revision ?? null }))),
         }),
       },
-    })
+    }, cancel)
     for (const key of change ? [keyOf(change)] : keys) targets.set(key, reference)
   }
 
@@ -128,7 +129,7 @@ export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphL
     const [a, b] = [Number(from.id), Number(to.id)], said = text === undefined ? {} : { text }
     if (forth !== 'reminds-of') before.set(b, [...before.get(b) ?? [], a])
     const edge = (one: MemoryRef, other: MemoryRef, kind: string, isStated: boolean): Edge => ({ from: one, to: other, kind, ...(relation && { relation: { relation, other, assertedByThis: isStated } }), ...said })
-    if (hasLinks || forth === 'learns-from' || forth === 'groups') edges.push(edge(from, to, forth, true))
+    if (hasLinks || forth !== 'reminds-of') edges.push(edge(from, to, forth, true))
     if (!hasLinks) return
     edges.push(edge(to, from, back, false))
     written.push({ from: a, to: b, kind: `dream.${forth}`, weight: 1, age: 0, ages, connects: true }, { from: b, to: a, kind: `dream.${back}`, weight: 1, age: 0, ages, connects: true })
@@ -146,7 +147,8 @@ export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphL
     const from = targets.get(`graph/${link.from}`), to = targets.get(`graph/${link.to}`)
     if (from && to && from.id !== to.id) written.push({ ...link, from: Number(from.id), to: Number(to.id) })
   }
-  await store.importLinks(name, written)
+  cancel?.signal?.throwIfAborted()
+  await store.importLinks(name, written, cancel)
   return new DreamGraph(graph, edges)
 }
 
@@ -173,9 +175,13 @@ export class DreamGraph {
     onlyKnown('arrangement', arrangement, ['blend'] satisfies (keyof DreamArrangement)[])
     const { blend } = arrangement
     if (blend) onlyKnown('blend', blend, ['lens', 'count', 'lead'])
-    const own = await this.#search(query, cancel)
-    if (!blend) return this.#page(own, own.items)
-    const { items: other } = await this.#search({ ...query, lens: blend.lens }, cancel), limit = query.limit ?? Math.max(own.items.length, other.length), given = Math.min(Math.max(blend.count, 0), limit)
+    if (blend && (query.limit ?? 0) < 0) throw new ArgumentRangeError('A blended page cannot have a negative limit.')
+    const own = await this.index.recall(query, cancel)
+    const lookup = new Set(query.lens === 'lookup' ? own.items : [])
+    if (!blend) return this.#page(own, own.items, lookup, query, cancel)
+    const { items: other } = await this.index.recall({ ...query, lens: blend.lens }, cancel)
+    if (blend.lens === 'lookup') for (const hit of other) lookup.add(hit)
+    const limit = query.limit ?? Math.max(own.items.length, other.length), given = Math.min(Math.max(blend.count, 0), limit)
     const order = blend.lead ? [...other.slice(0, given), ...own.items, ...other.slice(given)] : [...own.items.slice(0, limit - given), ...other, ...own.items.slice(limit - given)]
     const seen = new Set<string>(), page: MemoryItem[] = []
     let spent = 0
@@ -189,40 +195,61 @@ export class DreamGraph {
       spent += cost
       page.push(item)
     }
-    return this.#page(own, page)
+    return this.#page(own, page, lookup, query, cancel)
   }
 
-  async #search(query: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
-    const page = await this.index.recall(query, cancel)
-    return query.lens === 'lookup' ? this.#originals(page, query, query.limit ?? 10, cancel) : page
+  /** Follow each branch independently. A folded parent can be the last surviving evidence on its branch. */
+  async #sources(hit: MemoryItem, taskKey: string, visited: Set<string>, cancel?: Cancel): Promise<MemoryItem[]> {
+    const key = refKey(hit.reference)
+    if (visited.has(key)) return []
+    visited.add(key)
+    const found = new Map<string, MemoryItem>()
+    for (const edge of this.#of(hit.reference)) {
+      if (!isCitation(edge) && edge.kind !== 'builds-on') continue
+      const { items: [source] } = await this.index.expand({ reference: edge.to, taskKey, hops: 0, lens: 'lookup', detail: 'full', chosen: false }, cancel)
+      if (!source) continue
+      const originals = edge.kind === 'builds-on' ? await this.#sources(source, taskKey, visited, cancel) : [source]
+      for (const item of originals) found.set(refKey(item.reference), item)
+    }
+    return found.size ? [...found.values()] : [hit]
   }
 
-  /** A matching dream lends its place to its witnesses. A folded dream can have none left. */
-  async #originals(page: MemoryRecall, { taskKey, charBudget = Infinity }: Pick<Expansion, 'taskKey' | 'charBudget'>, limit: number, cancel?: Cancel): Promise<MemoryRecall> {
-    const seen = new Set<string>(), items: MemoryItem[] = []
-    let spent = 0
-    for (const hit of page.items) {
-      const cited = this.#of(hit.reference).filter(isCitation)
-      const originals: MemoryItem[] = []
-      for (const { to } of cited) {
-        const { items: [source] } = await this.index.expand({ reference: to, taskKey, hops: 0, lens: 'lookup', detail: 'full', chosen: false }, cancel)
-        if (source) originals.push(source)
-      }
-      for (const item of originals.length ? originals : [hit]) {
-        if (items.length >= limit) return { ...page, items }
-        const key = refKey(item.reference), cost = costOf(item)
-        if (seen.has(key) || (items.length && item.grade !== 'authoritative' && spent + cost > charBudget)) continue
+  /** Rank and blend first. Reserve the direct hits before spending any space on a replacement. */
+  async #page(recall: MemoryRecall, ranked: readonly MemoryItem[], lookup: Set<MemoryItem>, query: MemoryQuery, cancel?: Cancel): Promise<DreamPage> {
+    const replace = (item: MemoryItem) => lookup.has(item) && Object.hasOwn(item.metadata ?? {}, 'dream.kind')
+    const direct = ranked.filter(item => !replace(item))
+    const seen = new Set(direct.map(item => refKey(item.reference)))
+    let remaining = (query.charBudget ?? Infinity) - direct.reduce((sum, item) => sum + costOf(item), 0)
+    const items: MemoryItem[] = [], more: MemoryItem[] = []
+    for (const hit of ranked) {
+      if (!replace(hit)) { items.push(hit); continue }
+      let filled = false
+      for (const source of await this.#sources(hit, query.taskKey, new Set(), cancel)) {
+        const key = refKey(source.reference)
+        if (seen.has(key)) continue
+        const cost = costOf(source)
+        if (filled || (cost > remaining && source.grade !== 'authoritative' && (items.length || direct.length))) {
+          more.push(source)
+          continue
+        }
+        items.push(source)
         seen.add(key)
-        spent += cost
-        items.push(item)
+        remaining -= cost
+        filled = true
       }
     }
-    return { ...page, items }
-  }
-
-  #page(recall: MemoryRecall, some: readonly MemoryItem[]): DreamPage {
-    const items = this.#related(some)
-    return { original: { ...recall, items }, items, additions: [] }
+    const additions: MemoryItem[] = []
+    let left = extraChars
+    for (const item of more) {
+      const key = refKey(item.reference)
+      if (seen.has(key) || costOf(item) > left) continue
+      additions.push(item)
+      seen.add(key)
+      left -= costOf(item)
+      if (additions.length === extraPlaces) break
+    }
+    const related = this.#related(items)
+    return { original: { ...recall, items: related }, items: related, additions }
   }
 
   /** What dreams say an entry has to do with others. Nothing where the reading has no links. */
@@ -254,9 +281,6 @@ export class DreamGraph {
     const opened = await this.index.expand(request.lens === 'wander' ? { ...request, lens: openLens } : request, cancel), { hops = 1, detail = 'headline', charBudget = Infinity, taskKey } = request
     let items: readonly MemoryItem[] = opened.items
     const [seed] = items
-    if (request.lens === 'lookup' && seed && Object.hasOwn(seed.metadata ?? {}, 'dream.kind')) {
-      return this.#originals({ ...opened, items: [seed] }, request, Infinity, cancel)
-    }
     if (hops > 0 && seed && Object.hasOwn(seed.metadata ?? {}, 'dream.kind')) items = [seed, ...await this.#follow([seed], new Set([refKey(seed.reference)]), detail, taskKey, cancel, { citations: true, budget: charBudget - costOf(seed) })]
     return { ...opened, items: this.#related(items) }
   }
@@ -284,18 +308,23 @@ export class DreamGraph {
   /** Search, and then step by step open what was found. Citations count as items of the walk. With `lens: 'wander'` it also follows two associations. */
   async* walk(query: MemoryQuery, options: EngineWalkOptions = {}, cancel?: Cancel): AsyncGenerator<DreamStep, void, undefined> {
     const { lens = query.lens, seedSelector: select, seedsPerStep = 3, hops = 1 } = options
-    let seeds: MemoryItem[] = []
+    let seeds: MemoryItem[] = [], initial: MemoryItem[] = []
     // the walk goes over what is told, so that whoever chooses its way sees the citations too
     const told: MemoryEngine = {
       name: this.index.name, supported: [], remember: () => { throw new UnsupportedError('A reading of a journal is only read.') },
-      recall: async (asked, stop) => (await this.recall(asked, {}, stop)).original, expand: (asked, stop) => this.#open({ ...asked, taskKey: query.taskKey }, stop),
+      recall: async (asked, stop) => {
+        const page = await this.recall(asked, {}, stop)
+        initial = page.additions
+        return page.original
+      },
+      expand: (asked, stop) => this.#open({ ...asked, taskKey: query.taskKey }, stop),
     }
     const walk = walkEngine(told, query, select ? { ...options, seedSelector: (step) => (seeds = [...select(step)]) } : options, cancel)
     try {
       const first = await walk.next()
       if (first.done) return
-      let step = first.value, additions: MemoryItem[] = [], frontier: MemoryItem[] = [], added = 0, isRunning = true
-      const seen = new Set(step.items.map((item) => refKey(item.reference)))
+      let step = first.value, additions = initial, frontier: MemoryItem[] = [], added = initial.length, isRunning = true
+      const seen = new Set([...step.items, ...initial].map((item) => refKey(item.reference)))
       for (;;) {
         const items = this.#related(step.items)
         yield { original: { ...step, items }, items, additions: [...additions] }

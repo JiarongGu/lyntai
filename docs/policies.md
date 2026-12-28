@@ -26,7 +26,7 @@ assert.ok(page.candidates.length >= 2)
 | `aging` | `burstDampened()`. Also `contentSize`, `elapsed`, `perWrite` and `summedAges` for composition. At most one part may accumulate age. |
 | `forgetting` | `dsr()`. Use `modulated` for a modified curve. |
 | `salience` | `structuralSalience()`. Also `neutralSalience` and `maximalSalience`. |
-| `retention` | Empty in a bare graph. `defaultParts()` and `defaultMemory` include `salienceRetention()`. `multipliedRetention` combines contributions. |
+| `retention` | Empty in a bare graph. `defaultParts()` and `defaultMemory` include `salienceRetention()`. In `defaultMemory`, `retention: undefined` keeps this default and `retention: []` disables it. `multipliedRetention` combines contributions. |
 | `ranking` | `rankFusion()`. Also `multiplicative` and `compositeRanking`. Register named choices under `rankings`. |
 | `lenses` | `lookupLens` and `wanderLens`. Add or override by name. |
 | `annotate`, `verify` | Off. Supply `askAnnotation`, `askVerification`, `scoringVerification` or your own policy. |
@@ -44,11 +44,13 @@ Custom policies can implement the exported contracts. Supply `ageComposition`, `
 
 An `Embedder` has a `model` name and an asynchronous `embed(texts, role, cancel)` function. Return one array of numbers per text. The role is `'document'` or `'query'`. Supply both `embedder` and `vectors` for graph indexing. Add `semanticSeeds()` to use the vectors at recall. Keep model spaces separate. `reindex` uses batches of 32 by default.
 
-For several providers, pass the same ordered array as `embedder` to the graph and to `semanticSeeds`. Set `GraphOptions.vectorProviderId` to a provider's `id` (defaults to its `model`). Matching ignores case. Only that provider handles writes, queries and reindexing. An unknown ID fails at construction. `inspectWiring` reports a selected provider without a vector store. An absent or blank ID tries providers in order on failure, which can mix incompatible vectors if the models differ.
+For several providers, pass the same ordered array as `embedder` to the graph, `semanticStore` and `semanticSeeds`. Set `GraphOptions.vectorProviderId` to a provider's `id` (defaults to its `model`). Matching ignores case. Only that provider handles writes, queries and reindexing. An unknown ID fails at construction. `inspectWiring` reports a selected provider without a vector store. An absent or blank ID tries providers in order on failure, which can mix incompatible vectors if the models differ.
+
+Routing tries the next available provider after a failure and warns about the change. A refusal or unsupported request stops the search. With several providers the default cooldown is 30 seconds after three consecutive failures, or after one authentication or rate-limit failure. Pass `routing: { threshold, cooldown }` on the graph parts, semantic store, seed channel or scorer to adjust the count and duration in milliseconds. Zero cooldown disables the wait. Instances using the same provider array share the failure history. A callback can throw an error with a `verdict` such as `'Refused'` or `'RateLimited'`. An unavailable semantic channel provider at query time produces a warning and no candidates. `reindex` reports failed model batches. Invalid vector components rejected by a store cause the operation to throw.
 
 Set `available` to false on an embedder to skip calls during an outage. A getter can report availability as it changes. When a graph expects a vector and all selected providers are unavailable, `skipAnnotationWithoutVector` still applies.
 
-Omit `seeds` to get the default channels. A bare graph also accepts an empty list for this. When building a graph through `defaultMemory`, an explicit empty selection throws.
+Custom seed sources can omit `matched` on matches. By-ID reads carry an explicit `matched: undefined`. Set it to `true` when using those entries as matches. Set `matched: false` on extra entries that should receive no rank. Omit `seeds` to get the default channels. A bare graph also accepts an empty list for this. When building a graph through `defaultMemory`, an explicit empty selection throws.
 
 A `PolicyAsk` callback receives a prompt and optional cancellation. Annotation and verification send `system`, `user`, `consumer: 'memory'`, `reasoning: 'suppress'` and the optional `model` set on the policy. A plain `Ask` returns a promise for text. A `PolicyAsk` may also return a promise for `{ failure, text? }`. A failed reply gives no opinion even if its text parses. Verification logs `Failed`, `Timeout` and `RateLimited` at info level and warns for other failure codes.
 

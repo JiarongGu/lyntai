@@ -79,11 +79,11 @@ test('it asks for subjects in the language of the fact', async () => {
   assert.match(prompts[0]!.system, /SAME LANGUAGE[^]*Never translate/)
 })
 
-test('a failure is told of as a warning, and a reply without an answer only as a detail', async () => {
+test('a failed request and an empty reply are both diagnostic details', async () => {
   const { log, notices } = heard()
   await askAnnotation({ ask: () => Promise.reject(new Error('down')), log })(request)
   for (const reply of ['', 'nothing here']) await askAnnotation({ ask: saying(reply), log })(request)
-  assert.deepEqual(notices.map(({ level }) => level), ['warning', 'info', 'info'])
+  assert.deepEqual(notices.map(({ level }) => level), ['info', 'info', 'info'])
 })
 
 test('a misspelled option is refused', () => assert.throws(() => askAnnotation({ ask: saying(''), max: 3 } as AskAnnotationOptions), ArgumentError))

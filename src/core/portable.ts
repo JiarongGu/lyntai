@@ -1,3 +1,5 @@
+import { isBlank } from './text/search-terms.ts'
+import { instantOf } from './time.ts'
 // A memory as text, one JSON object per line. Lyntai for .NET reads and writes the same lines, so they are written here as its
 // JSON writer does, byte for byte.
 
@@ -65,6 +67,9 @@ async function* linesIn(source: string | Iterable<string> | AsyncIterable<string
   for await (const piece of typeof source === 'string' ? [source] : source) yield* piece.replace(/(?:\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/)
 }
 
+// JSON integers retain their lexical form in the .NET reader. Reject 1.0 and 1E0 in integer fields.
+const fractional = new WeakMap<object, Set<string>>()
+
 /** Every line that isn't blank. Throws at the first that isn't one of ours. */
 export async function readPortable(source: string | Iterable<string> | AsyncIterable<string>, cancel?: Cancel): Promise<PortableLine[]> {
   const lines: PortableLine[] = []
@@ -72,12 +77,19 @@ export async function readPortable(source: string | Iterable<string> | AsyncIter
   for await (const text of linesIn(source)) {
     cancel?.signal?.throwIfAborted()
     number++
-    if (!text.trim()) continue
+    if (isBlank(text)) continue
     let body: unknown
-    try { body = JSON.parse(text, reviveBits) } catch (error) { throw refuseLine(number, 'is not JSON', error) }
+    try { body = JSON.parse(text, function (key, value, context?: { source?: string }) {
+      if (typeof value === 'number' && context?.source && /[.eE]/.test(context.source)) {
+        const keys = fractional.get(this) ?? new Set<string>()
+        keys.add(key)
+        fractional.set(this, keys)
+      }
+      return reviveBits(key, value, context)
+    }) } catch (error) { throw refuseLine(number, 'is not JSON', error) }
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw refuseLine(number, 'is not a JSON object')
     const fields = body as Record<string, unknown>, version = field(fields, 'v'), record = stringIn(fields, 'record'), isGraph = record === portableRecord.graph
-    if (!Number.isInteger(version)) throw refuseLine(number, 'carries no format version ("v")')
+    if (!Number.isInteger(version) || fractional.get(fields)?.has('v')) throw refuseLine(number, 'carries no format version ("v")')
     if (version !== portableVersion.plain && !(isGraph && (version === portableVersion.temporal || version === portableVersion.occurrence))) {
       throw refuseLine(number, `was written in format version ${version}; this reader understands ${isGraph ? `versions ${portableVersion.plain} to ${portableVersion.occurrence}` : `version ${portableVersion.plain}${record === undefined ? '' : ` for a '${record}' record`}`}`)
     }
@@ -129,7 +141,7 @@ export function numberIn({ number, body }: PortableLine, name: string, nonNegati
 
 export function wholeIn({ number, body }: PortableLine, name: string, nonNegative = false): number {
   const value = field(body, name)
-  if (typeof value !== 'number' || !Number.isInteger(value) || (nonNegative && value < 0)) throw refuseLine(number, `carries no whole${nonNegative ? ' non-negative' : ''} "${name}"`)
+  if (typeof value !== 'number' || !Number.isInteger(value) || fractional.get(body)?.has(name) || (nonNegative && value < 0)) throw refuseLine(number, `carries no whole${nonNegative ? ' non-negative' : ''} "${name}"`)
   return value
 }
 
@@ -141,15 +153,8 @@ function required({ number, body }: PortableLine, name: string, orEmpty = false)
 
 /** A time as JSON has it in .NET: a date, with or without a time of day and an offset. Without one it is local. */
 function timeIn(value: unknown): Date | undefined {
-  const parts = typeof value === 'string' ? /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,16}))?)?(Z|[+-]\d\d(?::?\d\d)?)?)?$/.exec(value) : undefined
-  if (!parts) return undefined
-  const [year, month, day, hour = 0, minute = 0, second = 0] = parts.slice(1, 7).map((part) => (part === undefined ? undefined : Number(part))) as [number, number, number, number?, number?, number?]
-  const milliseconds = Number((parts[7] ?? '').slice(0, 3).padEnd(3, '0')), zone = parts[8]
-  if (month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(2000, month, 0)).getUTCDate() || (month === 2 && day === 29 && new Date(Date.UTC(year, 1, 29)).getUTCMonth() !== 1) || hour > 23 || minute > 59 || second > 59) return undefined
-  if (zone === undefined) return new Date(year, month - 1, day, hour, minute, second, milliseconds)
-  const [offsetHours, offsetMinutes] = zone === 'Z' ? [0, 0] : [Number(zone.slice(1, 3)), Number(zone.slice(3).replace(':', ''))], offset = (offsetHours * 60 + offsetMinutes) * (zone[0] === '-' ? -1 : 1)
-  if (offsetMinutes > 59 || Math.abs(offset) > 14 * 60) return undefined
-  return new Date(Date.UTC(year, month - 1, day, hour, minute, second, milliseconds) - offset * 60_000)
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,16})?)?(?:Z|[+-]\d\d(?::\d\d)?)?)?$/.test(value)) return undefined
+  return instantOf(value, true)
 }
 
 function optionalTime({ number, body }: PortableLine, name: string): Date | undefined {

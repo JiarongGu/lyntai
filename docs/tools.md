@@ -1,6 +1,8 @@
 # Offer memory tools
 
-Call `engineTools(engine, options)` for reading and `engineWriteTools(engine, options)` for writing. Each returns an array of tools with `name`, `description`, `parameters` and an asynchronous `run(arguments)` returning a string. Register only the tools your application intends to offer.
+Call `engineTools(engine, options)` for reading and `engineWriteTools(engine, options)` for writing. Each returns an array of tools with `name`, `description`, `parameters` and an asynchronous `run(arguments, { signal })` returning a string. The second argument is optional. Cancellation propagates to the underlying call. Register only the tools your application intends to offer.
+
+Use ISO 8601 for tool dates. The write and open-matter tools also accept forms such as `2026/01/01`, `January 2, 2026` and `2026年1月1日`. A missing offset means UTC. In JSON text an exponent or fraction in `limit` or `hops` leaves the field unset. A nonnumeric value throws `TypeError`. An embedding service failure during a semantic write returns a JSON `error` to the model. A composite may already have written to another member.
 
 ```js
 import assert from 'node:assert/strict'

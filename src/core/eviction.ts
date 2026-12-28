@@ -71,3 +71,23 @@ export async function applyEviction(
   const ids = evicted(rules, await fetchScoped(cancel), now, writtenId)
   if (ids.length > 0) await deleteByIds(ids, cancel)
 }
+
+/** Explicit opt-in to the four LYNTAI_MEMORY_* settings. Invalid values leave the given policy alone. */
+export function evictionFromEnv(env: Readonly<Record<string, string | undefined>> = process.env, base: Eviction = {}): Eviction {
+  evictionOf(base)
+  const result = { ...base }
+  for (const [name, key] of [['MAX_ENTRIES', 'maxEntriesPerScope'], ['MAX_CHARS', 'maxCharsPerScope']] as const) {
+    const text = env['LYNTAI_MEMORY_' + name]?.trim()
+    if (text && /^[+-]?\d+$/.test(text) && Number(text) >= -2147483648 && Number(text) <= 2147483647) {
+      result[key] = Number(text) > 0 ? Number(text) : Infinity
+    }
+  }
+  const mode = env.LYNTAI_MEMORY_EVICTION?.trim().toLowerCase()
+  if (mode === 'fifo' || mode === '0') result.mode = 'oldest'
+  if (mode === 'lru' || mode === '1') result.mode = 'least-used'
+  const ttl = env.LYNTAI_MEMORY_TTL_SECONDS?.trim()
+  if (ttl && /^[+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(ttl) && Number(ttl) > 0 && Number(ttl) < 922337203685.4775) {
+    result.defaultTtl = Number(ttl) * 1000
+  }
+  return result
+}

@@ -62,7 +62,7 @@ Set `check` to `false` to skip review of proposals, `'soft'` to reject contradic
 
 Override a preset with `windowSize`, `maxTokens`, `maxPromptBytes`, `maxCalls`, `instructions`, `recipe` or `check`. The byte cap includes instructions and schema. Oversized originals are deferred intact. See [measurements](measurements.md) for costs.
 
-Supply named functions under `clients` and choose `client` per generation. Each function receives the prompt and optional cancellation and returns a promise for text or an object with `text`, `failure`, `model`, `provider` and `usage`. Inspect `plan.after.calls`, `deferred` and `skippedSources` for failures and remaining work.
+Supply named functions under `clients` and choose `client` per generation. A missing client records a failed call and leaves the window unread. Each function receives the prompt with `consumer: 'memory'` and optional cancellation and returns a promise for text or an object with `text`, `failure`, `model`, `provider` and `usage`. Pass `{ signal }` as the final argument of journal operations such as `apply(plan, { signal })` and `undo(book, generation, revision, { signal })`. Inspect `plan.after.calls`, `deferred` and `skippedSources` for failures and remaining work.
 
 ## Inspect, apply and revisit
 
@@ -75,4 +75,8 @@ Supply named functions under `clients` and choose `client` per generation. Each 
 
 `build(reading)` constructs a separate graph. Choose `'originals'`, `'refinements'` for additional texts, `'links'` for associations, or `'both'` for both additions. The default is `'both'`. Building costs a pass over the snapshot and its links.
 
-Use the returned graph's `recall`, `expand` and `walk`. With `lens: 'lookup'` a matching dream contributes its available original words in its place. If none remain the dream itself can be returned. `original` includes diagnostics for the delivered page. Call `graph.index.recall(query)` to inspect the raw ranking. To mix another lens into a page, pass `{ blend: { lens, count, lead } }` as the second argument of `graph.recall`. The second lens gets up to `count` places, at the end by default or at the beginning with `lead: true`. This costs another recall. `additions` can hold up to two associated entries. `associationsOf` lists the associations of one reference.
+Use the returned graph's `recall`, `expand` and `walk`. For `lens: 'lookup'`, each matching dream gives one place to an available original. Direct hits keep their places. The main page respects the query limit and character budget, including the engine's first-item and authoritative exceptions. Extra originals go in `additions`, with a separate allowance of two entries and 1,600 characters per page. Entries already shown are skipped. A dream with no surviving originals can speak for itself, including a folded parent alongside a new note.
+
+Opening a dream by reference shows the dream first, followed by its citations within the opening budget. With `hops: 0` only the dream is shown. `original` includes diagnostics for the delivered page. Call `graph.index.recall(query)` to inspect the raw ranking.
+
+To mix another lens into a page, pass `{ blend: { lens, count, lead } }` as the second argument of `graph.recall`. The second lens gets up to `count` places, at the end by default or at the beginning with `lead: true`. This costs another recall. `additions` can hold up to two associated entries. `associationsOf` lists the associations of one reference.

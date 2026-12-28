@@ -44,6 +44,7 @@ test('what is out of the ordinary lasts longer in it, unless its parts say other
     return forgetting.retrievability({ ...state, signals: { salience: 2 } }) > forgetting.retrievability({ ...state, signals: {} })
   }
   assert.equal(lasting(), true)
+  assert.equal(lasting({ retention: undefined }), true)
   assert.equal(lasting({ retention: [] }), false)
 })
 

@@ -1,9 +1,11 @@
+import { propagateStop } from '../models.ts'
+import type { RoutingOptions } from '../providers.ts'
 // The channels a recall starts from. One that fails is told of and finds nothing, so the others still answer.
 
 import { selectEmbedder } from '../embedding.ts'
 import { ArgumentError } from '../errors.ts'
 import { vectorCollection, vectorPrefix } from '../keys.ts'
-import { isStopped, warn } from '../models.ts'
+import { warn } from '../models.ts'
 import type { Cancel, Embedder, Log } from '../models.ts'
 import { onlyKnown, requireCount } from '../options.ts'
 import type { GraphNode } from '../store.ts'
@@ -66,7 +68,7 @@ export function subjectSeeds(options: SubjectSeedOptions = {}): SeedSource {
         }
         return found
       } catch (error) {
-        if (isStopped(cancel)) throw error
+        propagateStop(error, cancel)
         log({ level: 'warning', message: `subject seeding failed for ${engine}; returning no subject candidates`, error })
         return []
       }
@@ -78,6 +80,7 @@ export function subjectSeeds(options: SubjectSeedOptions = {}): SeedSource {
 
 export interface SemanticSeedOptions {
   embedder: Embedder | readonly Embedder[]
+  routing?: RoutingOptions
   /** The same ones the engine writes to. */
   vectors: VectorStore
   /** Nearest entries to search for in each scope, and the most to return. Defaults to 20. */
@@ -93,9 +96,9 @@ export interface SemanticSeedOptions {
 
 /** The channel by meaning. A query without a scope searches all scopes of the task, where `vectors` has `listCollections`. */
 export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
-  onlyKnown('semanticSeeds', options, ['embedder', 'vectors', 'k', 'hubCorrection', 'log'] satisfies (keyof SemanticSeedOptions)[])
+  onlyKnown('semanticSeeds', options, ['embedder', 'vectors', 'k', 'hubCorrection', 'log', 'routing'] satisfies (keyof SemanticSeedOptions)[])
   const { embedder, vectors, k = 20, hubCorrection, log = warn } = options
-  if (!vectors || !selectEmbedder(embedder)) throw new ArgumentError('semanticSeeds requires both an embedder and vectors.')
+  if (!vectors || !selectEmbedder(embedder, undefined, log, options.routing)) throw new ArgumentError('semanticSeeds requires both an embedder and vectors.')
   requireCount(k, 1, 'semanticSeeds', 'k', 'to search for nothing, leave the channel out.')
   if (hubCorrection !== undefined) {
     requireCount(hubCorrection, 1, 'semanticSeeds', 'hubCorrection', 'no neighbors measure nothing. Leave it out for no correction.')
@@ -138,8 +141,8 @@ export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
       const found: GraphNode[] = []
       let near: VectorMatch[]
       try {
-        const selected = selectEmbedder(embedder, request.vectorProviderId)
-        if (!selected || selected.available === false) return []
+        const selected = selectEmbedder(embedder, request.vectorProviderId, log, options.routing)
+        if (!selected || selected.available === false) throw new Error('No embedding provider is available.')
         near = await search(await embedQuery(selected, query!, cancel), request, cancel)
         // with a correction all of them compete, since one that comes first by similarity may end up below the limit
         const most = hubCorrection === undefined ? Math.min(k, limit) : k, seen = new Set<number>()
@@ -154,7 +157,7 @@ export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
           if (node && node.taskKey === taskKey && (scope === undefined || node.scope === scope)) found.push({ ...node, relevance: share(score), matched: true })
         }
       } catch (error) {
-        if (isStopped(cancel)) throw error
+        propagateStop(error, cancel)
         log({ level: 'warning', message: `semantic seeding failed for ${engine}; returning no semantic candidates`, error })
         return []
       }
@@ -162,7 +165,7 @@ export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
       try {
         return await corrected(found, near, hubCorrection, request, cancel)
       } catch (error) {
-        if (isStopped(cancel)) throw error
+        propagateStop(error, cancel)
         log({ level: 'warning', message: `hub correction failed for ${engine}; ranking its semantic candidates by similarity`, error })
         return found.slice(0, Math.min(k, limit))
       }
@@ -217,7 +220,7 @@ export function identifierSeeds(options: IdentifierSeedOptions = {}): SeedSource
         try {
           hits = await store.seed(engine, taskKey, scope, id, bounded(Math.max(limit, probe)), cancel)
         } catch (error) {
-          if (isStopped(cancel)) throw error
+          propagateStop(error, cancel)
           log({ level: 'warning', message: `identifier seed failed for ${engine}/${taskKey}; this channel contributes nothing`, error })
           continue
         }

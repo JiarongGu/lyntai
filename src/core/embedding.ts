@@ -1,32 +1,42 @@
-import { ArgumentError } from './errors.ts'
+import { propagateStop } from './models.ts'
+import { isBlank } from './text/search-terms.ts'
+import { routeOver, verdictOf, type RoutingOptions } from './providers.ts'
+import { ArgumentError, UnsupportedError } from './errors.ts'
+import type { Log } from './models.ts'
 import type { Embedder } from './models.ts'
 
 const nameOf = (provider: Embedder) => provider.id ?? provider.model
 
 /** Resolve a graph's choice before writing. A shared seed source makes that choice per request. */
-export function selectEmbedder(given: Embedder | readonly Embedder[] | undefined, id?: string): Embedder | undefined {
-  const providers: readonly Embedder[] = given === undefined ? [] : Array.isArray(given) ? given : [given]
-  if (id?.trim()) {
+export function selectEmbedder(given: Embedder | readonly Embedder[] | undefined, id?: string, log?: Log, routing?: RoutingOptions): Embedder | undefined {
+  let providers: readonly Embedder[] = given === undefined ? [] : Array.isArray(given) ? given : [given]
+  if (id && !isBlank(id)) {
     const selected = providers.find(p => nameOf(p).toLowerCase() === id.toLowerCase())
     if (!selected) throw new ArgumentError(`Unknown vectorProviderId '${id}'. Available providers include ${providers.map(nameOf).join(', ') || '(none)'}.`)
     if (typeof selected.embed !== 'function') throw new ArgumentError(`vectorProviderId '${id}' cannot embed text into vectors.`)
-    return selected
+    providers = [selected]
   }
   const capable = providers.filter(p => typeof p.embed === 'function')
-  if (capable.length < 2) return capable[0]
+  if (capable.length === 0) return undefined
+  const route = routeOver<Embedder>(given!, routing)
   return {
     model: capable[0]!.model,
     get available() { return capable.some(provider => provider.available !== false) },
     async embed(texts, role, cancel) {
-      let failure: unknown
-      for (const provider of capable) {
-        cancel?.signal?.throwIfAborted()
-        if (provider.available === false) continue
-        try { return await provider.embed(texts, role, cancel) }
-        catch (error) { failure = error }
+      let current: Embedder | undefined
+      try {
+        return await route(capable.filter(p => p.available !== false), async provider => {
+          current = provider
+          const vectors = await provider.embed(texts, role, cancel)
+          if (vectors.length !== texts.length) throw new Error(`the embedder returned ${vectors.length} vectors for ${texts.length} texts`)
+          return vectors
+        }, nameOf, cancel, log)
+      } catch (error) {
+        propagateStop(error, cancel)
+        const detail = error instanceof Error ? error.message : String(error)
+        const prefix = current ? nameOf(current) + ': ' : ''
+        throw new UnsupportedError(`Every embedding backend failed (${verdictOf(error)}). ${prefix}${detail}`, { cause: error })
       }
-      cancel?.signal?.throwIfAborted()
-      throw failure ?? new Error('No embedding provider is available.')
     },
   }
 }

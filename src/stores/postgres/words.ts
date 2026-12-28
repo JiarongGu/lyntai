@@ -1,3 +1,4 @@
+import { expiry } from '../../core/time.ts'
 import { evicted, evictionOf } from '../../core/eviction.ts'
 import { capEvictSql } from '../cap.ts'
 import { scrub, scrubQuery } from '../../core/keys.ts'
@@ -15,10 +16,7 @@ const liveInTask = 'lyntai_memory_entry e WHERE e.task_key = @taskKey AND (@scop
 const latest = 'e.created_at DESC, e.id DESC LIMIT @limit'
 const entryOf = (row: Row): LogEntry => ({ id: Number(row.id), taskKey: row.task_key as string, scope: row.scope as string, content: row.content as string, createdAt: timeOf(row.created_at) })
 
-/** What a recall without a limit returns at most. */
-const recallLimit = 20
-
-export function postgresWords(db: Database, eviction: Eviction | undefined, now: () => Date, log: Log): PostgresWords {
+export function postgresWords(db: Database, eviction: Eviction | undefined, now: () => Date, log: Log, recallLimit = 20): PostgresWords {
   const rules = evictionOf(eviction)
 
   async function evict(taskKey: string, scope: string, writtenId: number, at: Date): Promise<void> {
@@ -61,7 +59,7 @@ export function postgresWords(db: Database, eviction: Eviction | undefined, now:
       const [row] = await db.all(`INSERT INTO lyntai_memory_entry (task_key, scope, content, created_at, last_accessed_at, expires_at)
         VALUES (@taskKey, @scope, @content, @now, @now, @expiresAt)
         ON CONFLICT (task_key, scope, md5(content)) DO UPDATE SET created_at = @now, last_accessed_at = @now, expires_at = @expiresAt
-        RETURNING id`, { taskKey, scope, content, now: at, expiresAt: ttl === undefined ? undefined : new Date(at.getTime() + ttl) })
+        RETURNING id`, { taskKey, scope, content, now: at, expiresAt: expiry(at, ttl) })
       await evict(taskKey, scope, Number(row!.id), at)
     },
 

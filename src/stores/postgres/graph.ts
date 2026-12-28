@@ -416,7 +416,7 @@ const marksBehind = (head: Totals, { age, ages }: { age: number; ages: AgeSample
 
 function nodeOf(row: Row, { encodedAt }: Totals): GraphNode {
   const linkedAt = timeOrNone(row.strengthened_at)
-  return present<GraphNode>({
+  const node = present<GraphNode>({
     id: Number(row.id), engine: row.engine as string, taskKey: row.task_key as string, scope: row.scope as string, headline: row.headline as string, content: row.content as string,
     grade: Number(row.grade) === authoritative ? 'authoritative' : 'associative', createdAt: timeOf(row.created_at), recallCount: Number(row.recall_count), stability: Number(row.stability), difficulty: Number(row.difficulty),
     age: Number(row.age), ages: { ordinal: Number(row.ordinal_age), volume: Number(row.volume_age), elapsedDays: daysBetween(timeOf(row.encoding_at), encodedAt) }, relevance: 0,
@@ -426,6 +426,8 @@ function nodeOf(row: Row, { encodedAt }: Totals): GraphNode {
     validFrom: timeOrNone(row.valid_from), validTo: timeOrNone(row.valid_to), supersededBy: numberOrNone(row.superseded_by), supersededAt: timeOrNone(row.superseded_at), endedReason: textOrNone(row.ended_reason),
     recheck: textOrNone(row.recheck), confirmedAt: timeOrNone(row.confirmed_at), occurrence: textOrNone(row.occurrence), revision: Number(row.revision),
   })
+  node.matched = undefined
+  return node
 }
 
 const linkOf = (row: Row, { encodedAt }: Totals): StoredLink => present<StoredLink>({

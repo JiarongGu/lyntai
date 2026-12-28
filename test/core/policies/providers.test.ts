@@ -88,3 +88,12 @@ test('a connection failure or malformed response does not warn on every recall',
   }
   assert.deepEqual(notices.slice(2).map(n => n.level), ['warning', 'warning'])
 })
+
+test('generic status digits and proxy wording stay informational unless the provider gives a verdict', async () => {
+  for (const message of ['403 rows', '401 status code (no body)', 'content policy violation']) {
+    const levels: string[] = []
+    const verify = scoringVerification({ score: async () => { throw new Error(message) }, log: n => levels.push(n.level) })
+    assert.deepEqual(await verify(request), noOpinion)
+    assert.deepEqual(levels, ['info'])
+  }
+})

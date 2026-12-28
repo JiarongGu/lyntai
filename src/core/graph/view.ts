@@ -18,15 +18,15 @@ export function graphView(core: GraphCore, taskKey: string, permits?: Permits): 
   return {
     taskKey,
     engines: [core.name],
-    recall: async (query, cancel) => seen((await recall(core, { ...query, taskKey, explain: false }, { learns: false }, cancel)).recall),
+    recall: async (query, cancel) => seen((await recall(core.forCall(cancel), { ...query, taskKey, explain: false, spanChars: undefined }, { learns: false }, cancel)).recall),
     async expand(reference, how = {}, cancel) {
       if (permits && !await permits(reference)) return emptyView()
-      return seen((await expand(core, { ...how, reference, taskKey }, { learns: false }, cancel)).recall)
+      return seen((await expand(core.forCall(cancel), { ...how, reference, taskKey }, { learns: false }, cancel)).recall)
     },
     async revisionOf(reference, cancel) {
       if (permits && !await permits(reference)) return undefined
       cancel?.signal?.throwIfAborted()
-      const id = core.owns(reference) ? idIn(reference.id) : undefined, node = id === undefined ? undefined : await core.store.get(core.name, id)
+      const id = core.owns(reference) ? idIn(reference.id) : undefined, node = id === undefined ? undefined : await core.store.get(core.name, id, cancel)
       return node?.taskKey === taskKey ? revisionOf(node) : undefined
     },
   }

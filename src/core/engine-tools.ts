@@ -1,3 +1,4 @@
+import { instantOf } from './time.ts'
 // Tools by which a model reads an engine and writes to it. The application says whose memory it is, how an entry is graded and what is
 // noted of who wrote it, and a model never does.
 
@@ -55,7 +56,8 @@ type Given = Readonly<Record<string, unknown>>
 /** The arguments, as an object or as its JSON. `undefined` for anything else. */
 function givenIn(given: unknown): Given | undefined {
   let value = given
-  if (typeof given === 'string') try { value = JSON.parse(given) } catch { return undefined }
+  if (typeof given === 'string') try { value = JSON.parse(given, (key, value, context?: { source?: string }) =>
+    (key === 'limit' || key === 'hops') && typeof value === 'number' && /[.eE]/.test(context?.source ?? '') ? undefined : value) } catch { return undefined }
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Given : undefined
 }
 
@@ -69,24 +71,13 @@ const textIn = (given: Given, name: string): string | undefined => {
 function wholeIn(given: Given, name: string): number | undefined {
   const value = fieldIn(given, name)
   if (value === undefined) return undefined
-  if (typeof value !== 'number') throw new Mistake(`'${name}' is a whole number, and not ${JSON.stringify(value)}`)
+  if (typeof value !== 'number') throw new TypeError(`'${name}' is a whole number, and not ${JSON.stringify(value)}`)
   return Number.isInteger(value) && value >= -(2 ** 31) && value < 2 ** 31 ? value : undefined
 }
 
 const mostShown = 64
 /** Enough to know it again, and no half of a character. */
 const quoted = (text: string): string => (text.length <= mostShown ? text : `${text.slice(0, /[\ud800-\udbff]/.test(text[mostShown - 1]!) ? mostShown - 1 : mostShown)}...`)
-
-const instantPattern = /^\s*(\d{4})-(\d\d?)(?:-(\d\d?))?(?:(?:T|\s)\s*(\d\d):(\d\d)(?::(\d\d)(?:[.,](\d+))?)?)?\s*(?:Z|([+-])(\d\d?)(?::?(\d\d))?)?\s*$/i
-
-/** An ISO 8601 date, or a date and a time. In UTC where no offset is stated. */
-function instantOf(text: string): Date | undefined {
-  const [, year = '0000', month = '', day = '1', hour = '00', minute = '00', second = '00', fraction = '', sign = '+', offsetHours = '0', offsetMinutes = '0'] = instantPattern.exec(text) ?? []
-  const at = new Date(`${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}T${hour}:${minute}:${second}.${fraction.slice(0, 3).padEnd(3, '0')}Z`), offset = Number(offsetHours) * 60 + Number(offsetMinutes)
-  // February 30 would be a day in March
-  if (year === '0000' || Number.isNaN(at.getTime()) || at.getUTCDate() !== Number(day) || Number(offsetMinutes) > 59 || offset > 14 * 60) return undefined
-  return new Date(at.getTime() - (sign === '-' ? -offset : offset) * 60_000)
-}
 
 /** One that can't be read is refused. Taken for none, the model would think that it was noted. */
 function instantIn(given: Given, name: string): Date | undefined {
@@ -200,17 +191,21 @@ export function engineTools(engine: MemoryEngine, options: EngineToolsOptions): 
     name: `${prefix}_recall`,
     description: `Search remembered context in '${engine.name}'. Returns short headlines with a 'ref' for each — call ${prefix}_expand with a ref to read the full text and what it is linked to. Items marked Authoritative are exact facts and already carry their full content.`,
     parameters: { type: 'object', properties: { query: text('What to look for. Omit for the most recently used.'), ...where } },
-    run: (given) => answering(async () => recallText(await engine.recall({ ...queryIn(givenIn(given) ?? {}), lens: recallLens }), show)),
+    run: (given, cancel) => answering(async () => {
+      cancel?.signal?.throwIfAborted()
+      return recallText(await engine.recall({ ...queryIn(givenIn(given) ?? {}), lens: recallLens }, cancel), show)
+    }),
   }
   const expand: Tool = {
     name: `${prefix}_expand`,
     description: `Read the full text of one item in '${engine.name}' and the headlines of what it is linked to. Pass the 'ref' from a ${prefix}_recall result.`,
     parameters: { type: 'object', required: ['ref'], properties: { ref: text('The \'ref\' of an item from the matching recall tool.'), hops: integer('How far to walk from it. Defaults to 1.') } },
-    run: (given) => answering(async () => {
+    run: (given, cancel) => answering(async () => {
+      cancel?.signal?.throwIfAborted()
       const asked = givenIn(given) ?? {}, reference = refIn(textIn(asked, 'ref'))
       if (!reference) return errorText('pass the \'ref\' of an item returned by the matching recall tool')
       if (!engine.expand) return errorText('this memory cannot be expanded')
-      const found = await engine.expand({ reference, hops: wholeIn(asked, 'hops') ?? 1, taskKey: place().taskKey, lens: expandLens })
+      const found = await engine.expand({ reference, hops: wholeIn(asked, 'hops') ?? 1, taskKey: place().taskKey, lens: expandLens }, cancel)
       // whether it is another task's or isn't there is not for the model to know
       return found.items.length === 0 ? errorText('no such item in this task\'s memory; pass a \'ref\' returned by the matching recall tool') : recallText(found, show)
     }),
@@ -219,8 +214,9 @@ export function engineTools(engine: MemoryEngine, options: EngineToolsOptions): 
     name: `${prefix}_lookup`,
     description: `Look up facts in '${engine.name}' without changing what it remembers. Each item carries 'cosine', how close its meaning is to the query (1 is identical); an empty result or only low values means nothing close is known.`,
     parameters: { type: 'object', required: ['query'], properties: { query: text('What to look up.'), ...where } },
-    run: (given) => answering(async () => {
-      const found = await engine.recall({ ...queryIn(givenIn(given) ?? {}), lens: 'lookup', explain: true })
+    run: (given, cancel) => answering(async () => {
+      cancel?.signal?.throwIfAborted()
+      const found = await engine.recall({ ...queryIn(givenIn(given) ?? {}), lens: 'lookup', explain: true }, cancel)
       return recallText(found, show, cosinesOf(found))
     }),
   }
@@ -323,7 +319,8 @@ export function engineWriteTools(engine: MemoryEngine, options: EngineWriteTools
         scope: text('Only where the host allows a model to name one.'),
       },
     },
-    run: (given) => answering(async () => {
+    run: (given, cancel) => answering(async () => {
+      cancel?.signal?.throwIfAborted()
       const asked = givenIn(given)
       if (!asked) return errorText('pass a JSON object with the \'content\' to remember')
       const content = textIn(asked, 'content')
@@ -346,13 +343,13 @@ export function engineWriteTools(engine: MemoryEngine, options: EngineWriteTools
         keepStoredGrade: true, keepStoredMetadata: true,
       }
       return refusing(async () => {
-        if (supersedes.length === 0) return writtenText(write, (await engine.remember(write)).reference)
+        if (supersedes.length === 0) return writtenText(write, (await engine.remember(write, cancel)).reference, undefined, cancel)
         const reason = textIn(asked, 'reason'), evidence = textIn(asked, 'evidence')
         if (reason === undefined || isBlank(reason)) return errorText('\'reason\' is required with \'supersedes\': say why it replaces them')
         const targets = supersedes.flatMap(({ reference, revision }): ChangeTarget[] => (revision === undefined || isBlank(revision) ? [] : [{ reference, revision }]))
         if (targets.length < supersedes.length) return errorText('each \'supersedes\' entry needs its \'ref\' and the \'revision\' you read in the recall')
-        const change = await gate.supersede(engine, { write, targets, reason, evidence })
-        return writtenText(write, change.successor, change)
+        const change = await gate.supersede(engine, { write, targets, reason, evidence }, cancel)
+        return writtenText(write, change.successor, change, cancel)
       })
     }),
   }
@@ -366,7 +363,8 @@ export function engineWriteTools(engine: MemoryEngine, options: EngineWriteTools
         by: text('Optional ref of the item that replaced it.'), at: text('Optional ISO 8601 instant it stopped holding, not after now.'), evidence: text('What supports ending it.'),
       },
     },
-    run: (given) => answering(async () => {
+    run: (given, cancel) => answering(async () => {
+      cancel?.signal?.throwIfAborted()
       const asked = givenIn(given)
       if (!asked) return errorText('pass a JSON object with \'ref\', \'revision\' and \'reason\'')
       checkLengths(asked, 'reason', 'evidence')
@@ -376,7 +374,7 @@ export function engineWriteTools(engine: MemoryEngine, options: EngineWriteTools
       const at = instantIn(asked, 'at'), today = now()
       if (at && at > today) return errorText(`'at' is ${roundTrip(at)}, after now (${roundTrip(today)}): say when it stopped holding, which has happened. Leave 'at' out for now.`)
       return refusing(async () => {
-        const { status, message, revisions = [] } = await gate.end(engine, { taskKey: place().taskKey, entry, revision: textIn(asked, 'revision') ?? '', reason: textIn(asked, 'reason') ?? '', evidence: textIn(asked, 'evidence'), by, at })
+        const { status, message, revisions = [] } = await gate.end(engine, { taskKey: place().taskKey, entry, revision: textIn(asked, 'revision') ?? '', reason: textIn(asked, 'reason') ?? '', evidence: textIn(asked, 'evidence'), by, at }, cancel)
         return JSON.stringify({ status: titled(status), message, ...(revisions.length > 0 && { currentRevisions: Object.fromEntries(revisions.map(({ reference, revision }) => [refText(reference), revision])) }) })
       })
     }),
