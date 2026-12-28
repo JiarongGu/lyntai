@@ -194,7 +194,7 @@ function* linesOf(engine: string, { nodes, links, subjects }: GraphExport): Gene
   for (const link of links) {
     // what the .NET library knows nothing of comes last, and only where there is any
     yield portableLine(portableRecord.link, engine, fieldsOf({
-      from: whole(link.from), to: whole(link.to), kind: link.kind, weight: link.weight, ...agesOf(link), connects: link.connects ? undefined : false, note: link.note, seen: link.seen, derived: link.derived ? true : undefined,
+      from: whole(link.from), to: whole(link.to), kind: link.kind, weight: link.weight, ...agesOf(link), connects: link.connects ? undefined : false,
     }))
   }
 }
@@ -218,8 +218,7 @@ export function readGraphLines(lines: readonly PortableLine[], engine: string, s
     const refuse = (what: string) => refuseLine(line.number, what)
     if (line.record === portableRecord.link) {
       const ends = { from: wholeIn(line, 'from'), to: wholeIn(line, 'to'), kind: optionalString(line, 'kind') ?? '', weight: numberIn(line, 'weight', true) }
-      const note = optionalString(line, 'note'), seen = optionalString(line, 'seen')
-      links.push({ ...ends, ...agesIn(line), connects: optionalBool(line, 'connects', true), ...(note !== undefined && { note }), ...(seen !== undefined && { seen }), ...(optionalBool(line, 'derived', false) && { derived: true }) })
+      links.push({ ...ends, ...agesIn(line), connects: optionalBool(line, 'connects', true) })
       continue
     }
     if (line.record !== portableRecord.graph) throw refuse(`is a '${line.record}' record, and engine '${engine}' takes only '${portableRecord.graph}' and '${portableRecord.link}' records`)

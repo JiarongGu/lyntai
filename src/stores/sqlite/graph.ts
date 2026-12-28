@@ -13,7 +13,7 @@ import { difficultyOf, salienceOf, signalsFromJson, signalsToJson } from '../../
 import { endOf } from '../../core/records.ts'
 import { checkPreceding, validityOf } from '../../core/store.ts'
 import type {
-  AgeSample, GraphConfirm, GraphConfirmResult, GraphEdgeWrite, GraphEnd, GraphEndResult, GraphLink, GraphNode, GraphNodeWrite, GraphPredecessor, GraphPredecessorResult, GraphReceipt, GraphSupersedeResult, GraphTouch, Keyed,
+  AgeSample, GraphConfirm, GraphConfirmResult, StoredEdgeWrite, GraphEnd, GraphEndResult, StoredLink, GraphNode, GraphNodeWrite, GraphPredecessor, GraphPredecessorResult, GraphReceipt, GraphSupersedeResult, GraphTouch, Keyed,
   OperationKey, ReviewWrite, TypedLink,
 } from '../../core/store.ts'
 import { ftsQuery, isBlank } from '../../core/text/search-terms.ts'
@@ -129,7 +129,7 @@ interface LinkRow {
 const linkColumns = `e.from_id AS "from", e.to_id AS "to", e.kind, CAST(e.weight AS REAL) AS weight, CAST(@position - e.strengthened_position AS REAL) AS age, CAST(@ordinal - e.strengthened_ordinal AS REAL) AS ordinalAge,
   CAST(@chars - e.strengthened_chars AS REAL) AS volumeAge, e.strengthened_at AS strengthenedAt, e.connects, e.note, e.seen, e.derived`
 
-const linkOf = ({ ordinalAge, volumeAge, strengthenedAt, connects, note, seen, derived, ...row }: LinkRow, { encodedAt }: Totals): GraphLink => ({
+const linkOf = ({ ordinalAge, volumeAge, strengthenedAt, connects, note, seen, derived, ...row }: LinkRow, { encodedAt }: Totals): StoredLink => ({
   ...row, ages: { ordinal: ordinalAge, volume: volumeAge, elapsedDays: daysBetween(encodedAt, strengthenedAt) }, connects: connects !== 0, ...(note !== null && { note }), ...(seen !== null && { seen }), ...(derived === 1 && { derived: true }),
 })
 
@@ -332,14 +332,14 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
   }
 
   /** One position for all of them, since one event strengthened them. */
-  function linkWithin(edges: readonly GraphEdgeWrite[], totals: Totals): void {
+  function linkWithin(edges: readonly StoredEdgeWrite[], totals: Totals): void {
     for (const edge of edges) {
       if (edge.from === edge.to) continue
       strengthen(edge, totals)
       if (edge.symmetric) strengthen({ ...edge, from: edge.to, to: edge.from }, totals)
     }
   }
-  function strengthen({ from, to, kind = '', weight, connects = true, accumulate = true, note, seen, derived }: GraphEdgeWrite, totals: Totals, engine?: string): number {
+  function strengthen({ from, to, kind = '', weight, connects = true, accumulate = true, note, seen, derived }: StoredEdgeWrite, totals: Totals, engine?: string): number {
     return run(strengthenEdge(engine === undefined ? '' : ` AND ${ofEngine()}`), { ...totals, engine, from, to, kind, weight: finiteWeight(weight), connects, accumulate, note, seen, derived })
   }
 

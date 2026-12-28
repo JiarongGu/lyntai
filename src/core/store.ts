@@ -78,12 +78,6 @@ export interface GraphEdgeWrite {
   connects?: boolean | null
   /** Add to the weight of a stored link. Defaults to true. */
   accumulate?: boolean
-  /** What somebody says of the link. Leave out to keep what is stored. */
-  note?: string
-  /** State of the target as the link was written. Leave out to keep what is stored. */
-  seen?: string
-  /** True for a link that nobody stated. False makes it stated. Leave out to keep what is stored. */
-  derived?: boolean
 }
 
 export interface GraphNodeWrite {
@@ -129,7 +123,6 @@ export interface GraphNeighbour {
   weight: number
   age: number
   ages: AgeSample
-  note?: string
 }
 
 /** One use of an entry, for fitting a retention curve. */
@@ -268,9 +261,6 @@ export interface GraphLink extends TypedLink {
   age: number
   ages: AgeSample
   connects: boolean
-  note?: string
-  seen?: string
-  derived?: boolean
 }
 
 export interface GraphExport {
@@ -389,12 +379,23 @@ export type GraphCountsKept = { entries: number; authoritative: number; links: n
 
 type Needed = 'supersede' | 'end' | 'confirm' | 'due' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
 
+// Previous Node files may have additional link columns. Only maintenance code reads them.
+interface LegacyColumns { note?: string; seen?: string; derived?: boolean }
+export type StoredLink = GraphLink & LegacyColumns
+export type StoredNeighbour = GraphNeighbour & Pick<LegacyColumns, 'note'>
+export type StoredEdgeWrite = GraphEdgeWrite & LegacyColumns
+export type StoredExport = Omit<GraphExport, 'links'> & { links: StoredLink[] }
+
 /** Internal operations for store maintenance and reading previous file formats. */
 export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<GraphStore, Needed>> {
+  neighbours(engine: string, taskKey: string, request: NeighbourRequest): Awaitable<StoredNeighbour[]>
+  linkMany(engine: string, edges: readonly StoredEdgeWrite[]): Awaitable<void>
+  exportTask(engine: string, taskKey: string, scope: string | undefined): Awaitable<StoredExport>
+  importLinks(engine: string, links: readonly StoredLink[]): Awaitable<number>
   /** In the order they were first written. */
   list(engine: string, taskKey: string, which: Which): Awaitable<GraphNode[]>
   /** Links from or to these entries, in the order of their IDs. */
-  edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<GraphLink[]>
+  edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<StoredLink[]>
   /** Those whose place was taken by one of these. */
   replacedBy(engine: string, ids: readonly number[]): Awaitable<GraphNode[]>
   restate(engine: string, id: number, fields: Restated): Awaitable<void>

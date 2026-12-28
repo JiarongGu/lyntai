@@ -30,6 +30,7 @@ interface Fact {
 }
 
 const facts: Fact[] = []
+export const graphFacts: readonly Fact[] = facts
 const fact = (title: string, run: Fact['run']): void => void facts.push({ title, isTimed: false, run })
 /** On a clock that stands still until it is moved. The others run on the real one. */
 const timed = (title: string, run: Fact['run']): void => void facts.push({ title, isTimed: true, run })

@@ -8,7 +8,7 @@ import type { Grade } from '../../core/records.ts'
 import { relevanceAt } from '../../core/relevance.ts'
 import { difficultyOf, salienceOf, signalsFromJson, signalsToJson } from '../../core/signals.ts'
 import { checkPreceding } from '../../core/store.ts'
-import type { AgeSample, EntryStore, GraphConfirm, GraphConfirmResult, GraphEdgeWrite, GraphEnd, GraphEndResult, GraphLink, GraphNode, GraphNodeWrite, GraphTouch, Review, ReviewWrite } from '../../core/store.ts'
+import type { AgeSample, EntryStore, GraphConfirm, GraphConfirmResult, StoredEdgeWrite, GraphEnd, GraphEndResult, StoredLink, GraphNode, GraphNodeWrite, GraphTouch, Review, ReviewWrite } from '../../core/store.ts'
 import { extractTerms, hasShortSpacelessTerms, isBlank, likeClause } from '../../core/text/search-terms.ts'
 import { canonicalSubjects, isUsableSubject, normalizeSubject } from '../../core/text/subject.ts'
 import { isUnchanged } from '../../core/unchanged.ts'
@@ -95,7 +95,7 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
     }
   }
 
-  async function writeLinks(sql: Sql, edges: readonly GraphEdgeWrite[], totals: Totals): Promise<void> {
+  async function writeLinks(sql: Sql, edges: readonly StoredEdgeWrite[], totals: Totals): Promise<void> {
     const directed = edges.filter((edge) => edge.from !== edge.to)
       .flatMap(({ from, to, kind = '', ...edge }) => [{ ...edge, from, to, kind }, ...(edge.symmetric ? [{ ...edge, from: to, to: from, kind }] : [])])
       .sort((a, b) => a.from - b.from || a.to - b.to || compareOrdinal(a.kind, b.kind))
@@ -428,7 +428,7 @@ function nodeOf(row: Row, { encodedAt }: Totals): GraphNode {
   })
 }
 
-const linkOf = (row: Row, { encodedAt }: Totals): GraphLink => present<GraphLink>({
+const linkOf = (row: Row, { encodedAt }: Totals): StoredLink => present<StoredLink>({
   from: Number(row.from_id), to: Number(row.to_id), kind: row.kind as string, weight: Number(row.weight), age: Number(row.age),
   ages: { ordinal: Number(row.ordinal_age), volume: Number(row.volume_age), elapsedDays: daysBetween(timeOf(row.strengthened_at), encodedAt) },
   connects: Number(row.connects) !== 0, note: textOrNone(row.note), seen: textOrNone(row.seen), derived: Number(row.derived) === 1 ? true : undefined,

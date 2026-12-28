@@ -11,7 +11,7 @@ import type { Grade, Metadata, OperationOutcome, Signals } from '../core/records
 import { difficultyOf, salienceOf } from '../core/signals.ts'
 import { checkPreceding } from '../core/store.ts'
 import type {
-  AgeSample, EntryStore, GraphConfirm, GraphConfirmResult, GraphCountsKept, GraphEdgeWrite, GraphEnd, GraphEndResult, GraphExport, GraphLink, GraphNeighbour, GraphNode, GraphNodeImport, GraphNodeWrite, GraphPredecessor,
+  AgeSample, EntryStore, GraphConfirm, GraphConfirmResult, GraphCountsKept, StoredEdgeWrite, GraphEnd, GraphEndResult, StoredExport, StoredLink, StoredNeighbour, GraphNode, GraphNodeImport, GraphNodeWrite, GraphPredecessor,
   GraphPredecessorResult, GraphReceipt, GraphSupersedeResult, GraphSupersession, GraphTouch, Keyed, NeighbourRequest, OperationKey, PrecedingRequest, Restated, Review, ReviewWrite, TypedLink, Which,
 } from '../core/store.ts'
 import { isBlank, matchCount, substringTerms } from '../core/text/search-terms.ts'
@@ -266,11 +266,11 @@ export class GraphState {
     return change
   }
 
-  planLink(engine: string, edges: readonly GraphEdgeWrite[], change = newChange()): GraphChange {
+  planLink(engine: string, edges: readonly StoredEdgeWrite[], change = newChange()): GraphChange {
     // one position for all of them, since one event strengthened them
     const totals = this.totals(engine)
     const planned = new Map<string, Edge>()
-    const strengthen = (from: number, to: number, write: GraphEdgeWrite): void => {
+    const strengthen = (from: number, to: number, write: StoredEdgeWrite): void => {
       const { kind = '', weight = 1, connects = true, accumulate = true } = write
       const key = `${from} ${endKey(to, kind)}`
       const stored = planned.get(key) ?? this.edge({ from, to, kind })
@@ -383,7 +383,7 @@ export class GraphState {
     return { change, result: { value: record.id, replayed: false, receipt: this.#stamp(change, write.engine, key, record.id, record.revision, before ? 'refreshed' : 'created') } }
   }
 
-  planLinkKeyed(engine: string, edge: GraphEdgeWrite, key: OperationKey): { change: GraphChange; result: Keyed<boolean> } {
+  planLinkKeyed(engine: string, edge: StoredEdgeWrite, key: OperationKey): { change: GraphChange; result: Keyed<boolean> } {
     const held = this.#replay(engine, key)
     if (held) return { change: newChange(), result: { value: true, replayed: true, receipt: held } }
     // without a key a link goes by the IDs alone, and here an entry of another engine writes nothing
@@ -500,7 +500,7 @@ export class GraphState {
     return { change, results }
   }
 
-  planImportLinks(engine: string, links: readonly GraphLink[]): GraphChange {
+  planImportLinks(engine: string, links: readonly StoredLink[]): GraphChange {
     const head = this.totals(engine)
     const planned = new Map<string, Edge>()
     for (const link of links) {
@@ -722,7 +722,7 @@ export class GraphState {
       .map(({ row, count }) => Object.assign(this.#node(row), { relevance: !asked || count > 0 ? 1 : 0, matched: !asked || count > 0 }))
   }
 
-  neighbours(engine: string, taskKey: string, { ids, limitPerKind, includedKinds, excludedKinds, maxNeighbours = Infinity }: NeighbourRequest): GraphNeighbour[] {
+  neighbours(engine: string, taskKey: string, { ids, limitPerKind, includedKinds, excludedKinds, maxNeighbours = Infinity }: NeighbourRequest): StoredNeighbour[] {
     if (ids.length === 0 || !(limitPerKind > 0) || !(maxNeighbours > 0) || includedKinds?.length === 0) return []
     const from = new Set(ids)
     const isWanted = ({ to, kind }: Edge): boolean => {
@@ -786,7 +786,7 @@ export class GraphState {
     return this.reviewsOf(engine).map(ownReview)
   }
 
-  export(engine: string, taskKey: string, scope: string | undefined): GraphExport {
+  export(engine: string, taskKey: string, scope: string | undefined): StoredExport {
     const rows = this.#inScope(engine, taskKey, scope).sort((a, b) => a.record.id - b.record.id)
     return {
       nodes: rows.map((row) => this.#node(row)),
@@ -833,7 +833,7 @@ export class GraphState {
       .map((row) => this.#node(row))
   }
 
-  edges(engine: string, ids: readonly number[], kinds?: readonly string[]): GraphLink[] {
+  edges(engine: string, ids: readonly number[], kinds?: readonly string[]): StoredLink[] {
     const found = new Set([...new Set(ids)].flatMap((id) => [...this.edgesFrom(id), ...this.#in.get(id)?.values() ?? []]))
     return [...found].filter((edge) => this.#within(engine, edge.from) && this.#within(engine, edge.to) && (!kinds || kinds.includes(edge.kind))).sort(byEnds).map((edge) => this.#link(engine, edge))
   }
@@ -851,7 +851,7 @@ export class GraphState {
     return this.notesOf(engine).filter((note) => note.taskKey === taskKey && note.name.startsWith(prefix)).map(({ name, value }) => ({ name, value: value! })).sort((a, b) => compareOrdinal(a.name, b.name))
   }
 
-  #link(engine: string, { position, ordinal, chars, at, ...edge }: Edge): GraphLink {
+  #link(engine: string, { position, ordinal, chars, at, ...edge }: Edge): StoredLink {
     const head = this.totals(engine)
     return { ...edge, age: head.position - position, ages: { ordinal: head.ordinal - ordinal, volume: head.chars - chars, elapsedDays: (head.at - at) / day } }
   }

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { graphMemory } from '../../src/index.ts'
+import { graphMemory, sqliteStores as openStores } from '../../src/index.ts'
 import { sqliteStores } from '../../src/stores/sqlite/index.ts'
 import { folder } from '../help.ts'
 
@@ -65,4 +65,26 @@ for (const name of ['first','middle','main','named','replaced']) test(name + ' c
   assert.ok(readFileSync(file).equals(bytes))
   assert.deepEqual(entries(false),expected)
   assert.deepEqual(entries(true),expected)
+})
+
+test('the public graph reads old links with the standard graph fields and preserves the original file', t => {
+  const file = join(folder(t), 'old.db')
+  const bytes = gunzipSync(readFileSync(new URL('../files/1ef85b2.db.gz', import.meta.url)))
+  writeFileSync(file, bytes)
+  const stores = openStores(file, { readOnly: true })
+  try {
+    const graph = stores.graph
+    const links = graph.exportTask('memory', 'book', undefined).links
+    assert.ok(links.some(link => link.kind === 'comes-from' && link.from === 5))
+    for (const link of links) assert.deepEqual(Object.keys(link).sort(), ['age', 'ages', 'connects', 'from', 'kind', 'to', 'weight'])
+    for (const neighbour of graph.neighbours('memory', 'book', { ids: [5], limitPerKind: 10 })) {
+      assert.equal('note' in neighbour, false)
+    }
+    assert.equal('notes' in graph, false)
+    const legacy = { from: 5, to: 3, derived: true }
+    assert.throws(() => graph.linkMany('memory', [legacy]), /derived/)
+  } finally {
+    stores.close()
+  }
+  assert.ok(readFileSync(file).equals(bytes))
 })

@@ -83,9 +83,9 @@ test('a round trip keeps every field it wrote', async () => {
   assert.deepEqual(links, [linkOf(1, 2, 'about', 2, [1, 2, 3, 0.5])])
 })
 
-test('what somebody says of a link, and how its target stood, travel with it', async () => {
-  const link: GraphLink = { ...linkOf(1, 2, 'reminds-of', 1, [0, 0, 0, 0]), connects: false, note: 'both leaked', seen: '2|', derived: true }, text = textOf([], [link])
-  assert.ok(text.endsWith('"elapsedAge":0,"connects":false,"note":"both leaked","seen":"2|","derived":true}\n'))
+test('non-connecting links use the same fields as the original graph format', async () => {
+  const link: GraphLink = { ...linkOf(1, 2, 'reminds-of', 1, [0, 0, 0, 0]), connects: false }, text = textOf([], [link])
+  assert.ok(text.endsWith('"elapsedAge":0,"connects":false}\n'))
   assert.deepEqual(readGraphLines(await readPortable([text]), 'engine').links, [link])
 })
 
