@@ -124,7 +124,8 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
   return {
     upsert: async (write) => (await db.transaction((within) => upsertIn(within, write))).id,
 
-    async seed(engine, taskKey, scope, query, limit) {
+    async seed(engine, taskKey, scope, query, limit, cancel) {
+      cancel?.signal?.throwIfAborted()
       if (!(limit > 0)) return []
       const totals = await totalsOf(engine)
       const values = { engine, taskKey, scope, limit: countOf(limit), authoritative, ...totals }
@@ -270,7 +271,7 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
 
     supersedeWith: (successor, predecessors, reason, at, key) => supersedeWith(db, successor, predecessors, reason, at, key, (sql) => upsertIn(sql, successor)),
 
-    find: async (engine, taskKey, scope, content, occurrence, metadata) => (await nodesOf(statements.nodeByIdentity, { engine, taskKey, scope, hash: identityOf(present({ content, occurrence, metadata })) }))[0],
+    find: async (engine, taskKey, scope, content, occurrence) => (await nodesOf(statements.nodeByIdentity, { engine, taskKey, scope, hash: identityOf(present({ content, occurrence })) }))[0],
 
     async deleteIfUnchanged(engine, judged) {
       if (judged.length === 0) return []

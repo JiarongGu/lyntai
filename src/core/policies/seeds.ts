@@ -22,7 +22,7 @@ export const lexicalSeeds = (): SeedSource => ({
   kind: 'lexical',
   async seed({ store, engine, query: { taskKey, scope, query }, limit }, cancel) {
     cancel?.signal?.throwIfAborted()
-    return store.seed(engine, taskKey, scope, query, limit)
+    return store.seed(engine, taskKey, scope, query, limit, cancel)
   },
 })
 
@@ -211,7 +211,7 @@ export function identifierSeeds(options: IdentifierSeedOptions = {}): SeedSource
         cancel?.signal?.throwIfAborted()
         let hits: GraphNode[]
         try {
-          hits = await store.seed(engine, taskKey, scope, id, bounded(Math.max(limit, probe)))
+          hits = await store.seed(engine, taskKey, scope, id, bounded(Math.max(limit, probe)), cancel)
         } catch (error) {
           if (isStopped(cancel)) throw error
           log({ level: 'warning', message: `identifier seed failed for ${engine}/${taskKey}; this channel contributes nothing`, error })

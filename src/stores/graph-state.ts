@@ -950,7 +950,10 @@ export function entryStore({ graph, commit, transaction, close }: Keeper): Entry
       commit(change, write.engine, 'entries')
       return change.rows[0]!.after.record.id
     },
-    seed: (engine, taskKey, scope, query, limit) => graph().seed(engine, taskKey, scope, query, limit),
+    seed: (engine, taskKey, scope, query, limit, cancel) => {
+      cancel?.signal?.throwIfAborted()
+      return graph().seed(engine, taskKey, scope, query, limit)
+    },
     neighbours: (engine, taskKey, request) => graph().neighbours(engine, taskKey, request),
     get: (engine, id) => graph().get(engine, id),
     preceding(engine, taskKey, request) {
@@ -1021,7 +1024,7 @@ export function entryStore({ graph, commit, transaction, close }: Keeper): Entry
       commit(change, successor.engine, 'succession')
       return result
     },
-    find: (engine, taskKey, scope, content, occurrence, metadata) => graph().find(engine, taskKey, scope, content, occurrence, metadata),
+    find: (engine, taskKey, scope, content, occurrence) => graph().find(engine, taskKey, scope, content, occurrence),
     deleteIfUnchanged: (engine, judged) => remove(engine, graph().unchangedIds(engine, judged)),
     exportTask: (engine, taskKey, scope) => graph().export(engine, taskKey, scope),
     importNodes(engine, taskKey, nodes) {

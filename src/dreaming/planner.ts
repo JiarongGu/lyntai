@@ -52,7 +52,7 @@ export async function plan(ground: Ground, model: Model, options: PlanOptions | 
   }
 
   // without a model nothing is read, so what waits is left to a dream that has one
-  const deferred = new Set(options ? waiting(active?.deferred ?? [], ground, options) : ground.unread), bothEnds = options?.recipe.bothEnds === true && options.newestFirst !== true
+  const deferred = new Set(options ? waiting(active?.deferred ?? [], ground, options) : ground.unread), bothEnds = options?.recipe.bothEnds === true
   let oldestNext = (bothEnds || !options) && active?.oldestNext === true
   if (options) {
     const wording = wordings[options.instructions], words = askedOf(options), room = options.room.beside(words), { maxCalls, deleteOriginals } = options
@@ -130,10 +130,10 @@ function waiting(deferred: readonly string[], { fingerprints, sources, unread }:
   return all.filter((key) => key !== undefined)
 }
 
-function askedOf({ recipe, instructions, deleteOriginals, wants }: PlanOptions): Asked {
+function askedOf({ recipe, instructions, deleteOriginals }: PlanOptions): Asked {
   const { propose } = wordings[instructions]
   return {
-    instructions: [propose.instructions, deleteOriginals && folding, recipe.compactRows && compactRows, recipe.linkedRows && linkedRows, recipe.linkUse && !deleteOriginals && linkUse, wants !== undefined && !isBlank(wants) && `\n\nWhat this dream is for, and what to leave out:\n${trim(wants)}`].filter(Boolean).join(''),
+    instructions: [propose.instructions, deleteOriginals && folding, recipe.compactRows && compactRows, recipe.linkedRows && linkedRows, recipe.linkUse && !deleteOriginals && linkUse].filter(Boolean).join(''),
     schema: recipe.linkUse ? withUse(propose.schema) : propose.schema,
   }
 }

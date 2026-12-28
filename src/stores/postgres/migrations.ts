@@ -350,7 +350,7 @@ const curated: Migration[] = [
   },
 ]
 
-/** What `openMemory` keeps beyond the .NET library, which leaves these alone: it names the columns it writes. */
+/** Additional columns used by the adapter. The .NET writer uses explicit column lists. */
 const entries: Migration = {
   version: 202612280817,
   name: 'EntryStore',

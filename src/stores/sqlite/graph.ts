@@ -490,7 +490,10 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     }),
 
     // ——— reading ———
-    seed: (engine, taskKey, scope, query, limit) => (limit > 0 ? reading(() => seed(engine, taskKey, scope, query, limit)) : []),
+    seed: (engine, taskKey, scope, query, limit, cancel) => {
+      cancel?.signal?.throwIfAborted()
+      return limit > 0 ? reading(() => seed(engine, taskKey, scope, query, limit)) : []
+    },
     seedWithCues: (engine, cues, taskKey, scope, query, limit) => (limit > 0 ? reading(() => seed(engine, taskKey, scope, query, limit, cues)) : []),
     neighbours(engine, taskKey, { ids, limitPerKind, includedKinds, excludedKinds, maxNeighbours = Infinity }) {
       if (ids.length === 0 || !(limitPerKind > 0) || !(maxNeighbours > 0) || includedKinds?.length === 0) return []
@@ -515,7 +518,7 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
       })
     },
     get: (engine, id) => byId(engine, id),
-    find: (engine, taskKey, scope, content, occurrence, metadata) => node('n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash = @hash', engine, { taskKey, scope, hash: identityOf({ content, occurrence, metadata }) }),
+    find: (engine, taskKey, scope, content, occurrence) => node('n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash = @hash', engine, { taskKey, scope, hash: identityOf({ content, occurrence }) }),
     preceding(engine, taskKey, request) {
       checkPreceding(request)
       const { beforeId, scope, metadataKey: key, metadataValue: value } = request

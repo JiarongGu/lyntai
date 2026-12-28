@@ -47,11 +47,11 @@ const best = <T>(all: readonly T[], score: (one: T) => number): { one: T; score:
 
 const dayText = ({ createdAt }: DreamSource): string => createdAt.toISOString().slice(0, 10)
 const compactRow = (source: DreamSource, number: number, tells: { kind: boolean; date: boolean }, linked?: number[]): JsonValue => ({
-  source: number, kind: tells.kind ? source.kind : undefined, date: tells.date ? dayText(source) : undefined, ...source.said, text: source.text, linked,
+  source: number, kind: tells.kind ? source.kind : undefined, date: tells.date ? dayText(source) : undefined, text: source.text, linked,
 })
 const gradeNames = { associative: 'Associative', authoritative: 'Authoritative' } as const
-const fullRow = ({ kind, createdAt, sequence, revision, grade, said, text }: DreamSource, number: number): string =>
-  jsonText({ source: number, kind, createdAt, sequence: sequence ?? null, revision: revision ?? null, grade: gradeNames[grade], ...said, text })
+const fullRow = ({ kind, createdAt, sequence, revision, grade, text }: DreamSource, number: number): string =>
+  jsonText({ source: number, kind, createdAt, sequence: sequence ?? null, revision: revision ?? null, grade: gradeNames[grade], text })
 
 /** Links between sources in both directions: those that are there, those of earlier dreams, and those a host knows of. */
 function linksOf({ sources, links, active, related }: Ground): Map<string, Set<string>> {
@@ -114,8 +114,8 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
 
   const deferred = active?.deferred ?? [], unread = recipe.increment ? new Set(unreadKeys) : undefined, isUnread = (source: DreamSource) => unread!.has(source.key)
   const reopened = Math.max(1, Math.floor(limit * nearestToEach / measuredRows))
-  const turns = recipe.bothEnds && !options.newestFirst
-  let newest = options.newestFirst === true || (turns && active?.oldestNext !== true)
+  const turns = recipe.bothEnds
+  let newest = turns && active?.oldestNext !== true
 
   /** What stands near a source by its links and by a search for its words. */
   async function nearTo(anchor: DreamSource): Promise<Map<string, number>> {

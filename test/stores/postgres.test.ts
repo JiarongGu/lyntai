@@ -314,8 +314,11 @@ entryFact('links are read from both ends with what was said of them, and a repea
   assert.deepEqual((await store.edges('e', [a])).map((l) => l.kind), ['comes-from'])
 })
 
-entryFact('an export carries what was said of a link, and entries that differ only in kind stay two', async (store, key) => {
-  const [a, b] = [await store.upsert(write('e', key, 'flying')), await store.upsert(write('e', key, 'flying', { metadata: { 'said.kind': 'dream', 'said.derived': '1' } }))]
+entryFact('an export keeps occurrences and link details, and metadata alone refreshes an entry', async (store, key) => {
+  const a = await store.upsert(write('e', key, 'flying'))
+  const metadata = { 'said.kind': 'dream', 'said.derived': '1' }
+  assert.equal(await store.upsert(write('e', key, 'flying', { metadata })), a)
+  const b = await store.upsert(write('e', key, 'flying', { metadata, occurrence: 'second' }))
   assert.notEqual(a, b)
   await store.linkMany('e', [{ from: b, to: a, kind: 'comes-from', note: 'n', seen: 's', derived: true }])
   await store.recordSubjects('e', a, ['sky', 'air'])

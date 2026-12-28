@@ -41,8 +41,8 @@
       "default": "./dist/companions.js"
     },
     "./postgres": {
-      "types": "./dist/stores/postgres/index.d.ts",
-      "default": "./dist/stores/postgres/index.js"
+      "types": "./dist/postgres.d.ts",
+      "default": "./dist/postgres.js"
     }
   },
   "types": "./dist/index.d.ts",

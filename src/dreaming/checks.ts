@@ -30,7 +30,7 @@ function byNumber<T extends object>(rows: readonly Parsed[], reader: Reader<T>, 
 }
 
 /** The text of an original, with whose it is where that is known. */
-const cited = ({ said, text }: DreamSource): JsonValue => (said ? { ...said, text } : text)
+const cited = ({ text }: DreamSource): JsonValue => text
 /** What a reader would count as the statements of a text. */
 const statementsOf = (text: string): string[] => trim(text).split(/(?<=[.!?。！？])[\t-\r\x85\p{Z}]+|\r?\n+/u)
 
@@ -113,7 +113,7 @@ export async function reviewIntuitions(changes: DreamChange[], callIndex: number
   if (targets.length === 0) return
   const originals = window.filter(({ key }) => !previous.has(key) && (!Object.hasOwn(active.inputs, key) || active.deferred.includes(key)))
   const later = changes.filter((change) => change.callIndex === callIndex && change.kind !== 'link' && !change.intuitionAt && change.revises === undefined && change.parents.length === 0)
-  const sources = [...originals.map(({ said, text }): JsonValue => ({ kind: 'original', ...said, Text: text })), ...later.map(({ text }): JsonValue => ({ kind: 'dream', Text: text }))].slice(0, Math.max(0, options.windowSize - targets.length))
+  const sources = [...originals.map(({ text }): JsonValue => ({ kind: 'original', Text: text })), ...later.map(({ text }): JsonValue => ({ kind: 'dream', Text: text }))].slice(0, Math.max(0, options.windowSize - targets.length))
   if (sources.length === 0) return
   const data = jsonText({ targets: targets.map(({ text, reason, intuitionAt }) => ({ Text: text, Reason: reason, IntuitionAt: intuitionAt })), sources })
   // here .NET doesn't count the two bytes it leaves free in other prompts

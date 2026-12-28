@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { graphMemory, sqliteStores } from '../../src/index.ts'
+import { graphMemory } from '../../src/index.ts'
+import { sqliteStores } from '../../src/stores/sqlite/index.ts'
 import { folder } from '../help.ts'
 
 test('a file written by 1ef85b2 keeps the entries, their numbers, history, notes and links across upgrade and restart', async t => {

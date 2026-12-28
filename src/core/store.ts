@@ -2,7 +2,7 @@
 // a store has the rest, and refuses what would be lost without it.
 
 import { ArgumentError } from './errors.ts'
-import type { Awaitable } from './models.ts'
+import type { Awaitable, Cancel } from './models.ts'
 import type { Grade, Metadata, OperationKind, OperationOutcome, Signals, Validity } from './records.ts'
 
 /** How far the memory has moved on by each measure since an entry or a link was last used. */
@@ -335,7 +335,7 @@ export interface GraphStore {
   /** Insert an entry or refresh the one with the same task, scope, content and occurrence. Moves the engine's position. */
   upsert(write: GraphNodeWrite): Awaitable<number>
   /** Find by words, best first, with authoritative entries in any case. Without a query, the most recently used. */
-  seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number): Awaitable<GraphNode[]>
+  seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number, cancel?: Cancel): Awaitable<GraphNode[]>
   /** Strongest first. */
   neighbours(engine: string, taskKey: string, request: NeighbourRequest): Awaitable<GraphNeighbour[]>
   get(engine: string, id: number): Awaitable<GraphNode | undefined>
@@ -388,15 +388,10 @@ export type GraphCountsKept = { entries: number; authoritative: number; links: n
 
 type Needed = 'supersede' | 'end' | 'confirm' | 'due' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
 
-/**
- * What `openMemory` asks beyond that, and no engine does: to read entries by what is noted of them, and to put right what was
- * written. All stores of this package that keep their data in this process or in a file have it.
- */
+/** Internal operations for store maintenance and reading previous file formats. */
 export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<GraphStore, Needed>> {
   /** In the order they were first written. */
   list(engine: string, taskKey: string, which: Which): Awaitable<GraphNode[]>
-  /** `metadata` tells entries in the same words apart that note another kind, or that they were derived. */
-  find(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined, metadata?: Metadata): Awaitable<GraphNode | undefined>
   /** Links from or to these entries, in the order of their IDs. */
   edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<GraphLink[]>
   /** Those whose place was taken by one of these. */

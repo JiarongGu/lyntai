@@ -35,7 +35,6 @@ export interface PostgresOptions {
 }
 
 export interface PostgresStores {
-  /** For a graph engine and for `openMemory`. */
   graph: PostgresGraph
   words: PostgresWords
   curated: PostgresCurated

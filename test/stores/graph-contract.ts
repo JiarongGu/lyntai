@@ -1027,6 +1027,11 @@ fact('forgetting a scope takes its links with it', async ({ store, key }) => {
 
 // ——— the log of uses ———
 
+fact('cancellation propagates before reading seeds', async ({ store, key }) => {
+  const signal = AbortSignal.abort()
+  await assert.rejects(async () => store.seed('e', key, 's', undefined, 10, { signal }), { name: 'AbortError' })
+})
+
 fact('reviews round trip, oldest first', async ({ store, key }) => {
   const id = await store.upsert(write(key, 't', 'reviewed'))
   const batchId = randomUUID()

@@ -21,8 +21,6 @@ export interface DreamSource {
   grade: Grade
   /** Place of an event in its thread. */
   sequence?: number
-  /** What is known of it beside its text, such as who said it. Told to the model with it. A journal has none. */
-  said?: Readonly<Record<string, string>>
 }
 
 /** An original that a change rests on. */
@@ -245,10 +243,6 @@ export interface Room {
 export interface PlanOptions extends Required<Omit<DreamOptions, 'client' | 'preset' | 'maxPromptBytes' | 'recipe'>> {
   recipe: Required<DreamRecipe>
   room: Room
-  /** Added to the instructions. */
-  wants?: string
-  /** Every window begins with what is newest. */
-  newestFirst?: boolean
 }
 
 export const withinBytes = (most: number): Room => ({ sizeOf: byteLength, beside: ({ instructions, schema }) => most - byteLength(instructions) - byteLength(schema) - 2 })
@@ -263,6 +257,9 @@ export function planOptions(given: DreamOptions): PlanOptions {
     { ...(preset === undefined ? {} : dreamPresets[preset]), ...present(given) }
   for (const [name, value] of Object.entries({ windowSize, maxTokens, maxPromptBytes, maxCalls })) requireCount(value, 1, 'dream', name, 'without it a dream could read nothing.')
   onlyKnown('recipe', chosen, switches)
+  for (const name of switches) {
+    if (chosen[name] !== undefined && typeof chosen[name] !== 'boolean') throw new ArgumentError(`recipe.${name} must be a boolean.`)
+  }
   const recipe = Object.fromEntries(switches.map((name) => [name, chosen[name] === true])) as Required<DreamRecipe>
   if ((recipe.linkedRows && !recipe.compactRows) || (recipe.nearestOnly && !recipe.increment) || (recipe.bothEnds && !recipe.nearestOnly)) {
     throw new ArgumentError('A switch that would change nothing is refused: linkedRows needs compactRows, nearestOnly needs increment, and bothEnds needs nearestOnly.')

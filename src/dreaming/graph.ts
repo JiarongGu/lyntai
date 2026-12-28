@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto'
 import type { MemoryEngine } from '../core/engine.ts'
-import { UnsupportedError } from '../core/errors.ts'
+import { ArgumentError, UnsupportedError } from '../core/errors.ts'
 import { graphMemory, type GraphMemory } from '../core/graph/engine.ts'
 import type { Cancel } from '../core/models.ts'
 import { onlyKnown } from '../core/options.ts'
@@ -103,6 +103,7 @@ export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphL
     rankings: { lookup: refinementsFirst(before, rankFusion({ retrievabilityWeight: 0, hopWeight: 0 })) },
     lenses: { [openLens]: { traversal: kindWeighted(off([...hidden, linkKinds.resembles])), learning: { expand: true } } },
   })
+  if (!['originals', 'links', 'refinements', 'both'].includes(reading)) throw new ArgumentError(`Unknown dream reading '${reading}'.`)
   const hasRefinements = reading === 'both' || reading === 'refinements', hasLinks = reading === 'both' || reading === 'links', targets = new Map<string, MemoryRef>()
   // a graph holds a text once, so originals that say the same share an entry with all their keys
   for (const same of Map.groupBy(entries.filter((entry) => hasRefinements || !entry.change), (entry) => entry.text).values()) {

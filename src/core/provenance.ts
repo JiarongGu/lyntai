@@ -8,6 +8,9 @@ const validBits = BigInt(Number.MAX_SAFE_INTEGER)
 /** Combine the bits of several policies into the one number that is stored. Bits past 52 are left out. */
 export const packProvenance = (bits: Iterable<number>): number => Number([...bits].reduce((packed, bit) => packed | BigInt(bit), 0n) & validBits)
 
+/** Read a stored set of policy bits. */
+export const unpackProvenance = (stored: number): number => Number(BigInt(stored) & validBits)
+
 /** Whether all of these policies had part in what is stored. */
 export const fitsProvenance = (stored: number, required: number): boolean => (BigInt(stored) & validBits & BigInt(required)) === BigInt(required)
 
