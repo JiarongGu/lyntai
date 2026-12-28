@@ -190,6 +190,16 @@ test('one that was kept comes up again only when its words change once more, eve
   assert.deepEqual((await shitou.find('turn-4'))?.kept.map((kept) => only(kept.words).text), days, 'each decision keeps what the words said when it was made')
 })
 
+test('a repeated withdrawal keeps a trailing BOM and trims a next-line character in the reason', async () => {
+  for (const suffix of ['\ufeff', '\u0085']) {
+    const { words } = homeOf()
+    const said = await words.keep('the ferry leaves at nine', { by: 'Mei', source: 'm1' })
+    assert.equal(await words.withdraw(said, 'gone' + suffix), true)
+    assert.equal(await words.withdraw(said, 'gone' + suffix), true)
+    assert.equal(await words.withdraw(said, 'gone'), suffix === '\u0085')
+  }
+})
+
 test('words that are withdrawn or erased bring up what rests on them, and an answer to a stale reading changes nothing', async () => {
   const { engine, words, ahe } = homeOf(), said = await words.keep('I sold the bicycle', { by: 'Laozhou', source: 'note-1' }), held = await ahe.understand('Laozhou will need a lift', [{ on: said }], { source: 'turn-1' })
   assert.equal(await words.withdraw(said, 'it was a joke'), true)

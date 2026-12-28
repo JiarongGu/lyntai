@@ -64,6 +64,8 @@ Override a preset with `windowSize`, `maxTokens`, `maxPromptBytes`, `maxCalls`, 
 
 Supply named functions under `clients` and choose `client` per generation. A missing client records a failed call and leaves the window unread. Each function receives the prompt with `consumer: 'memory'` and optional cancellation and returns a promise for text or an object with `text`, `failure`, `model`, `provider` and `usage`. Pass `{ signal }` as the final argument of journal operations such as `apply(plan, { signal })` and `undo(book, generation, revision, { signal })`. Inspect `plan.after.calls`, `deferred` and `skippedSources` for failures and remaining work.
 
+`DreamCall.issue` records the error's `name` if a client throws, or `Error` for an unnamed failure. It omits the exception message. Unreadable JSON gives `SyntaxError`. An unknown client gives `Unknown dream client.` A client that returns `failure` supplies the issue text itself.
+
 ## Inspect, apply and revisit
 
 - `plan.before` holds the snapshot read. `plan.after.changes` lists proposals with evidence and reasons. `withRelation(index, relation)` adds an explicit relation. `select(approved, promoted)` takes zero-based indices. At most three rules can be in context.
@@ -75,7 +77,9 @@ Supply named functions under `clients` and choose `client` per generation. A mis
 
 `build(reading)` constructs a separate graph. Choose `'originals'`, `'refinements'` for additional texts, `'links'` for associations, or `'both'` for both additions. The default is `'both'`. Building costs a pass over the snapshot and its links.
 
-Use the returned graph's `recall`, `expand` and `walk`. For `lens: 'lookup'`, each matching dream gives one place to an available original. Direct hits keep their places. The main page respects the query limit and character budget, including the engine's first-item and authoritative exceptions. Extra originals go in `additions`, with a separate allowance of two entries and 1,600 characters per page. Entries already shown are skipped. A dream with no surviving originals can speak for itself, including a folded parent alongside a new note.
+Use the returned graph's `recall`, `expand` and `walk`. For `lens: 'lookup'`, the first original that fits takes the matching dream's place. If the originals are gone or none fits, the dream keeps its place. Direct hits keep theirs. Entries already shown are skipped. A folded parent can stand in for missing evidence alongside a new note.
+
+The graph applies `detail` before counting characters. It returns headlines by default, matching passages for `'matching'` and full text for `'full'` or authoritative entries. The main page keeps the query limit and budget, including the engine's first-item and authoritative exceptions. Extra originals share a separate allowance of two entries and 1,600 characters in `additions`. With `build('refinements')`, opening a dream shows its citations. Choose `'both'` to also follow links to earlier dreams with `wander`.
 
 Opening a dream by reference shows the dream first, followed by its citations within the opening budget. With `hops: 0` only the dream is shown. `original` includes diagnostics for the delivered page. Call `graph.index.recall(query)` to inspect the raw ranking.
 

@@ -10,8 +10,9 @@ import { orderKinds, linkKinds, type Linking, type Ranked, type Ranking } from '
 import { sequenceLinking } from '../core/policies/linking.ts'
 import { rankFusion } from '../core/policies/ranking.ts'
 import { kindWeighted } from '../core/policies/traversal.ts'
-import { refKey, type Detail, type Expansion, type ItemRelation, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryRef, type Relation } from '../core/records.ts'
+import { limits, refKey, type Detail, type Expansion, type ItemRelation, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryRef, type Relation } from '../core/records.ts'
 import type { GraphLink, GraphStore } from '../core/store.ts'
+import { matcherOf } from '../core/text/matcher.ts'
 import { walkEngine, type EngineWalkOptions, type EngineWalkStep } from '../core/walk.ts'
 import { memoryGraph } from '../stores/memory.ts'
 import { jsonText } from './json.ts'
@@ -72,6 +73,18 @@ const hidden = ['dream.reminds-of', 'dream.learns-from', 'dream.groups', 'dream.
 
 const costOf = ({ content, headline, span }: MemoryItem): number => content?.length ?? headline.length + (span?.text.length ?? 0)
 
+/** Opening a citation gives its full text. Apply the requested detail before counting characters. */
+function atDetail(sources: MemoryItem[], { detail, query, spanChars = limits.spanChars }: MemoryQuery): MemoryItem[] {
+  if (detail === 'full') return sources
+  const matcher = detail === 'matching' ? matcherOf(query, sources.map(({ headline, content }) => ({ headline, content: content ?? headline }))) : undefined
+  return sources.map(source => {
+    const { content, ...brief } = source
+    if (content === undefined) return source
+    const item = source.grade === 'authoritative' ? source : brief
+    return matcher ? { ...item, span: matcher.span(content, spanChars) } : item
+  })
+}
+
 /** The order in which a model proposed something says nothing about which came first. */
 function sourceSequence(): Linking {
   const sequence = sequenceLinking()
@@ -129,7 +142,8 @@ export async function buildGraph(snapshot: DreamSnapshot, links: readonly GraphL
     const [a, b] = [Number(from.id), Number(to.id)], said = text === undefined ? {} : { text }
     if (forth !== 'reminds-of') before.set(b, [...before.get(b) ?? [], a])
     const edge = (one: MemoryRef, other: MemoryRef, kind: string, isStated: boolean): Edge => ({ from: one, to: other, kind, ...(relation && { relation: { relation, other, assertedByThis: isStated } }), ...said })
-    if (hasLinks || forth !== 'reminds-of') edges.push(edge(from, to, forth, true))
+    const forward = edge(from, to, forth, true)
+    if (hasLinks || isCitation(forward)) edges.push(forward)
     if (!hasLinks) return
     edges.push(edge(to, from, back, false))
     written.push({ from: a, to: b, kind: `dream.${forth}`, weight: 1, age: 0, ages, connects: true }, { from: b, to: a, kind: `dream.${back}`, weight: 1, age: 0, ages, connects: true })
@@ -214,29 +228,28 @@ export class DreamGraph {
     return found.size ? [...found.values()] : [hit]
   }
 
-  /** Rank and blend first. Reserve the direct hits before spending any space on a replacement. */
+  /** Reserve each ranked hit until its replacement fits, including the dreams still to come. */
   async #page(recall: MemoryRecall, ranked: readonly MemoryItem[], lookup: Set<MemoryItem>, query: MemoryQuery, cancel?: Cancel): Promise<DreamPage> {
     const replace = (item: MemoryItem) => lookup.has(item) && Object.hasOwn(item.metadata ?? {}, 'dream.kind')
     const direct = ranked.filter(item => !replace(item))
     const seen = new Set(direct.map(item => refKey(item.reference)))
-    let remaining = (query.charBudget ?? Infinity) - direct.reduce((sum, item) => sum + costOf(item), 0)
+    let remaining = (query.charBudget ?? Infinity) - ranked.reduce((sum, item) => sum + costOf(item), 0)
     const items: MemoryItem[] = [], more: MemoryItem[] = []
     for (const hit of ranked) {
       if (!replace(hit)) { items.push(hit); continue }
-      let filled = false
-      for (const source of await this.#sources(hit, query.taskKey, new Set(), cancel)) {
-        const key = refKey(source.reference)
-        if (seen.has(key)) continue
-        const cost = costOf(source)
-        if (filled || (cost > remaining && source.grade !== 'authoritative' && (items.length || direct.length))) {
-          more.push(source)
-          continue
-        }
-        items.push(source)
-        seen.add(key)
-        remaining -= cost
-        filled = true
-      }
+      remaining += costOf(hit)
+      const sources = await this.#sources(hit, query.taskKey, new Set(), cancel)
+      const available = atDetail(sources, query).filter(source => !seen.has(refKey(source.reference)))
+      if (!available.length) continue
+      // Even an over-budget first hit can give its place to a shorter original.
+      const room = Math.max(remaining, costOf(hit))
+      const replacement = available.find(source => costOf(source) <= room || source.grade === 'authoritative')
+      for (const source of available) if (source !== replacement) more.push(source)
+      const item = replacement ?? hit
+      if (seen.has(refKey(item.reference))) continue
+      items.push(item)
+      seen.add(refKey(item.reference))
+      remaining -= costOf(item)
     }
     const additions: MemoryItem[] = []
     let left = extraChars

@@ -760,11 +760,18 @@ for (const [call, growingScope] of reads) test(`what starts from named entries d
   }
 })
 
-test('a PostgreSQL toggle preserves a separate content edit and locks before reading', async () => {
-  const { curated } = await opened()
+test('a PostgreSQL toggle reads with FOR UPDATE and preserves a previously committed edit', async () => {
+  const statements: string[] = []
+  const watched = clientOf(db, { around: query => (text, values) => { statements.push(text); return query(text, values) } })
+  const { curated } = await opened({}, watched)
   const id = await curated.add({ content: 'old', kind: 'race' })
   await db.query("UPDATE lyntai_curated_memory SET content = 'X', revision = revision + 1 WHERE id = $1", [id])
+  statements.length = 0
   await curated.update(id, { enabled: false })
+  assert.equal(statements[0], 'BEGIN')
+  assert.match(statements[1]!, /FROM lyntai_curated_memory\b[\s\S]*FOR UPDATE/i)
+  assert.match(statements[2]!, /^UPDATE lyntai_curated_memory/i)
+  assert.equal(statements.at(-1), 'COMMIT')
   const entry = await curated.get(id)
   assert.deepEqual([entry!.content, entry!.enabled], ['X', false])
 })

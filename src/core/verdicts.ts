@@ -14,7 +14,7 @@ export async function askVerdict(verify: Verify | undefined, query: string, show
     return await verify({ query, candidates }, cancel) ?? noOpinion
   } catch (error) {
     propagateStop(error, cancel)
-    log({ level: 'info', message: `memory verification failed for ${engine}; reinforcing what was returned`, error })
+    log({ level: 'warning', message: `memory verification failed for ${engine}; reinforcing what was returned`, error })
     return noOpinion
   }
 }

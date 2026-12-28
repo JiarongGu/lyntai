@@ -51,9 +51,9 @@
     "docs"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/clean.ts && tsc -p tsconfig.build.json",
     "test": "tsc && node --test \"test/**/*.test.ts\"",
-    "prepare": "tsc -p tsconfig.build.json"
+    "prepare": "npm run build"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.4",

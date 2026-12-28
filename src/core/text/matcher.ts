@@ -23,23 +23,6 @@ interface Hit {
   term: number
 }
 
-// The last bit of an IDF weight can break a tie between two sliding windows.
-// Reduce x to [1,2) and sum log(m) = 2 atanh((m-1)/(m+1)) with guard bits.
-const unit = 1n << 112n
-function logMantissa(m: number): bigint {
-  const fixed = BigInt(m * 2 ** 52) << 60n
-  const y = ((fixed - unit) * unit) / (fixed + unit), square = y * y / unit
-  let sum = 0n
-  for (let power = y, odd = 1n; power; power = power * square / unit, odd += 2n) sum += power / odd
-  return 2n * sum
-}
-const ln2 = logMantissa(2)
-function weightOf(x: number): number {
-  let exponent = Math.floor(Math.log2(x))
-  if (2 ** exponent > x) exponent--
-  return Number(BigInt(exponent) * ln2 + logMantissa(x / 2 ** exponent)) / Number(unit)
-}
-
 /** More places of one word than this tell nothing new. */
 const maxOccurrences = 64
 
@@ -58,14 +41,9 @@ export function matcherOf(query: string | undefined, entries: readonly { headlin
   if (words.length === 0) return undefined
 
   const corpus = entries.map(({ headline, content }) => [readable(headline), readable(content)])
-  const weights = new Map<number, number>()
   const terms = words.map((word): Term => {
     const held = corpus.filter((texts) => texts.some((text) => holds(text, word))).length || corpus.length
-    let weight = weights.get(held)
-    if (weight === undefined) {
-      weight = weightOf(1 + (corpus.length - held + 0.5) / (held + 0.5))
-      weights.set(held, weight)
-    }
+    const weight = Math.log(1 + (corpus.length - held + 0.5) / (held + 0.5))
     return { ...word, weight }
   })
   const total = terms.reduce((sum, term) => sum + term.weight, 0)

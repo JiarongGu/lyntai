@@ -29,7 +29,7 @@ export async function asked(model: Model, isChecking: boolean, { instructions, s
   const said = (status: DreamCall['status'], rows: Parsed[] = [], issue?: string) => ({ call: { client, ...attempt, status, ...(issue !== undefined && { issue }), rejected: 0, checking: isChecking }, rows })
   let reply: string
   try {
-    if (!ask) return said('failed', [], 'KeyNotFoundException')
+    if (!ask) return said('failed', [], 'Unknown dream client.')
     const answer = await ask({ consumer: 'memory', system: instructions, user: data, schema, maxTokens, temperature: 0 }, cancel)
     cancel?.signal?.throwIfAborted()
     if (typeof answer === 'string') reply = answer
@@ -41,13 +41,14 @@ export async function asked(model: Model, isChecking: boolean, { instructions, s
     }
   } catch (error) {
     cancel?.signal?.throwIfAborted()
-    return said('failed', [], error instanceof Error && error.name !== 'Error' ? error.name : 'InvalidOperationException')
+    const name = error !== null && typeof error === 'object' && 'name' in error ? error.name : undefined
+    return said('failed', [], typeof name === 'string' && name ? name : 'Error')
   }
   try {
     const answer = parsed(reply), [first, ...more] = answer !== null && typeof answer === 'object' && 'members' in answer ? answer.members : []
     return first && more.length === 0 && first[0] === field && Array.isArray(first[1]) ? said('readable', first[1], attempt.provider ? undefined : 'No provider attempt observed (possibly cached).') : said('invalid-response', [], `Expected a ${field} array.`)
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    return said('invalid-response', [], 'JsonReaderException')
+    return said('invalid-response', [], error.name)
   }
 }

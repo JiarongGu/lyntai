@@ -48,11 +48,15 @@ For several providers, pass the same ordered array as `embedder` to the graph, `
 
 Routing tries the next available provider after a failure and warns about the change. A refusal or unsupported request stops the search. With several providers the default cooldown is 30 seconds after three consecutive failures, or after one authentication or rate-limit failure. Pass `routing: { threshold, cooldown }` on the graph parts, semantic store, seed channel or scorer to adjust the count and duration in milliseconds. Zero cooldown disables the wait. Instances using the same provider array share the failure history. A callback can throw an error with a `verdict` such as `'Refused'` or `'RateLimited'`. An unavailable semantic channel provider at query time produces a warning and no candidates. `reindex` reports failed model batches. Invalid vector components rejected by a store cause the operation to throw.
 
+A successful embedding reply must have one vector per input. A count mismatch ends the call without trying another provider. A graph keeps the entry without a vector. A `semanticStore` write throws.
+
 Set `available` to false on an embedder to skip calls during an outage. A getter can report availability as it changes. When a graph expects a vector and all selected providers are unavailable, `skipAnnotationWithoutVector` still applies.
 
 Custom seed sources can omit `matched` on matches. By-ID reads carry an explicit `matched: undefined`. Set it to `true` when using those entries as matches. Set `matched: false` on extra entries that should receive no rank. Omit `seeds` to get the default channels. A bare graph also accepts an empty list for this. When building a graph through `defaultMemory`, an explicit empty selection throws.
 
 A `PolicyAsk` callback receives a prompt and optional cancellation. Annotation and verification send `system`, `user`, `consumer: 'memory'`, `reasoning: 'suppress'` and the optional `model` set on the policy. A plain `Ask` returns a promise for text. A `PolicyAsk` may also return a promise for `{ failure, text? }`. A failed reply gives no opinion even if its text parses. Verification logs `Failed`, `Timeout` and `RateLimited` at info level and warns for other failure codes.
+
+Annotation records returned failure codes at info level. Both policies warn when `ask` throws, except for recognized transient errors such as a connection reset, timeout or rate limit. A host `verify` or `annotate` function that throws also triggers a warning. Recall continues without a verdict and a write continues without subjects. Caller cancellation propagates. The default logger emits process warnings and ignores info messages.
 
 Use `rankingCandidate(node, retrievability, hop, ranks)` to supply a candidate to a ranking policy. Null or omitted ranks give an empty list. Use `decayState(age, recallCount, stability, options)` to supply a state to a forgetting policy. The default `strength` and `strengthAge` are zero, `difficulty` is 5 and `signals` is empty.
 

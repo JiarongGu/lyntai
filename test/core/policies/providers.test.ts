@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  askAnnotation, askVerification, noOpinion, scoringVerification, verificationCandidate,
+  askAnnotation, askVerification, graphMemory, memoryGraph, noOpinion, scoringVerification, verificationCandidate,
   type Ask, type PolicyAsk, type Prompt, type Score,
 } from '../../../src/index.ts'
 import { heard, writeOf } from './helpers.ts'
@@ -96,4 +96,25 @@ test('generic status digits and proxy wording stay informational unless the prov
     assert.deepEqual(await verify(request), noOpinion)
     assert.deepEqual(levels, ['info'])
   }
+})
+
+test('a rejected key or oversized prompt warns, a reset or rate limit stays quiet', async () => {
+  for (const [message, level] of [['401 Unauthorized', 'warning'], ['Incorrect API key provided', 'warning'], ['prompt is too long', 'warning'], ['connection reset', 'info'], ['Rate limit reached', 'info']]) {
+    const { log, notices } = heard()
+    const error = new Error(message), ask = async () => { throw error }
+    assert.deepEqual(await askVerification({ ask, log })(request), noOpinion)
+    assert.deepEqual(await askAnnotation({ ask, log })(entry), { subjects: [], answered: false })
+    assert.deepEqual(notices.map(n => [n.level, n.error]), [[level, error], [level, error]])
+  }
+})
+
+test('a throwing host annotator and verifier warn and leave the entry readable', async () => {
+  const { log, notices } = heard()
+  const annotate = async () => { throw new Error('broken annotator') }
+  const verify = async () => { throw new Error('broken judge') }
+  const graph = graphMemory('g', memoryGraph(), {}, { log, annotate, verify })
+  const { reference } = await graph.remember(writeOf('the ferry leaves at nine'))
+  const page = await graph.recall({ taskKey: 't', query: 'ferry' })
+  assert.deepEqual(page.items.map(item => item.reference), [reference])
+  assert.deepEqual(notices.map(n => [n.level, String(n.error)]), [['warning', 'Error: broken annotator'], ['warning', 'Error: broken judge']])
 })

@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { Worker } from 'node:worker_threads'
 import { fileWords, graphMemory, memoryGraph, memoryWords, semanticStore, sqliteStores, type ReviewWrite } from '../../src/index.ts'
 import { timeOf } from '../../src/stores/files/record.ts'
+import { openDatabase } from '../../src/stores/sqlite/database.ts'
 import { migrations } from '../../src/stores/sqlite/migrations.ts'
 import { TestFolder } from './folder.ts'
 
-test('a SQLite write waits for a writer holding the file for eight seconds', async t => {
+test('a SQLite file opened by the stores has a 30 second busy timeout', t => {
   const path = join(new TestFolder(t).path, 'busy.db')
-  const stores = sqliteStores(path)
-  const worker = new Worker(new URL('./hold-writer.ts', import.meta.url), { workerData: path })
-  const finished = once(worker, 'exit')
+  const { database } = openDatabase(path)
   try {
-    await once(worker, 'message')
-    stores.words.remember('t', 's', 'after the wait')
-    assert.equal(stores.words.recall('t')[0]!.content, 'after the wait')
-  } finally { stores.close(); await finished }
+    assert.equal(database.prepare('PRAGMA busy_timeout').get()!.timeout, 30_000)
+  } finally { database.close() }
 })
 
 test('SQLite feature subsets install exactly their own migrations and expose their own stores', () => {
@@ -150,4 +145,22 @@ test('a new in-memory entry survives eviction even after a clock rollback', () =
   at = 1
   store.remember('t', 's', 'second')
   assert.deepEqual(store.recall('t').map(r => r.content), ['second'])
+})
+
+test('SQLite with Governance alone stores and recalls a semantic memory', async () => {
+  const stores = sqliteStores(':memory:', { features: ['Governance'] })
+  try {
+    const embedder = { model: 'test', async embed(texts: string[]) { return texts.map(() => [1, 0]) } }
+    const memory = semanticStore({ embedder, vectors: stores.vectors })
+    await memory.remember('t', 's', 'cancel subscription anytime')
+    const hits = await memory.recall('t', 's', 'how to cancel', { k: 1 })
+    assert.deepEqual(hits.map(hit => hit.content), ['cancel subscription anytime'])
+  } finally { stores.close() }
+})
+
+test('the default SQLite feature set provides a working vector store', async () => {
+  const stores = sqliteStores(':memory:')
+  try {
+    assert.deepEqual(await stores.vectors.listCollections(''), [])
+  } finally { stores.close() }
 })

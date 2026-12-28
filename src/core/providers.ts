@@ -31,6 +31,16 @@ export function verdictOf(error: unknown): ProviderVerdict {
   return 'Failed'
 }
 
+/** An unclassified exception from a text client may be a broken callback. Only known transient failures are quiet. */
+export function askFailureLevel(error: unknown): 'info' | 'warning' {
+  const verdict = verdictOf(error)
+  if (verdict === 'Timeout' || verdict === 'RateLimited') return 'info'
+  if (verdict !== 'Failed') return 'warning'
+  if (error && typeof error === 'object' && 'verdict' in error && error.verdict === 'Failed') return 'info'
+  if (error instanceof Error && (error.name === 'TimeoutError' || /\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|connection (?:reset|refused)|timed out)\b/i.test(error.message))) return 'info'
+  return 'warning'
+}
+
 export interface RoutingOptions {
   /** Consecutive failures before a provider rests. Defaults to 3. */
   threshold?: number

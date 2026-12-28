@@ -1,9 +1,9 @@
-import { routeOver, verdictOf, type RoutingOptions } from '../providers.ts'
+import { askFailureLevel, routeOver, verdictOf, type RoutingOptions } from '../providers.ts'
 // Whether what was found answers the query. A judge that fails has no opinion, which is not the same as nothing being relevant:
 // the one leaves the order alone, the other says that the recall found nothing.
 
 import { ArgumentError } from '../errors.ts'
-import { isStopped, memoryPrompt, warn } from '../models.ts'
+import { memoryPrompt, propagateStop, warn } from '../models.ts'
 import type { PolicyAsk, Log, Score } from '../models.ts'
 import { onlyKnown, requireCount } from '../options.ts'
 import { deriveHeadline } from '../text/headline.ts'
@@ -81,8 +81,8 @@ export function askVerification(options: AskVerificationOptions): Verify {
       log({ level: 'info', message: 'verification returned nothing; leaving the ranking alone' })
       return noOpinion
     } catch (error) {
-      if (isStopped(cancel) && error === cancel?.signal?.reason) throw error
-      log({ level: 'info', message: 'verification failed; leaving the ranking alone', error })
+      propagateStop(error, cancel)
+      log({ level: askFailureLevel(error), message: 'verification failed; leaving the ranking alone', error })
       return noOpinion
     }
   }

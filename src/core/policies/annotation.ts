@@ -1,8 +1,9 @@
 // What an entry is about, so that later ones about the same can be connected to it.
 
-import { isStopped, memoryPrompt, warn } from '../models.ts'
+import { memoryPrompt, propagateStop, warn } from '../models.ts'
 import type { PolicyAsk, Log } from '../models.ts'
 import { onlyKnown } from '../options.ts'
+import { askFailureLevel } from '../providers.ts'
 import { foldCase, isBlank, trim } from '../text/search-terms.ts'
 import { noAnnotation } from './contracts.ts'
 import type { Annotate, Annotation } from './contracts.ts'
@@ -94,9 +95,8 @@ export function askAnnotation(options: AskAnnotationOptions): Annotate {
       log({ level: 'info', message: 'annotation returned nothing; storing without subjects' })
       return unanswered
     } catch (error) {
-      // the model's own timeout is a failure like any other
-      if (isStopped(cancel) && error === cancel?.signal?.reason) throw error
-      log({ level: 'info', message: 'annotation failed; storing without subjects', error })
+      propagateStop(error, cancel)
+      log({ level: askFailureLevel(error), message: 'annotation failed; storing without subjects', error })
       return unanswered
     }
   }

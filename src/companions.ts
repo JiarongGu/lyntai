@@ -6,7 +6,7 @@ import { ArgumentError, UnsupportedError } from './core/errors.ts'
 import { membersAsWritten } from './core/keys.ts'
 import type { Cancel } from './core/models.ts'
 import { endOf, isSameRef, limits, refKey, type DeclaredLink, type MemoryItem, type MemoryRef, type MemoryWrite, type Metadata, type ViewItem } from './core/records.ts'
-import { isBlank } from './core/text/search-terms.ts'
+import { isBlank, trim } from './core/text/search-terms.ts'
 
 /** Something that was said, exactly as it was said. */
 export interface Saying {
@@ -245,7 +245,7 @@ export function sharedWords(engine: MemoryEngine, task = 'said') {
       needed('withdraw', { why })
       const { reference, revision } = old.entry, now = await read(reference, cancel)
       if (!now) return false
-      if (!now.stands) return !now.entry.validity?.supersededBy && now.endedBecause === why.trim()
+      if (!now.stands) return !now.entry.validity?.supersededBy && now.endedBecause === trim(why)
       return (await engine.end(task, reference, { reason: why, expectedRevision: revision }, cancel)).outcome === 'ended'
     },
 

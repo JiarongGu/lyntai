@@ -2,18 +2,20 @@
 
 Search `test/port.tsv` in the source checkout by .NET method or Node test name. Source positions are relative to `tests/Lyntai.Tests` and to this repository respectively. The last column gives a concrete test name for each linked declaration or the reason for an exclusion. One theory counts once, even when its rows run separately. Several methods can share one test.
 
-| Reference methods | Existing tests passed | Added tests passed | Live, skipped | Inapplicable | Total |
+| Reference methods | Existing tests passed | Added tests passed | Live, skipped | Excluded | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | xUnit in 180 memory test files | 1,658 | 60 | 8 | 27 | 1,753 |
 | Shared storage checks | 271 | 0 | 0 | 0 | 271 |
-| Other xUnit suites | 254 | 41 | 0 | 86 | 381 |
-| Total | 2,183 | 101 | 8 | 113 | 2,405 |
+| Other xUnit suites | 253 | 36 | 0 | 92 | 381 |
+| Total | 2,182 | 96 | 8 | 119 | 2,405 |
 
-The map marks passing xUnit counterparts as `pass` or `added`, storage checks as `contract`, model-dependent checks as `live` and exclusions as `n/a`. Of 2,405 methods, 2,284 have passing counterparts. All 271 contract methods are ordinary methods counted separately from the xUnit entry points.
+The map marks passing xUnit counterparts as `pass` or `added`, storage checks as `contract`, model-dependent checks as `live` and exclusions as `n/a`. Of 2,405 methods, 2,278 have passing counterparts for the memory behavior. All 271 contract methods are ordinary methods counted separately from the xUnit entry points.
 
 The additional inventory includes all 120 folder methods and the storage, search, catalog composition, environment, embedding, pruning and chat suites selected in `test/check-port.ts`. The map covers the memory behavior within those suites. For example, the application owns scheduled jobs and conversations. The last column records exclusions for those and other host concerns.
 
-Run `node test/check-port.ts <reference-tests-directory>` with the reference `tests/Lyntai.Tests` directory. It checks method identity, target locations, names and execution. Read the assertions to check what each link proves. PGlite tests for locking and write order check observable behavior or emitted SQL in one process. Concurrent remote sessions require a separate PostgreSQL run.
+Run `node test/check-port.ts <reference-tests-directory>` with the reference `tests/Lyntai.Tests` directory. It checks method identity, target locations, names and execution. Read the assertions to check what each link proves. The options tests cover the memory eviction default and memory TTL. SQLite tests check the connection's 30,000 ms busy timeout and vector access with Governance alone and with all features.
+
+PGlite checks that a toggle reads with `FOR UPDATE` and preserves a previously committed edit. Its single connection cannot exercise the two simultaneous writers in `PostgresCuratedUpdateRaceTests`. That case is excluded from the passing count.
 
 | Contract | .NET checks | Node checks per configuration | Node executions |
 | --- | ---: | ---: | ---: |
@@ -25,7 +27,7 @@ Run `node test/check-port.ts <reference-tests-directory>` with the reference `te
 
 The vector configurations cover in-memory search, a filtered adapter, SQLite and PostgreSQL. The folder store has no vector index. The PostgreSQL tests use PGlite with pgvector. They do not test a remote server or a connection pool under network failures.
 
-The Node run registered 4,461 cases. It passed 4,449 and skipped 12. The skips cover eight reference methods across annotation, verification, semantic recall and semantic ranking. Set `LYNTAI_TEST_MODELS` to a local ES module exporting `ask` and `embedder` to run them. Calls may incur charges.
+The Node run registered 4,473 cases. It passed 4,461 and skipped 12. The skips cover eight reference methods across annotation, verification, semantic recall and semantic ranking. Set `LYNTAI_TEST_MODELS` to a local ES module exporting `ask` and `embedder` to run them. Calls may incur charges.
 
 ## Exclusions in the Memory directory
 

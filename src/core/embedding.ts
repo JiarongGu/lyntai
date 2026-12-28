@@ -24,12 +24,11 @@ export function selectEmbedder(given: Embedder | readonly Embedder[] | undefined
     get available() { return capable.some(provider => provider.available !== false) },
     async embed(texts, role, cancel) {
       let current: Embedder | undefined
+      let vectors: ArrayLike<number>[]
       try {
-        return await route(capable.filter(p => p.available !== false), async provider => {
+        vectors = await route(capable.filter(p => p.available !== false), provider => {
           current = provider
-          const vectors = await provider.embed(texts, role, cancel)
-          if (vectors.length !== texts.length) throw new Error(`the embedder returned ${vectors.length} vectors for ${texts.length} texts`)
-          return vectors
+          return provider.embed(texts, role, cancel)
         }, nameOf, cancel, log)
       } catch (error) {
         propagateStop(error, cancel)
@@ -37,6 +36,8 @@ export function selectEmbedder(given: Embedder | readonly Embedder[] | undefined
         const prefix = current ? nameOf(current) + ': ' : ''
         throw new UnsupportedError(`Every embedding backend failed (${verdictOf(error)}). ${prefix}${detail}`, { cause: error })
       }
+      if (vectors.length !== texts.length) throw new UnsupportedError(`${nameOf(current!)}: the embedding backend returned ${vectors.length} vectors for ${texts.length} texts`)
+      return vectors
     },
   }
 }

@@ -216,7 +216,7 @@ async function annotated(core: GraphCore, write: MemoryWrite, cancel?: Cancel): 
     return annotation && annotation.answered !== false ? { annotation, isAnnotated: true } : unlooked
   } catch (error) {
     propagateStop(error, cancel)
-    core.log({ level: 'info', message: 'memory annotation failed; storing without it', error })
+    core.log({ level: 'warning', message: `memory annotation failed for ${core.name}; storing without it`, error })
     return unlooked
   }
 }

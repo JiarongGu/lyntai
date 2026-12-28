@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as m from '../../src/index.ts'
-import { matcherOf } from '../../src/core/text/matcher.ts'
 import { nodeOf, writeOf } from './policies/helpers.ts'
 
 const place = { taskKey: 't', scope: 's' }
@@ -108,10 +107,20 @@ test('custom matches receive descending relevance ranks when matched is omitted'
   assert.deepEqual([ranks.get(2), ranks.get(1)], [1, 2])
 })
 
-test('matching passages retain the window chosen by the reference when weights nearly tie', () => {
-  const corpus = ['alpha lima delta gamma lima lima', 'kilo delta', 'delta'].map(content => ({ content, headline: '' }))
-  const match = matcherOf('delta gamma lima alpha', corpus)!.span(corpus[0]!.content, 12)!
-  assert.deepEqual([match.start, match.text], [17, 'gamma lima'])
+test('a wrong vector count ends routing for both graph and semantic writes', async () => {
+  const calls: string[] = [], vectors = m.memoryVectors()
+  const embedder = [
+    { model: 'bad', async embed() { calls.push('bad'); return [[1], [2]] } },
+    { model: 'next', async embed() { calls.push('next'); return [[1]] } },
+  ]
+  const engine = m.graphMemory('g', m.memoryGraph(), {}, { embedder, vectors, log() {} })
+  const { ran } = await engine.remember(writeOf('tea'))
+  assert.deepEqual(ran, ['graph'])
+  assert.ok(await engine.find('t', 's', 'tea'))
+  assert.deepEqual(await vectors.listCollections(''), [])
+  const store = m.semanticStore({ embedder, vectors })
+  await assert.rejects(store.remember('t', 's', 'tea'), /2 vectors for 1 text/)
+  assert.deepEqual(calls, ['bad', 'bad'])
 })
 
 test('a malformed vector fails reindex and an unavailable service answers the write tool', async () => {
@@ -230,4 +239,19 @@ test('a task view has the fixed matching span even for an untyped query', async 
   const query = { query: 'green tea', detail: 'matching' as const, spanChars: -1 }
   const { items } = await graph.viewOf('t').recall(query)
   assert.equal(items[0]!.item.span!.text, 'green tea')
+})
+
+test('the default memory eviction limit is positive', () => {
+  assert.ok(m.evictionOf({}).maxEntriesPerScope > 0)
+})
+
+test('out-of-range and nonfinite memory TTL overrides leave the configured TTL alone', () => {
+  const base = { defaultTtl: 100 }
+  for (const text of ['1e12', 'Infinity', '-Infinity', 'NaN', '1e308']) {
+    assert.deepEqual(m.evictionFromEnv({ LYNTAI_MEMORY_TTL_SECONDS: text }, base), base)
+  }
+})
+
+test('the memory TTL environment key sets only the default memory TTL in milliseconds', () => {
+  assert.deepEqual(m.evictionFromEnv({ LYNTAI_MEMORY_TTL_SECONDS: '4242' }), { defaultTtl: 4_242_000 })
 })

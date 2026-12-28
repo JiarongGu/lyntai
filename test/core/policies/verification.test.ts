@@ -26,11 +26,11 @@ verifyContract('askVerification', {
   timingOut: askVerification({ ask: outOfTime, log: silent }),
 })
 
-test('a failed request and an empty reply are both diagnostic details', async () => {
+test('a thrown verification error warns, empty and unreadable replies are diagnostic details', async () => {
   const { log, notices } = heard()
   await askVerification({ ask: () => Promise.reject(new Error('down')), log })({ query: 'q', candidates: notes })
   for (const reply of ['', 'nothing here']) await askVerification({ ask: saying(reply), log })({ query: 'q', candidates: notes })
-  assert.deepEqual(notices.map(({ level }) => level), ['info', 'info', 'info'])
+  assert.deepEqual(notices.map(({ level }) => level), ['warning', 'info', 'info'])
 })
 
 test('numbers are mapped back to the IDs they stand for', async () => assert.deepEqual(await judged('{"relevant":[3,1]}'), { relevantIds: ['n3', 'n1'], judged: true }))
