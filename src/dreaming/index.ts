@@ -1,7 +1,7 @@
 export { dreamJournal } from './journal.ts'
 export type { DreamJournal, DreamJournalOptions, DreamMessage, DreamSourcePolicy } from './journal.ts'
 export { dreamPresets, dreamRecipes, displayText, keyOf, outputsOf, tiersOf } from './records.ts'
-export type { DreamCall, DreamChange, DreamCheck, DreamEvidence, DreamFeedback, DreamGeneration, DreamOptions, DreamPreset, DreamRebuild, DreamRecipe, DreamSource, DreamUsage } from './records.ts'
+export type { DreamAsk, DreamCall, DreamChange, DreamCheck, DreamEvidence, DreamFeedback, DreamGeneration, DreamOptions, DreamPreset, DreamRebuild, DreamRecipe, DreamSource, DreamUsage } from './records.ts'
 export type { DreamPlan, DreamSnapshot, DreamEntry, DreamIntuition, IntuitionScore } from './snapshot.ts'
 export type { DreamGraph, DreamArrangement, DreamAssociation, DreamPage, DreamReading, DreamStep } from './graph.ts'
 export type { DreamScope } from './state.ts'

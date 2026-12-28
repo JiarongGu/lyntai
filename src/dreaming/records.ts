@@ -1,6 +1,7 @@
 // What a dream reads, how it is told to, and what it proposes.
 
 import { ArgumentError } from '../core/errors.ts'
+import type { Cancel, Prompt } from '../core/models.ts'
 import { contentKey } from '../core/keys.ts'
 import { onlyKnown, requireCount } from '../core/options.ts'
 import type { Grade, Relation } from '../core/records.ts'
@@ -86,10 +87,19 @@ export interface DreamUsage {
   costUsd?: number
 }
 
+/** Return the model text, or include the attempt that answered and its usage. Use failure for an unsuccessful attempt. */
+export type DreamAsk = (prompt: Prompt, cancel?: Cancel) => Promise<string | {
+  provider?: string
+  model?: string
+  usage?: DreamUsage
+  text?: string
+  failure?: string
+}>
+
 export interface DreamCall {
   /** Which function was asked. */
   client: string
-  /** Absent here, since `ask` returns the reply alone. The .NET library notes who answered. */
+  /** Present if the application reported who answered. */
   provider?: string
   model?: string
   usage?: DreamUsage
@@ -201,6 +211,8 @@ export const dreamPresets = {
 export type DreamPreset = keyof typeof dreamPresets
 
 export interface DreamOptions {
+  /** Select a named model function for this generation, including checks and reviews. Defaults to the journal's ask. */
+  client?: string
   /** Start from the options of a measured recipe. Others given here take precedence. */
   preset?: DreamPreset
   /** Most rows of a prompt, with those of earlier dreams. Defaults to 12. */
@@ -220,7 +232,7 @@ export interface DreamOptions {
   /** Delete what was summarized once the dream is applied. That can't be undone. Needs a check. Defaults to false. */
   deleteOriginals?: boolean
 }
-const optionNames = ['preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals'] as const satisfies (keyof DreamOptions)[]
+const optionNames = ['client', 'preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals'] as const satisfies (keyof DreamOptions)[]
 
 /** What of a prompt is counted, and how much there is room for. */
 export interface Room {
@@ -230,7 +242,7 @@ export interface Room {
 }
 
 /** Options once all of them are known. */
-export interface PlanOptions extends Required<Omit<DreamOptions, 'preset' | 'maxPromptBytes' | 'recipe'>> {
+export interface PlanOptions extends Required<Omit<DreamOptions, 'client' | 'preset' | 'maxPromptBytes' | 'recipe'>> {
   recipe: Required<DreamRecipe>
   room: Room
   /** Added to the instructions. */

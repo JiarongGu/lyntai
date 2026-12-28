@@ -7,7 +7,8 @@ import type { MemoryEngine } from '../core/engine.ts'
 import { ArgumentError, InvalidDataError, UnsupportedError } from '../core/errors.ts'
 import { coreOf, GraphMemory } from '../core/graph/engine.ts'
 import { vectorCollection } from '../core/keys.ts'
-import type { Ask, Awaitable, Cancel } from '../core/models.ts'
+import type { Awaitable, Cancel } from '../core/models.ts'
+import type { DreamAsk } from './records.ts'
 import { onlyKnown } from '../core/options.ts'
 import type { Grade } from '../core/records.ts'
 import type { GraphLink, GraphNode, GraphStore } from '../core/store.ts'
@@ -50,7 +51,8 @@ export interface DreamSourcePolicy {
 export interface DreamJournalOptions {
   /** Keeps the journals, each in a disabled entry of kind `dream.journal`, and the notes to dream over. */
   notes: CuratedStore
-  ask: Ask
+  ask?: DreamAsk
+  clients?: Readonly<Record<string, DreamAsk>>
   /** The engine with the entries to read, or a composite that has it as a member. */
   engine?: MemoryEngine
   /** The store of that engine. Defaults to the one of a `graphMemory`. */
@@ -65,7 +67,7 @@ export interface DreamJournalOptions {
   /** Defaults to the time of the system. */
   now?: () => Date
 }
-const optionNames = ['notes', 'ask', 'engine', 'graph', 'log', 'conversations', 'policy', 'vectors', 'now'] as const satisfies (keyof DreamJournalOptions)[]
+const optionNames = ['notes', 'ask', 'clients', 'engine', 'graph', 'log', 'conversations', 'policy', 'vectors', 'now'] as const satisfies (keyof DreamJournalOptions)[]
 const policyNames = ['grade', 'isOriginalNote', 'isOriginalEvent', 'isOriginalNode', 'isOriginalLogEntry', 'removeOriginal', 'related'] as const satisfies (keyof DreamSourcePolicy)[]
 
 /** Most rules in the context. */
@@ -121,7 +123,7 @@ export type DreamJournal = ReturnType<typeof dreamJournal>
  */
 export function dreamJournal(options: DreamJournalOptions) {
   onlyKnown('dreamJournal', options, optionNames)
-  const { notes, ask, engine, graph, log, conversations, policy = {}, vectors, now = () => new Date() } = options
+  const { notes, ask, clients = {}, engine, graph, log, conversations, policy = {}, vectors, now = () => new Date() } = options
   onlyKnown('policy', policy, policyNames)
   const underway = new Map<number, Underway>()
 
@@ -275,7 +277,10 @@ export function dreamJournal(options: DreamJournalOptions) {
      * the defaults. An error or an unusable reply of the model is noted in `after.calls`, and what was read for it stays unread.
      */
     async dream(book: number, options?: DreamOptions, cancel?: Cancel): Promise<DreamPlan> {
-      const resolved = options && planOptions(options), under = underwayOf(book)
+      const resolved = options && planOptions(options), client = options?.client
+      const selected = client === undefined ? ask : Object.hasOwn(clients, client) ? clients[client] : undefined
+      if (resolved && !selected) throw new ArgumentError(`No dream model named '${client ?? 'ask'}'.`)
+      const under = underwayOf(book)
       if (under.isClearing) throw new Error('This journal is being cleared.')
       under.count++
       try {
@@ -287,7 +292,7 @@ export function dreamJournal(options: DreamJournalOptions) {
           corrected: before.intuitions.filter(({ correctedAt }) => correctedAt).flatMap(({ claim }) => [claim.text, displayText(claim)]), ...(policy.related && { related: (source) => policy.related!(source) }),
           // by the index of words alone, for anything else could ask an embedder
           ...(store && { matching: async (text, limit) => (await store.seed(name!, selection.taskKey, selection.scope, text, limit)).filter(({ matched }) => matched === true).map(({ id }) => `graph/${id}`) }),
-        }, { ask }, resolved, { now, cancel: own })
+        }, { ask: selected!, client }, resolved, { now, cancel: own })
         return new DreamPlan(before, generation)
       } finally {
         if (--under.count === 0) {

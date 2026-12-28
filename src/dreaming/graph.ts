@@ -170,9 +170,11 @@ export class DreamGraph {
   /** Search, and arrange the page if you want to. It keeps the limit and the character budget of the query. */
   async recall(query: MemoryQuery, arrangement: DreamArrangement = {}, cancel?: Cancel): Promise<DreamPage> {
     onlyKnown('arrangement', arrangement, ['blend'] satisfies (keyof DreamArrangement)[])
-    const own = await this.index.recall(query, cancel), { blend } = arrangement
+    const { blend } = arrangement
+    if (blend) onlyKnown('blend', blend, ['lens', 'count', 'lead'])
+    const own = await this.#search(query, cancel)
     if (!blend) return this.#page(own, own.items)
-    const { items: other } = await this.index.recall({ ...query, lens: blend.lens }, cancel), limit = query.limit ?? Math.max(own.items.length, other.length), given = Math.min(Math.max(blend.count, 0), limit)
+    const { items: other } = await this.#search({ ...query, lens: blend.lens }, cancel), limit = query.limit ?? Math.max(own.items.length, other.length), given = Math.min(Math.max(blend.count, 0), limit)
     const order = blend.lead ? [...other.slice(0, given), ...own.items, ...other.slice(given)] : [...own.items.slice(0, limit - given), ...other, ...own.items.slice(limit - given)]
     const seen = new Set<string>(), page: MemoryItem[] = []
     let spent = 0
@@ -187,6 +189,34 @@ export class DreamGraph {
       page.push(item)
     }
     return this.#page(own, page)
+  }
+
+  async #search(query: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
+    const page = await this.index.recall(query, cancel)
+    return query.lens === 'lookup' ? this.#originals(page, query, query.limit ?? 10, cancel) : page
+  }
+
+  /** A matching dream lends its place to its witnesses. A folded dream can have none left. */
+  async #originals(page: MemoryRecall, { taskKey, charBudget = Infinity }: Pick<Expansion, 'taskKey' | 'charBudget'>, limit: number, cancel?: Cancel): Promise<MemoryRecall> {
+    const seen = new Set<string>(), items: MemoryItem[] = []
+    let spent = 0
+    for (const hit of page.items) {
+      const cited = this.#of(hit.reference).filter(isCitation)
+      const originals: MemoryItem[] = []
+      for (const { to } of cited) {
+        const { items: [source] } = await this.index.expand({ reference: to, taskKey, hops: 0, lens: 'lookup', detail: 'full', chosen: false }, cancel)
+        if (source) originals.push(source)
+      }
+      for (const item of originals.length ? originals : [hit]) {
+        if (items.length >= limit) return { ...page, items }
+        const key = refKey(item.reference), cost = costOf(item)
+        if (seen.has(key) || (items.length && item.grade !== 'authoritative' && spent + cost > charBudget)) continue
+        seen.add(key)
+        spent += cost
+        items.push(item)
+      }
+    }
+    return { ...page, items }
   }
 
   #page(recall: MemoryRecall, some: readonly MemoryItem[]): DreamPage {
@@ -223,6 +253,9 @@ export class DreamGraph {
     const opened = await this.index.expand(request.lens === 'wander' ? { ...request, lens: openLens } : request, cancel), { hops = 1, detail = 'headline', charBudget = Infinity, taskKey } = request
     let items: readonly MemoryItem[] = opened.items
     const [seed] = items
+    if (request.lens === 'lookup' && seed && Object.hasOwn(seed.metadata ?? {}, 'dream.kind')) {
+      return this.#originals({ ...opened, items: [seed] }, request, Infinity, cancel)
+    }
     if (hops > 0 && seed && Object.hasOwn(seed.metadata ?? {}, 'dream.kind')) items = [seed, ...await this.#follow([seed], new Set([refKey(seed.reference)]), detail, taskKey, cancel, { citations: true, budget: charBudget - costOf(seed) })]
     return { ...opened, items: this.#related(items) }
   }

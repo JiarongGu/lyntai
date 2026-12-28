@@ -1,14 +1,14 @@
 // Asking the model, and reading what it says. A reply that can't be used is noted of the call and stops nothing.
 
-import { isStopped, type Ask, type Cancel } from '../core/models.ts'
+import { isStopped, type Cancel } from '../core/models.ts'
 import { flag, listOf, objectOf, orNull, parsed, text, whole, type Parsed } from './json.ts'
-import type { DreamCall, PlanOptions } from './records.ts'
+import type { DreamAsk, DreamCall, PlanOptions } from './records.ts'
 import type { Asked } from './words.ts'
 
 /** Who proposes, and who checks and reviews. */
 export interface Model {
-  ask: Ask
-  checkedBy?: Ask
+  ask: DreamAsk
+  client?: string
 }
 
 export const citation = objectOf<{ source: number; quote: string | null }>({ source: whole, quote: text })
@@ -24,12 +24,20 @@ export const review = objectOf<{ target: number; source: number; outcome: string
 
 /** The list named `field` in the reply, unread, or an empty one if there is none. */
 export async function asked(model: Model, isChecking: boolean, { instructions, schema }: Asked, field: string, data: string, { maxTokens }: Pick<PlanOptions, 'maxTokens'>, cancel?: Cancel): Promise<{ call: DreamCall; rows: Parsed[] }> {
-  const { ask, checkedBy = ask } = model, client = isChecking && checkedBy !== ask ? 'checkedBy' : 'ask'
-  const said = (status: DreamCall['status'], rows: Parsed[] = [], issue?: string) => ({ call: { client, status, ...(issue !== undefined && { issue }), rejected: 0, checking: isChecking }, rows })
+  const { ask, client = 'ask' } = model
+  let attempt: Pick<DreamCall, 'provider' | 'model' | 'usage'> = {}
+  const said = (status: DreamCall['status'], rows: Parsed[] = [], issue?: string) => ({ call: { client, ...attempt, status, ...(issue !== undefined && { issue }), rejected: 0, checking: isChecking }, rows })
   let reply: string
   try {
-    reply = await (isChecking ? checkedBy : ask)({ system: instructions, user: data, schema, maxTokens, temperature: 0 }, cancel)
+    const answer = await ask({ system: instructions, user: data, schema, maxTokens, temperature: 0 }, cancel)
     cancel?.signal?.throwIfAborted()
+    if (typeof answer === 'string') reply = answer
+    else {
+      const { provider, model, usage, failure, text } = answer
+      attempt = { provider, model, usage }
+      if (failure !== undefined) return said('failed', [], failure)
+      reply = text ?? ''
+    }
   } catch (error) {
     if (isStopped(cancel)) throw error
     return said('failed', [], String(error))
