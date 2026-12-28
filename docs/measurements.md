@@ -138,7 +138,9 @@ Five trials stored the fair in a SQLite graph, dreamt once with 60 rows and repl
 
 ### A trial check that sees dates
 
-**These figures come from a changed copy. The package doesn't work this way.** Proposals are made from rows with dates, while a check gets the text of the sources alone, as in the .NET code. In the copy `cited` in `src/dreaming/checks.ts` returned `{ date, text }`, with the day as the proposer sees it. The instructions of the check and everything else stayed the same. Whether to change the package is still open.
+**These figures come from a changed copy. The package doesn't work this way.** Proposals are made from rows with dates, while a check gets the text of the sources alone, as in the .NET code. In the copy `cited` in `src/dreaming/checks.ts` returned `{ date, text }`, with the day as the proposer sees it. The instructions of the check and everything else stayed the same.
+
+The package keeps its check without dates. A dream may be vague. For an exact date read the originals, which `lookup` returns.
 
 First, the texts accepted in the nights above, with either wording. Each cell shows how many were marked as intuitions. Links are never marked.
 
@@ -168,14 +170,14 @@ Last, 31 claims with a known answer were judged three times by each check. They 
 | Guess at a cause or outcome | 6 / 24 / 0 | 6 / 24 / 0 | 6 / 8 / 0 / 1 | 5 / 6 / 0 / 4 |
 | Faithful, without a date | 24 / 0 / 0 | 24 / 0 / 0 | 12 / 0 / 0 / 0 | 12 / 0 / 0 / 0 |
 
-What this means for a decision:
+What dates changed in the trial:
 
 - With the usual check the mark says little about a dated text, because right and wrong dates get it alike. It also refused five right dates.
-- With dates the mark is left for guesses. A date that follows from the day of a message no longer counts as one.
-- **A wrong date then costs the whole text.** The usual check mostly keeps it with a mark. The copy refuses it along with anything else it says.
-- Haiku let 12 of 43 moved dates pass.
+- With dates the mark was left for guesses. A date that follows from the day of a message no longer counted as one.
+- **A wrong date then cost the whole text.** The usual check mostly keeps it with a mark. The copy refused it along with anything else it said.
+- Haiku still let 12 of 43 moved dates pass.
 - A check took about 160 to 280 more input tokens. Output did not rise.
-- It would depart from the .NET library, which was read for this and not run.
+- The .NET library was read for this and not run.
 
 The copy judged existing texts only. No full night ran with it. `check: 'hard'`, folds and the later review of intuitions, which gets no dates either, were not tried. The same reader as above wrote the claims and judged the results.
 
