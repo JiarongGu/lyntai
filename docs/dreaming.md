@@ -299,7 +299,7 @@ The `derived` query or lens option controls recall.
 | Value | What readers see |
 | --- | --- |
 | `'sources'` | Built-in `lookup` searches generated text too, then returns the original entries. Direct matches among the originals rank first within a group. `reach.from` can identify the derived match. |
-| `'itself'` | Default for `wander` and ordinary recall. A matched dream can appear ahead of its sources. Open it with `expand` to inspect them. |
+| `'itself'` | Default for `wander` and ordinary recall. A matched dream can appear ahead of its sources. Ordinary recall and walks also reach a dream from an entry it was made of. Open it with `expand` to inspect its sources. |
 | `'nothing'` | Ignore derived entries and derived paths in recall and walks. Existing ties may already have affected retention. |
 
 With `'sources'`, a dream can stand in when no originals qualify in this scope or kind,

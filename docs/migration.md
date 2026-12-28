@@ -78,6 +78,9 @@ read-only open does the same in memory.
 | show `tellMatters` output to people or compare it | `- Call Mei.` | `- [7] Call Mei.`, so that a model can end it. For the old form pass `matters.map(({ headline, content }) => ({ headline, content }))`. |
 | parse the reason of a corrected hunch | `entry 12 says otherwise` | Call `memory.ties([hunchId], ['disputes'])`. The `from` of the tie is the entry. |
 | read or show `metadata.understanding` of a companion | JSON with IDs. | Use `trace` or `recall` of the companion. The raw text is in `internal`. |
+| rely on how many entries `prune` deletes | Everything `count` calls faded, unless protected. | It deletes fewer. An entry stays while ties or novelty [could have kept one of its age](files.md#delete-data). Raise `below` to delete more. |
+| call `end` with `by` for an entry that was already replaced by another | `false` if a reason was stored. | It throws and names the replacement, with or without a reason. |
+| call `due` exactly `quietDays` after a mention | Due. | Due from the next millisecond, as in the .NET library. |
 | build a `Dream` object yourself in TypeScript | No `dropped`. | Add `dropped: []`. Drafts you got from `dream`, even ones saved by 0.2, work as they are. |
 | cache or script replies in `ask` or `checkedBy` | One call per request. | An unreadable reply gets the same request once more, so don't return the bad one from a cache. A batch of checks takes at most four calls. |
 | read the reply of `memory_remember` or `note_unsettled` when the tool has `where` | Always an `id`. | There is a `message` and no `id` if `where` hides the entry just written. |
@@ -171,6 +174,14 @@ The Node API uses functions, options and plain data. These are the remaining dif
 | Correction for vectors close to everything | Supply a channel if needed. The measured gain was small and more unrelated entries appeared. |
 | Three age measures, use counts, per-policy numbers and their provenance | The port tracks one age position. Changing `aging` doesn't recompute earlier history. Use entry dates, `metadata`, custom `forgetting` and `onUsed`. |
 | Ranking everything that a widened search finds | When ended entries fill places, both libraries read further. Here the candidate pool keeps its size, so ended entries don't change how the others rank. |
+| Chinese and other scripts without spaces searched by three characters | [Pairs of characters](reading.md#what-a-search-can-show) are indexed instead, so results come in another order. In 80 queries of four characters up to a whole sentence, 78 had the same first result and 271 of 591 results were shared. In 89 queries of two characters with fewer than ten matches, both found the same entries. |
+| A sixth similarity tie on a first write | `SimilarityK` is 5 there, but the search asks for one more to leave out the entry itself, and a new entry ties to that one too. Here `bySimilarity` ties the five nearest on every write. |
+| Text budgets that count only the current text | `charBudget` also counts earlier versions and reasons, since they are returned as well. An entry with a long history can take the place of a neighbor. |
+| The reason `settled` where none is given for settling a matter | Pass `reason` in the outcome of `settle`. Without one, none is stored. |
+| Stories led by a conversation (`FeelingWander`) | `retrace` goes by story names and [stated relationships](reading.md#reconstruct-a-story). A conversation is often about many things. Use `entries` with the `metadata` of the conversation to read it whole. |
+| Dreams in a view of their own | Dreams are entries here. Ordinary recall and walks follow their ties within the same limit, where the .NET recall skips these ties and its walk adds up to two results beyond the limit. Set `derived: 'nothing'` to leave dreams out. |
+| One changed source hides a whole series of dreams until you undo it | Only results made from that source disappear. The next night goes on without an undo. |
+| Dream replies that can't be read come back as a status | [`dream` rejects](dreaming.md#find-a-missing-result) after a second try. Neither library loses the entries it was reading. |
 | Ranking points per candidate | Rankings return order. `explain` exposes `places` and `measures` without a comparable final score. |
 | Defer subject labeling after a failed embedding for a joint retry | Annotation runs independently. `reindex` retries vectors only. |
 | Hunch confirmation counts as of a date | `hunches` reports present groups. Inspect `validity` to see when a hunch was rejected. |
