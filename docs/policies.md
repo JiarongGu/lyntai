@@ -31,7 +31,7 @@ assert.ok(page.candidates.length >= 2)
 | `lenses` | `lookupLens` and `wanderLens`. Add or override by name. |
 | `annotate`, `verify` | Off. Supply `askAnnotation`, `askVerification`, `scoringVerification` or your own policy. |
 
-Custom policies can implement the exported contracts. Supply `ageComposition`, `salienceComposition` and `retentionComposition` to control how contributions combine. Use `checkProvenance` for bit assignments, `packProvenance` and `fitsProvenance` for stored contributions. The JavaScript number representation supports bits 0 through 52.
+Custom policies can implement the exported contracts. Supply `ageComposition`, `salienceComposition` and `retentionComposition` to control how contributions combine. Use `checkProvenance` for bit assignments, `packProvenance` and `fitsProvenance` for stored contributions. Bits 0 through 31 are reserved for the package. Use bits 32 through 62 for your policies. Use a bigint such as `1n << 62n` for high bits. The stores and `unpackProvenance` return a number for safe integers and a bigint for larger combinations.
 
 ## Defaults that affect cost
 

@@ -12,11 +12,13 @@ The compatibility test opens a fixture written by the code at `1ef85b2`, checks 
 
 Select the same engine, task and scope names as the writer. A bare graph and the graph inside `defaultMemory` have different defaults for salience retention. Use [the engine guide](api.md) and [policy defaults](policies.md) to reproduce the original setup. The folder adapter and SQL stores use the corresponding memory formats. Close any existing folder writer before changing runtimes.
 
-Use `importDatabase(from, to)` to extract supported tables into a new SQLite database. Inspect `imported`, `left` and `notDeleted` in the result. For individual tasks and scopes use [portable lines](files.md#transfer-entries).
+For a populated .NET file, the same version check applies on both runtimes. If a feature already present in the file lacks a migration through `202612250725`, open it read-only or use `importDatabase(from, to)` to extract supported tables into a new SQLite database. Stop the writer first. Inspect `imported`, `left` and `notDeleted` in the result. For individual tasks and scopes use [portable lines](files.md#transfer-entries).
+
+See [the port and test inventory](test-coverage.md) for the implementation locations, comparisons and test counts.
 
 ## Differences from Lyntai for .NET
 
 - One ES module package exposes functions, string choices, options and plain objects. TypeScript interfaces describe the contracts. Pass stores and functions directly in place of service registration, provider clients and builders. The PostgreSQL adapter has a separate entry point and accepts a driver owned by the application.
-- Use promises, async iterables, `{ signal }`, JavaScript `Date` and millisecond durations. Times carried as `Date` have millisecond precision. Numeric IDs and policy bits use JavaScript safe integers. Policy bits run through 52. Public references use string IDs. Vector data uses `Float32Array`.
+- Use promises, async iterables, `{ signal }`, JavaScript `Date` and millisecond durations. Times carried as `Date` have millisecond precision. Numeric IDs use JavaScript safe integers. Policy bits use numbers or bigints through bit 62. Synchronous store operations check cancellation at call boundaries. Public references use string IDs. Vector data uses `Float32Array`.
 - Call the [dream journal](dreaming.md) explicitly. It has no scheduler. Choose `v2` or `v7` for the measured settings, or supply each switch and check separately.
 - A dream graph's `lookup` returns the available originals behind a matching dream. A dream can stand in when its originals are gone. The raw engine result remains available for inspection.

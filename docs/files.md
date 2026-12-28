@@ -67,6 +67,16 @@ Import `postgresStores` from `lyntai/postgres`. Install your preferred driver se
 
 Use PostgreSQL 12 or later with `pg_trgm`. The automatic schema mode runs migrations before the first statement. With `{ schema: 'manual' }`, call `await stores.migrate()` yourself. Vector tables are created on first use in either mode and require pgvector. Queries use parameters and the `lyntai_` table prefix.
 
+## Implement a store
+
+Use `GraphStore`, `WordStore`, `CuratedStore` or `VectorStore` for the operations an engine needs. Pass an optional `{ signal }` as the final parameter to a data operation. Use `undefined` for any skipped optional parameters. A signal that is already aborted stops the call before it touches the store. Each graph method is one atomic step. Use `link(engine, from, to, kind, weight, symmetric)` to write one edge or `linkMany(engine, edges)` to commit a batch. Implement the optional methods your engine uses for history, operation keys, imports and maintenance. Use the corresponding contract in the source repository's `test/stores` to exercise an adapter.
+
+`graphSql` exports the common SQL statements with named parameters. Map the column aliases to lower camel case, materialize timestamps as `Date` values and preserve signed 64-bit provenance columns. Pass rows to `nodeFromRow`, `linkFromRow` or `reviewFromRow`. The first two take the current encoding time as a second argument. `graphSql.classify` and `graphSql.classifyConfirm` interpret the state after a conditional write changed no row.
+
+For keyword seeds use `graphSql.seedMatching(likeClause(query, columns))` and bind the clause's `parameters`. Supply column names and the dialect expression for `graphSql.prune` from trusted adapter code. Bind all user values separately.
+
+For a word store, `applyEviction` loads a scope with a size limit and calls the deletion callback only when rows exceed that limit. Pass the just-written ID to protect that row. `capEvictSql(mode, excludeWritten)` is the SQL alternative for a count limit. Set `excludeWritten` to true when binding a protected ID.
+
 ## Transfer entries
 
 Use the engine's portable lines for a task or one scope. Keep the lines in order. Graph import returns `imported`, `alreadyPresent`, `links`, `linksDropped` and `skipped`. Check these counts. The example buffers all lines for clarity. For large transfers pass a writer and an async iterable.
