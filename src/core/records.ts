@@ -201,7 +201,7 @@ export interface SeedRank {
   relevance?: number
 }
 
-export const rankIn = (ranks: readonly SeedRank[], source: string): number | undefined => ranks.find((r) => r.source === source)?.rank
+export const rankIn = (ranks: readonly SeedRank[] | null | undefined, source: string): number | undefined => ranks?.find((r) => r.source === source)?.rank
 
 /**
  * `floored` was dropped by the ranking, `cut-by-limit` missed the page, `filtered-by-verifier` was judged not to answer,

@@ -1,11 +1,12 @@
 // A graph engine put together: its parts, checked against one another, and what reading and writing both need of them.
 
+import { selectEmbedder } from '../embedding.ts'
 import { ArgumentError, ArgumentRangeError } from '../errors.ts'
 import { minimumStability } from '../finite.ts'
 import { warn, isStopped, type Cancel, type Log } from '../models.ts'
 import { resolveAges } from '../policies/aging.ts'
 import {
-  isReservedKind, linkKinds, type Annotate, type DecayState, type Forgetting, type Lens, type Linking, type Ranking, type Salience, type SalienceComposition, type SeedKind, type SeedSource, type Traversal, type Verify,
+  decayState, isReservedKind, linkKinds, type Annotate, type DecayState, type Forgetting, type Lens, type Linking, type Ranking, type Salience, type SalienceComposition, type SeedKind, type SeedSource, type Traversal, type Verify,
 } from '../policies/contracts.ts'
 import { dsr } from '../policies/forgetting.ts'
 import { lookupLens, wanderLens } from '../policies/lenses.ts'
@@ -88,13 +89,14 @@ export class GraphCore {
   constructor(name: string, store: GraphStore, options?: GraphOptions, parts: GraphParts = {}) {
     checkParts(parts)
     this.name = name
+    if (!store) throw new ArgumentError(`Graph engine '${name}' needs a GraphStore.`)
     this.store = store
     this.options = resolveOptions(options)
     this.log = parts.log ?? warn
     this.now = parts.now ?? (() => new Date())
     this.forgetting = forgettingOf(parts)
     this.ages = resolveAges(parts.aging, parts.ageComposition)
-    this.vectors = new VectorProjection(name, parts.embedder, parts.vectors, this.log)
+    this.vectors = new VectorProjection(name, selectEmbedder(parts.embedder, this.options.vectorProviderId), parts.vectors, this.log)
     this.salience = salienceIn(parts.salience)
     this.salienceComposition = parts.salienceComposition ?? maximalSalience
     this.#ranking = parts.ranking ?? rankFusion()
@@ -179,7 +181,7 @@ export class GraphCore {
 
   stateOf(node: GraphNode): DecayState {
     const { recallCount, stability, difficulty, strength, signals } = node
-    return { age: this.ages.compose(node.ages, node.age), recallCount, stability, difficulty, strength, strengthAge: this.ages.compose(node.strengthAges, node.strengthAge), signals }
+    return decayState(this.ages.compose(node.ages, node.age), recallCount, stability, { difficulty, strength, strengthAge: this.ages.compose(node.strengthAges, node.strengthAge), signals })
   }
 
   /** How well an entry is still remembered, from 0 to 1. */

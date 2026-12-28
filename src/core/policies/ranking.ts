@@ -87,12 +87,12 @@ export function rankFusion(options: RankFusionOptions = {}): Ranking {
     }
     // Asked of all of them at once, or two scales would mix. What was reached over links has no rank of its own beside matches
     // that do. Only where nothing has one, as with candidates from elsewhere, does the relevance itself order them
-    const anyRanks = found.some(({ ranks }) => ranks.length > 0)
+    const anyRanks = found.some(({ ranks }) => ranks?.length)
     const byRelevance = anyRanks ? undefined : by(relevanceWeight, (c) => c.node.relevance, false)
     const relevance = (c: Candidate, i: number): number => {
       if (byRelevance) return byRelevance(i)
       let sum = 0
-      for (const { rank } of c.ranks) sum += relevanceWeight / (k + rank)
+      for (const { rank } of c.ranks ?? []) sum += relevanceWeight / (k + rank)
       return sum
     }
     const retrievability = by(retrievabilityWeight, (c) => c.retrievability, false), salience = by(salienceWeight, (c) => salienceOf(c.node.signals), false)

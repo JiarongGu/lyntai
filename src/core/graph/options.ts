@@ -6,6 +6,8 @@ import type { VectorStore } from '../stores.ts'
 
 /** Numbers and switches of a graph engine. */
 export interface GraphOptions {
+  /** Use only this provider for writes, queries and reindexing. A blank or absent ID allows fallback in order. */
+  vectorProviderId?: string
   /** How far a recall follows links, and the most an expansion can. Defaults to 2. 0 turns it off. */
   hops?: number
   /** Characters an expansion returns unless it says otherwise. Unlimited by default. 0 keeps the opened entry alone. */
@@ -92,16 +94,17 @@ export interface GraphParts {
   /** Lenses beside `lookup` and `wander`, or in their place. */
   lenses?: Readonly<Record<string, Lens>>
   /** With `vectors`, compares every write with what is there. Add `semanticSeeds` to `seeds` to search by meaning. */
-  embedder?: Embedder
+  embedder?: Embedder | readonly Embedder[]
   vectors?: VectorStore
   now?: () => Date
   log?: Log
 }
 
-type Unset = 'expandCharBudget' | 'maxContentChars' | 'authoritativeReserve' | 'recallReinforceCap' | 'verificationDepth'
+type Unset = 'expandCharBudget' | 'maxContentChars' | 'authoritativeReserve' | 'recallReinforceCap' | 'verificationDepth' | 'vectorProviderId'
 export type ResolvedOptions = Required<Omit<GraphOptions, Unset>> & Pick<GraphOptions, Unset>
 
 const optionNames: Record<keyof GraphOptions, true> = {
+  vectorProviderId: true,
   hops: true, expandCharBudget: true, minRetrievability: true, headlineChars: true, maxContentChars: true, coRecallCap: true, authoritativeReserve: true, annotationContext: true, annotationKnownSubjects: true,
   skipAnnotationWithoutVector: true, candidateMultiplier: true, widenedCandidateLimit: true, defaultLimit: true, similarityK: true, minSimilarity: true, similarCountFloor: true, edgeHalfLife: true, expansionRetrievabilityFloor: true,
   logReviews: true, reinforcement: true, reinforceOn: true, recallReinforceCap: true, verificationFilters: true, verdictCombination: true, verificationDepth: true, reviewLogCap: true, reindexBatchSize: true, receiptRetention: true,

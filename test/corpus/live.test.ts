@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   askAnnotation, askVerification, dsr, graphMemory, lexicalSeeds, memoryGraph, memoryVectors, perWrite, semanticSeeds,
-  type Ask, type Embedder, type Verify,
+  multiplicative, rankFusion, type Ask, type Embedder, type Ranking, type Verify,
 } from '../../src/index.ts'
 import { say } from '../core/engine-fakes.ts'
 import { generateCorpus, lexicons } from './corpus.ts'
@@ -112,4 +112,34 @@ test('a live vector index alone still reaches none of these paraphrases', vector
 test('a semantic seed of five makes a paraphrase reachable', vector, async () => {
   assert.equal(await hits(live.embedder, 0, 500), 0)
   assert.ok(await hits(live.embedder, 5, 500) > 0)
+})
+
+async function semanticProbe(ranking?: Ranking) {
+  const embedder = live.embedder!, vectors = memoryVectors(), warnings: string[] = []
+  const log = ({ message }: { message: string }) => { warnings.push(message) }
+  const engine = graphMemory('e', memoryGraph(), {}, {
+    aging: [perWrite()], embedder, vectors, ranking, log,
+    seeds: [lexicalSeeds(), semanticSeeds({ embedder, vectors, k: 5, log })],
+  })
+  const target = await engine.remember(say('the meeting was postponed until next week'))
+  for (let i = 0; i < 20; i++) await engine.remember(say('unrelated note about item ' + i))
+  const found = async (limit: number) => (await engine.recall({ taskKey: 't', scope: 's', query: 'conference delayed', limit }))
+    .items.some(item => item.reference.id === target.reference.id)
+  return { found, warnings }
+}
+
+test('a live semantic seed reaches the paraphrase but the default top five lose it', vector, async () => {
+  const { found, warnings } = await semanticProbe()
+  assert.equal(await found(5), false)
+  assert.equal(await found(500), true)
+  assert.deepEqual(warnings, [])
+})
+
+test('none of the five measured rankings promotes the live paraphrase to the first five', vector, async () => {
+  for (const ranking of [rankFusion(), rankFusion({ relevanceWeight: 8 }), rankFusion({ k: 1 }),
+    rankFusion({ k: 1, relevanceWeight: 8 }), multiplicative()]) {
+    const { found, warnings } = await semanticProbe(ranking)
+    assert.equal(await found(5), false)
+    assert.deepEqual(warnings, [])
+  }
 })

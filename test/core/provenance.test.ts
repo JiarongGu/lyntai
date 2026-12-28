@@ -45,6 +45,16 @@ test('the curve of this package does not declare the bit of the one that is gone
 
 test('the salience policy of this package declares exactly one bit', () => assert.ok(isSingleBit(structuralSalience().provenance)))
 
+test('each family of shipped policies has unique single bits and a consumer cannot claim one', () => {
+  for (const family of [[dsr()], [structuralSalience()]]) {
+    const bits = family.map(policy => policy.provenance)
+    assert.ok(bits.every(isSingleBit))
+    assert.equal(new Set(bits).size, bits.length)
+    assert.equal(isSingleBit(3), false)
+    assert.throws(() => checkProvenance([...bits, bits[0]!], i => `policy ${i}`), ArgumentError)
+  }
+})
+
 test('the bit in use and the one that is gone stay valid beside each other', () => {
   assert.ok(isSingleBit(retired))
   assert.notEqual(retired, dsr().provenance)

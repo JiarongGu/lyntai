@@ -31,8 +31,9 @@ export class VectorProjection {
   }
 
   get isWired(): boolean { return this.#vectors !== undefined }
-  /** Whether writes are embedded. */
-  get enriches(): boolean { return this.#vectors !== undefined && this.#embedder !== undefined }
+  /** An outage can prevent an expected vector even if the model was never called. */
+  get expectsVector(): boolean { return this.isWired && this.#embedder !== undefined }
+  get enriches(): boolean { return this.expectsVector && this.#embedder!.available !== false }
   /** Whether a stored vector can be read back. */
   get isReadable(): boolean { return this.#vectors?.get !== undefined }
 
@@ -41,6 +42,7 @@ export class VectorProjection {
   }
 
   async embed(texts: string[], cancel?: Cancel): Promise<Float32Array[]> {
+    if (!this.enriches) throw new Error('No embedding provider is available.')
     const vectors = (await this.#embedder!.embed(texts, 'document', cancel)).map((vector) => Float32Array.from(vector))
     if (vectors.length !== texts.length) throw new Error(`the embedder returned ${vectors.length} vectors for ${texts.length} texts`)
     if (!vectors.every((vector) => vector.length > 0 && vector.every(Number.isFinite))) throw new Error('the embedder returned a vector that is empty or holds something other than finite numbers')

@@ -1,7 +1,7 @@
 // Finding by meaning alone: texts and their vectors, one collection for each task and scope, and an engine over them.
 
 import type { MemoryEngine } from './engine.ts'
-import { UnsupportedError } from './errors.ts'
+import { ArgumentError, UnsupportedError } from './errors.ts'
 import { compareOrdinal, contentId, contentKey, semanticCollection, semanticPrefix, semanticScopeOf } from './keys.ts'
 import { plainItem, refuseAuthoritative, refuseUnheld } from './lexical.ts'
 import { isStopped, warn, type Cancel, type Embedder, type Log } from './models.ts'
@@ -39,10 +39,11 @@ export interface SemanticStoreOptions {
 export function semanticStore(options: SemanticStoreOptions): SemanticMemory {
   onlyKnown('semanticStore', options, ['embedder', 'vectors', 'log'] satisfies (keyof SemanticStoreOptions)[])
   const { embedder, vectors, log = warn } = options
+  if (embedder !== undefined && typeof embedder?.embed !== 'function') throw new ArgumentError('semanticStore needs an embedder with an embed function.')
   let isToldUnlistable = false
 
   async function embed(text: string, role: 'document' | 'query', cancel?: Cancel): Promise<Float32Array> {
-    if (!embedder) throw new Error('Semantic memory needs to embed. Pass an `embedder` to `semanticStore`.')
+    if (!embedder || embedder.available === false) throw new Error('Semantic memory needs to embed. Pass an available `embedder` to `semanticStore`.')
     cancel?.signal?.throwIfAborted()
     const [vector, ...others] = await embedder.embed([text], role, cancel)
     if (!vector || others.length > 0) throw new Error(`the embedder returned ${vector ? others.length + 1 : 0} vectors for 1 text`)
@@ -110,6 +111,7 @@ export class SemanticMemoryEngine implements MemoryEngine {
   readonly #log: Log
 
   constructor(name: string, semantic: SemanticMemory, options: SemanticOptions = {}) {
+    if (!semantic) throw new ArgumentError(`Semantic engine '${name}' needs SemanticMemory.`)
     onlyKnown('semanticMemory', options, ['defaultK', 'log'] satisfies (keyof SemanticOptions)[])
     this.name = name
     this.#semantic = semantic

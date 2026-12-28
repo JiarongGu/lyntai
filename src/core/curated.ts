@@ -36,6 +36,7 @@ export class CuratedMemory implements MemoryEngine {
   readonly #log: Log
 
   constructor(name: string, store: CuratedStore, options: CuratedOptions = {}) {
+    if (!store) throw new ArgumentError(`Curated engine '${name}' needs a CuratedStore.`)
     onlyKnown('curatedMemory', options, ['kind', 'grade', 'log'] satisfies (keyof CuratedOptions)[])
     const { kind = 'memory', grade, log = warn } = options
     this.name = name

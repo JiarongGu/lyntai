@@ -1,9 +1,10 @@
 // Finding entries, opening one, and what a memory learns of either.
 
 import { randomUUID } from 'node:crypto'
+import { ArgumentError } from '../errors.ts'
 import type { Awaitable, Cancel } from '../models.ts'
 import { requireCount } from '../options.ts'
-import type { Candidate, Ranked, Ranking, SeedSource, Verification } from '../policies/contracts.ts'
+import { rankingCandidate, type Candidate, type Ranked, type Ranking, type SeedSource, type Verification } from '../policies/contracts.ts'
 import { competitionRanks } from '../policies/ranking.ts'
 import { admits, refKey, type CandidateOutcome, type Expansion, type ItemRelation, type Learning, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryWrite, type Reach, type RecallCandidate, type SeedRank, limits } from '../records.ts'
 import { validityOf, type GraphEdgeWrite, type GraphNeighbour, type GraphNode, type GraphTouch, type ReviewWrite } from '../store.ts'
@@ -67,9 +68,16 @@ function guarded({ admits: wanted }: Extra): (node: GraphNode) => boolean {
 
 // ——— recall ———
 
+function checkReading(value: unknown): void {
+  if (value !== 'current' && value !== 'history' && !(value instanceof Date && Number.isFinite(value.getTime()))) {
+    throw new ArgumentError('Choose one validity reading, either current, history or a valid Date.')
+  }
+}
+
 export async function recall(core: GraphCore, query: MemoryQuery, { learns = true, extra = {} }: { learns?: boolean; extra?: Extra } = {}, cancel?: Cancel): Promise<Read> {
   cancel?.signal?.throwIfAborted()
   const { options } = core, read = core.lensed(query.lens, query.ranking, extra.seeds), ranking = extra.ranked ? extra.ranked(read.ranking) : read.ranking, { validity = 'current', explain = false } = query
+  checkReading(validity)
   const nothing = (candidates: RecallCandidate[] = [], gathered: GraphNode[] = []): Read => ({ recall: { items: [], ran: [], ...(explain && { candidates }) }, nodes: [], gathered })
   const limit = query.limit ?? options.defaultLimit
   requireCount(query.spanChars ?? limits.spanChars, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
@@ -88,7 +96,7 @@ export async function recall(core: GraphCore, query: MemoryQuery, { learns = tru
   }
   const all = gathered.map(({ node }) => node), isFound = new Set(found)
   const outside = explain ? gathered.filter((one) => !isFound.has(one)).map(({ node, ranks, hop }): RecallCandidate => ({ reference: core.refOf(node.id), outcome: 'outside-validity', ranks, hop })) : []
-  const candidates = found.map(({ node, hop, ranks }): Candidate => ({ node, retrievability: core.retrievability(node), hop, ranks }))
+  const candidates = found.map(({ node, hop, ranks }) => rankingCandidate(node, core.retrievability(node), hop, ranks))
   const ranked = pinFirst(ranking(candidates, { limit, engine: core.name }), new Map(found.flatMap(({ node, pin }) => (pin === undefined ? [] : [[node.id, pin]]))))
   if (ranked.length === 0 && candidates.length === 0) return nothing(outside, all)
 
@@ -188,7 +196,8 @@ async function gather(core: GraphCore, query: MemoryQuery, read: LensedRead, lim
 }
 
 async function gatherWindow(core: GraphCore, query: MemoryQuery, read: LensedRead, window: number, wanted: number, isAdmitted: (node: GraphNode) => boolean, { load, leadsOn }: Extra, cancel?: Cancel): Promise<{ gathered: Gathered[]; isCutShort: boolean }> {
-  const { name: engine, store } = core, request = { engine, store, query, limit: window }, found = new Map<number, Gathered>()
+  const { name: engine, store, options: { vectorProviderId } } = core
+  const request = { engine, store, query, limit: window, ...(vectorProviderId && { vectorProviderId }) }, found = new Map<number, Gathered>()
   let isCutShort = false
   for (const source of read.seeds) {
     cancel?.signal?.throwIfAborted()
@@ -265,6 +274,7 @@ function together(held: Gathered, next: Gathered, isItself: boolean): Gathered {
 export async function expand(core: GraphCore, expansion: Expansion, { learns = true, extra = {} }: { learns?: boolean; extra?: Extra } = {}, cancel?: Cancel): Promise<Read> {
   const { reference, taskKey, hops = 1, charBudget = core.options.expandCharBudget, detail = 'headline', validity = 'current', includedKinds, chosen = true, via } = expansion, { name, store, options } = core
   cancel?.signal?.throwIfAborted()
+  checkReading(validity)
   const read = core.lensed(expansion.lens, undefined), isLearning = learns && chosen, now = core.now(), holds = guarded(extra), id = core.owns(reference) ? idIn(reference.id) : undefined
   const node = id === undefined ? undefined : await store.get(name, id)
   if (!node || (taskKey !== undefined && node.taskKey !== taskKey)) return { recall: { items: [], ran: [] }, nodes: [], gathered: [] }

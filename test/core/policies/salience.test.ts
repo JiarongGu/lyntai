@@ -34,6 +34,7 @@ test('a ceiling below the neutral value is refused, and the neutral one is taken
   assert.throws(() => structuralSalience({ maxSalience: 0.5 }), ArgumentRangeError)
   assert.throws(() => salienceRetention({ maxSalience: 0.5 }), ArgumentRangeError)
   assert.throws(() => structuralSalience({ maxSalience: Infinity }), ArgumentRangeError)
+  assert.throws(() => structuralSalience({ maxSalience: NaN }), ArgumentRangeError)
   assert.equal(salienceRetention({ maxSalience: 1 }).maxStabilityFactor, 1)
 })
 

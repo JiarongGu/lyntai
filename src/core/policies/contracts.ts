@@ -2,6 +2,7 @@
 
 import type { Provenance } from '../provenance.ts'
 import type { Cancel } from '../models.ts'
+import { onlyKnown } from '../options.ts'
 import type { Grade, Learning, MemoryQuery, MemoryWrite, SeedRank, Signals } from '../records.ts'
 import type { AgeSample, GraphNeighbour, GraphNode, GraphStore, NeighbourRequest, PrecedingRequest } from '../store.ts'
 
@@ -19,6 +20,15 @@ export interface DecayState {
   /** Age of the latest of these. */
   strengthAge: number
   signals: Signals
+}
+
+type DecayOptions = Partial<Omit<DecayState, 'age' | 'recallCount' | 'stability'>>
+
+/** Build a state for a forgetting policy. Omitted link weights and ages are zero, difficulty is 5 and signals are empty. */
+export function decayState(age: number, recallCount: number, stability: number, options: DecayOptions = {}): DecayState {
+  onlyKnown('decayState', options, ['strength', 'strengthAge', 'signals', 'difficulty'] satisfies (keyof DecayOptions)[])
+  const { strength = 0, strengthAge = 0, signals = {}, difficulty = 5 } = options
+  return { age, recallCount, stability, strength, strengthAge, signals, difficulty }
 }
 
 export interface Forgetting {
@@ -92,6 +102,8 @@ export type SalienceComposition = (signals: readonly Signals[]) => Signals
 export type SeedKind = 'lexical' | 'semantic' | 'subject' | 'custom'
 
 export interface SeedRequest {
+  /** Select the same embedding provider as the graph's write path. */
+  vectorProviderId?: string
   engine: string
   store: GraphStore
   query: MemoryQuery
@@ -136,6 +148,11 @@ export interface Candidate {
   hop: number
   ranks: SeedRank[]
 }
+
+/** Build a ranking candidate. Leave out ranks when no seed source placed the entry. */
+export function rankingCandidate(node: GraphNode, retrievability: number, hop: number, ranks?: SeedRank[] | null): Candidate {
+  return { node, retrievability, hop, ranks: ranks ?? [] }
+}
 export interface Ranked {
   candidate: Candidate
   /** Comparable within one recall only. */
@@ -152,6 +169,12 @@ export interface VerificationCandidate {
   relevance: number
   content?: string
 }
+
+/** Build a candidate for a verifier. An omitted score means zero. Keep absent content distinct from an empty text. */
+export function verificationCandidate(id: string, headline: string, relevance = 0, content?: string): VerificationCandidate {
+  return { id, headline, relevance, ...(content !== undefined && { content }) }
+}
+
 export interface Verification {
   relevantIds: readonly string[]
   /** False for no opinion. */

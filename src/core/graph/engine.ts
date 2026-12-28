@@ -52,8 +52,8 @@ export class GraphMemory implements MemoryEngine {
   get embedsWithoutSeeding(): boolean { return this.#core.vectors.enriches && !this.#core.mightSeed('semantic') }
   /** Every write is annotated, and no channel finds an entry by its subjects. */
   get recordsSubjectsWithoutSeeding(): boolean { return this.#core.annotate !== undefined && !this.#core.mightSeed('subject') }
-  /** An embedder is passed in rather than named, so there is none that could be missing. */
-  get pinsWithoutIndex(): boolean { return false }
+  /** A provider was selected but the graph has nowhere to keep its vectors. */
+  get pinsWithoutIndex(): boolean { return !!this.#core.options.vectorProviderId?.trim() && !this.#core.vectors.isWired }
 
   async remember(write: MemoryWrite, cancel?: Cancel): Promise<MemoryWriteResult> {
     return remember(this.#core, write, cancel)

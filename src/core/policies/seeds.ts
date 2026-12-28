@@ -1,5 +1,6 @@
 // The channels a recall starts from. One that fails is told of and finds nothing, so the others still answer.
 
+import { selectEmbedder } from '../embedding.ts'
 import { ArgumentError } from '../errors.ts'
 import { vectorCollection, vectorPrefix } from '../keys.ts'
 import { isStopped, warn } from '../models.ts'
@@ -76,7 +77,7 @@ export function subjectSeeds(options: SubjectSeedOptions = {}): SeedSource {
 // ——— by meaning ———
 
 export interface SemanticSeedOptions {
-  embedder: Embedder
+  embedder: Embedder | readonly Embedder[]
   /** The same ones the engine writes to. */
   vectors: VectorStore
   /** Nearest entries to search for in each scope, and the most to return. Defaults to 20. */
@@ -94,6 +95,7 @@ export interface SemanticSeedOptions {
 export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
   onlyKnown('semanticSeeds', options, ['embedder', 'vectors', 'k', 'hubCorrection', 'log'] satisfies (keyof SemanticSeedOptions)[])
   const { embedder, vectors, k = 20, hubCorrection, log = warn } = options
+  if (!vectors || !selectEmbedder(embedder)) throw new ArgumentError('semanticSeeds requires both an embedder and vectors.')
   requireCount(k, 1, 'semanticSeeds', 'k', 'to search for nothing, leave the channel out.')
   if (hubCorrection !== undefined) {
     requireCount(hubCorrection, 1, 'semanticSeeds', 'hubCorrection', 'no neighbors measure nothing. Leave it out for no correction.')
@@ -136,7 +138,9 @@ export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
       const found: GraphNode[] = []
       let near: VectorMatch[]
       try {
-        near = await search(await embedQuery(embedder, query!, cancel), request, cancel)
+        const selected = selectEmbedder(embedder, request.vectorProviderId)
+        if (!selected || selected.available === false) return []
+        near = await search(await embedQuery(selected, query!, cancel), request, cancel)
         // with a correction all of them compete, since one that comes first by similarity may end up below the limit
         const most = hubCorrection === undefined ? Math.min(k, limit) : k, seen = new Set<number>()
         for (const { id: text, score } of near.toSorted(compareMatches)) {

@@ -1,7 +1,7 @@
 // What a judge says of the best that was found, and what that does to the order.
 
 import { isStopped, type Cancel, type Log } from './models.ts'
-import { noOpinion, type Ranked, type Verification, type Verify } from './policies/contracts.ts'
+import { noOpinion, verificationCandidate, type Ranked, type Verification, type Verify } from './policies/contracts.ts'
 
 const idOf = ({ candidate }: Ranked): string => String(candidate.node.id)
 
@@ -9,7 +9,7 @@ const idOf = ({ candidate }: Ranked): string => String(candidate.node.id)
 export async function askVerdict(verify: Verify | undefined, query: string, shown: readonly Ranked[], log: Log, engine: string, cancel?: Cancel): Promise<Verification> {
   if (!verify) return noOpinion
   try {
-    const candidates = shown.map((ranked) => ({ id: idOf(ranked), headline: ranked.candidate.node.headline, relevance: ranked.candidate.node.relevance, content: ranked.candidate.node.content }))
+    const candidates = shown.map(({ candidate: { node } }) => verificationCandidate(String(node.id), node.headline, node.relevance, node.content))
     return await verify({ query, candidates }, cancel) ?? noOpinion
   } catch (error) {
     if (isStopped(cancel)) throw error

@@ -22,3 +22,19 @@ The .NET replay at `a22eef10` started with 1,091 passages and added 218, 218, 21
 ## Retrieval
 
 On 1,536 paired questions across ten LoCoMo conversations, the .NET retrieval experiment measured an evidence hit rate of 64.3% for the default graph, 64.5% for vector search and 70.3% with semantic seeding. It used `all-MiniLM-L6-v2` in process. No generation tokens were required. Hub correction changed the semantic result to 70.6%, losing nine hits and gaining thirteen. The reported paired test gave p = 0.523. The result supplied no reason to enable it by default.
+
+## Earlier port comparisons
+
+The port checks used the compiled .NET library and the TypeScript sources. The original test methods were invoked directly from the .NET test assembly. The nine sample suites passed all 235 expanded cases from 182 methods. The four shared contracts passed all 271 checks against their in-memory stores.
+
+A separate core run passed 1,717 cases, including a source check rerun after supplying the two reference source files and the solution marker. That run selected public classes with parameterless constructors in the main memory test namespace. It covered facts and inline rows, including inherited tests. It excluded the sample suites, live suites, graph store suites, coverage scans, parameter arrays and member data. The full xUnit suite was not run.
+
+Both implementations received the same inputs for these comparisons.
+
+- Five texts and five queries with both lenses gave the same ordered IDs, headlines, relevance and scores. The queries included Chinese and an absent word.
+- A content key with an occurrence, mixed-language chunks and four subject inputs agreed. DSR retrievability agreed within `1e-14` at ages 0, 1, 10, 300 and 9,999.
+- Forty daily notes, a window of four and three calls gave the same prompts, schemas, changes, citations and skipped counts for 24 valid recipes at all three check levels. A separate four-call run alternated the two ends. Eight raw graph pages agreed across the four readings and two lenses. The public `lookup` substitution is tested separately. The providers returned fixed responses. These checks measure no model quality.
+- The .NET SQLite store wrote two entries, a symmetric link and mixed high and low policy bits. Node opened the file read-only, then added a third entry and a directed link. The .NET reader and Node agreed on IDs, texts, policy values, weights and the order of the Chinese search hits. A database from the previous migration was also checked through read-only open and `importDatabase`.
+- The 28 shared SQL strings and three generated statements agreed after normalizing line endings.
+
+`test/dreaming/recipe-results.json` records the counts and SHA-256 digests of the reference changes and prompt tuples. The six low-to-high bits of the key select `compactRows`, `linkedRows`, `linkUse`, `increment`, `nearestOnly` and `bothEnds`. Each key ends with the check level. The remaining 40 masks must fail before calling a provider.

@@ -18,7 +18,7 @@ import { isBlank } from './text/search-terms.ts'
 
 // ——— what can never run ———
 
-export type WiringProblem = 'unwritable-member' | 'embeds-without-semantic-seeding' | 'annotates-without-subject-seeding' | 'verification-unconsulted' | 'annotation-unconsulted'
+export type WiringProblem = 'unwritable-member' | 'embeds-without-semantic-seeding' | 'annotates-without-subject-seeding' | 'verification-unconsulted' | 'annotation-unconsulted' | 'pinned-vector-provider-without-index'
 
 export interface WiringFinding {
   problem: WiringProblem
@@ -43,6 +43,12 @@ export function inspectWiring(engines: readonly MemoryEngine[], { verify, annota
   const findings = engines.filter((engine) => engine instanceof CompositeMemory).flatMap(unwritable), all = engines.flatMap(membersOf)
   for (const member of all) {
     if (!(member instanceof GraphMemory)) continue
+    if (member.pinsWithoutIndex) {
+      findings.push({
+        problem: 'pinned-vector-provider-without-index', engine: member.name,
+        message: `Graph member '${member.name}' specifies vectorProviderId but has no vector store. Supply vectors to index writes.`,
+      })
+    }
     if (member.embedsWithoutSeeding) {
       findings.push({
         problem: 'embeds-without-semantic-seeding', engine: member.name,
@@ -169,6 +175,7 @@ export function defaultMemory(given: DefaultMemoryOptions): CompositeMemory {
   const { name = 'default', graph, words, options, parts = {}, ...composite } = given, { log } = composite, member = `${name}/memory`
   if (isBlank(name)) throw new ArgumentError('`defaultMemory` needs a name that isn\'t blank.')
   if (!graph && !words) throw new Error('A memory engine needs a store to keep its entries in. Pass `graph` or `words` to `defaultMemory`.')
+  if (graph && parts.seeds?.length === 0) throw new ArgumentError(`No seed source selected for '${member}'. Omit seeds to use the defaults.`)
   const engine = compositeMemory(name, [graph ? graphMemory(member, graph, options, { ...(log && { log }), ...defaultParts(), ...parts }) : lexicalMemory(member, words!, { log })], composite)
   if (!graph) for (const { message } of inspectWiring([engine], parts)) (log ?? warn)({ level: 'warning', message: `memory wiring: ${message}` })
   return engine

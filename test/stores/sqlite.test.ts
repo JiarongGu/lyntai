@@ -64,6 +64,26 @@ test('a batch of touches that fails on the way applies none of them', () => {
   assert.deepEqual([node.recallCount, node.stability], [0, 7])
 })
 
+test('one SQLite connection holds every part of a write-back', () => {
+  // A private in-memory database cannot be reached through another connection.
+  const db = new DatabaseSync(':memory:')
+  try {
+    const { graph } = sqliteStores(db)
+    const a = graph.upsert(write('alpha')), b = graph.upsert(write('beta'))
+    graph.writeBack('e', {
+      touches: [a, b].map(id => ({ id, stability: 9 })),
+      edges: [{ from: a, to: b, symmetric: true }], reviewLogCap: 100,
+      reviews: [a, b].map(nodeId => ({
+        nodeId, batchId: '00000000-0000-4000-8000-000000000001', reviewGrade: 3,
+        preAge: 1, preStability: 7, preDifficulty: 5, preStrength: 0, preStrengthAge: 0, postStability: 9, postDifficulty: 5,
+      })),
+    })
+    assert.equal(graph.reviews('e').length, 2)
+    assert.equal(graph.get('e', a)!.stability, 9)
+    assert.ok(graph.get('e', a)!.degree > 0)
+  } finally { db.close() }
+})
+
 test('a review log that cannot be written costs neither the touches nor the links of a write-back', () => {
   const { graph, db } = open()
   const a = graph.upsert(write('alpha'))

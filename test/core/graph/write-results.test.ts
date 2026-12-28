@@ -125,7 +125,7 @@ test('one that says it has no answer didn\'t take part', async () => {
 })
 
 test('nor did the annotator of this package if its model refuses', async () => {
-  const annotate = askAnnotation({ ask: async () => { throw new Error('the model refused') }, log: () => {} })
+  const annotate = askAnnotation({ ask: async () => ({ failure: 'Refused', text: '{"subjects":["deploy key"]}' }), log: () => {} })
   assert.ok(!took(await plain(annotate).remember(say(key)), 'annotation'))
 })
 

@@ -44,4 +44,16 @@ Custom policies can implement the exported contracts. Supply `ageComposition`, `
 
 An `Embedder` has a `model` name and an asynchronous `embed(texts, role, cancel)` function. Return one array of numbers per text. The role is `'document'` or `'query'`. Supply both `embedder` and `vectors` for graph indexing. Add `semanticSeeds()` to use the vectors at recall. Keep model spaces separate. `reindex` uses batches of 32 by default.
 
-An `Ask` function receives `{ system, user, schema, maxTokens, temperature }` and optional cancellation. Return a promise for text. A `Score` function receives a query and an array of texts and returns a promise for their scores. These policies can add model calls to writes or reads. No model runs by default. [Dreaming](dreaming.md) has its own explicit call.
+For several providers, pass the same ordered array as `embedder` to the graph and to `semanticSeeds`. Set `GraphOptions.vectorProviderId` to a provider's `id` (defaults to its `model`). Matching ignores case. Only that provider handles writes, queries and reindexing. An unknown ID fails at construction. `inspectWiring` reports a selected provider without a vector store. An absent or blank ID tries providers in order on failure, which can mix incompatible vectors if the models differ.
+
+Set `available` to false on an embedder to skip calls during an outage. A getter can report availability as it changes. When a graph expects a vector and all selected providers are unavailable, `skipAnnotationWithoutVector` still applies.
+
+Omit `seeds` to get the default channels. A bare graph also accepts an empty list for this. When building a graph through `defaultMemory`, an explicit empty selection throws.
+
+A `PolicyAsk` callback receives a prompt and optional cancellation. Annotation and verification send `system`, `user`, `consumer: 'memory'`, `reasoning: 'suppress'` and the optional `model` set on the policy. A plain `Ask` returns a promise for text. A `PolicyAsk` may also return a promise for `{ failure, text? }`. A failed reply gives no opinion even if its text parses. Verification logs `Failed`, `Timeout` and `RateLimited` at info level and warns for other failure codes.
+
+Use `rankingCandidate(node, retrievability, hop, ranks)` to supply a candidate to a ranking policy. Null or omitted ranks give an empty list. Use `decayState(age, recallCount, stability, options)` to supply a state to a forgetting policy. The default `strength` and `strengthAge` are zero, `difficulty` is 5 and `signals` is empty.
+
+Pass a `Score` function to `scoringVerification` as `score`. It receives a query and an array of texts and returns a promise for their scores. You can also supply an ordered array of `{ id, score }` objects. The first scorer that answers wins. Set `providerId` to select just one by name, ignoring case. An unknown name throws at construction. Without a usable answer the verifier leaves the ranking unchanged. Use `verificationCandidate(id, headline, relevance, content)` for manual calls. The last two arguments default to zero and absent content.
+
+These policies can add model calls to writes or reads. No model runs by default. [Dreaming](dreaming.md) has its own explicit call.

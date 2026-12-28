@@ -7,6 +7,7 @@ import { classic, fixture, hunch, lesson, link, row, topic } from './provider.ts
 test('the default is incremental with a soft check, v2 and v7 read full rows', async () => {
   const {journal,book,provider} = await fixture()
   assert.equal(typeof journal.dream,'function')
+  assert.equal('propose' in journal,false)
   const {recipe, check} = planOptions({})
   assert.deepEqual(recipe,{...dreamRecipes.incremental,bothEnds:false})
   assert.equal(check,'soft')
@@ -103,11 +104,14 @@ test('an exhausted budget never publishes an unchecked rule',async () => {
 })
 
 test('failure of the checker keeps the link and records the attempt',async () => {
-  const {provider,propose} = await fixture()
-  provider.judgments.push('')
-  const {after} = await propose(lesson,{...link,use:undefined})
+  const {provider,propose,journal,read} = await fixture()
+  provider.judgments.push({failure:'Refused'})
+  const plan = await propose(lesson,{...link,use:undefined}), {after} = plan
   assert.deepEqual(after.changes.map(c=>c.kind),['link'])
-  assert.ok(after.calls[1]!.issue)
+  assert.deepEqual(after.calls.filter(c=>c.checking).map(c=>[c.status,c.issue]),[['failed','Refused']])
+  assert.equal(after.deferred.length,2)
+  assert.equal(await journal.apply(plan),true)
+  assert.deepEqual((await read()).context,[])
 })
 
 test('only the cited texts reach the checker, and one invented claim leaves the next one alone',async () => {

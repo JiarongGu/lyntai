@@ -1,7 +1,7 @@
 // What an entry is about, so that later ones about the same can be connected to it.
 
-import { isStopped, warn } from '../models.ts'
-import type { Ask, Log } from '../models.ts'
+import { isStopped, memoryPrompt, warn } from '../models.ts'
+import type { PolicyAsk, Log } from '../models.ts'
 import { onlyKnown } from '../options.ts'
 import { foldCase, isBlank, trim } from '../text/search-terms.ts'
 import { noAnnotation } from './contracts.ts'
@@ -9,7 +9,9 @@ import type { Annotate, Annotation } from './contracts.ts'
 
 export interface AskAnnotationOptions {
   /** Runs on every write, so a small fast model will do, without reasoning. It has to know every language that you store. */
-  ask: Ask
+  ask: PolicyAsk
+  /** Requested model. Defaults to the client's choice. */
+  model?: string
   /** Most subjects to take from a reply. 0 or less takes none. Defaults to 4. */
   maxSubjects?: number
   /** Let the model make an entry authoritative, which then never fades. Defaults to false. */
@@ -48,8 +50,8 @@ const unanswered: Annotation = { subjects: [], answered: false }
 
 /** Ask a model for the subjects of every entry. An entry is stored without them if it fails. */
 export function askAnnotation(options: AskAnnotationOptions): Annotate {
-  onlyKnown('askAnnotation', options, ['ask', 'maxSubjects', 'suggestGrade', 'log'] satisfies (keyof AskAnnotationOptions)[])
-  const { ask, maxSubjects = 4, suggestGrade = false, log = warn } = options
+  onlyKnown('askAnnotation', options, ['ask', 'model', 'maxSubjects', 'suggestGrade', 'log'] satisfies (keyof AskAnnotationOptions)[])
+  const { ask, model, maxSubjects = 4, suggestGrade = false, log = warn } = options
 
   // Only what the model said for certain counts: a subject guessed from a broken reply would link two entries for good
   const read = (reply: string): Annotation => {
@@ -83,7 +85,11 @@ export function askAnnotation(options: AskAnnotationOptions): Annotate {
     ]
     try {
       cancel?.signal?.throwIfAborted()
-      const reply = await ask({ system: suggestGrade ? system + gradeInstruction : system, user: parts.filter((part) => part !== false).join('\n\n') }, cancel)
+      const reply = await ask(memoryPrompt(suggestGrade ? system + gradeInstruction : system, parts.filter((part) => part !== false).join('\n\n'), model), cancel)
+      if (typeof reply !== 'string') {
+        log({ level: 'info', message: `annotation returned ${reply.failure}; storing without subjects` })
+        return unanswered
+      }
       if (!isBlank(reply)) return read(reply)
       log({ level: 'info', message: 'annotation returned nothing; storing without subjects' })
       return unanswered

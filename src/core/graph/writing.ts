@@ -183,7 +183,7 @@ export function requireTypedLinks({ name, store }: GraphCore): void {
 export async function look(core: GraphCore, write: MemoryWrite, cancel?: Cancel): Promise<Looked> {
   const { options, vectors } = core, near = await withoutItself(core, write, await vectors.search(write, options.similarityK, cancel))
   // left out along with the vector, so that both can be made up for at once by writing it again
-  const isSkipped = options.skipAnnotationWithoutVector && !near && options.similarityK > 0 && vectors.enriches
+  const isSkipped = options.skipAnnotationWithoutVector && !near && options.similarityK > 0 && vectors.expectsVector
   return { ...(near && { near }), ...(isSkipped ? unlooked : await annotated(core, write, cancel)) }
 }
 

@@ -19,10 +19,10 @@ const keepsTheHealthy = (ranked: ReturnType<Ranking>) => {
   assert.ok(idsOf(ranked).includes(2))
 }
 const refuses = (make: (options: Record<string, number>) => unknown, name: string, values: number[]) => {
-  for (const value of values) test(`${name} ${value} is refused`, () => assert.throws(() => make({ [name]: value }), (error) => error instanceof ArgumentRangeError && error.message.includes(name)))
+  for (const value of values) test(`${make.name} ${name} ${value} is refused`, () => assert.throws(() => make({ [name]: value }), (error) => error instanceof ArgumentRangeError && error.message.includes(name)))
 }
 const takes = (make: (options: Record<string, number>) => unknown, name: string, values: number[]) => {
-  for (const value of values) test(`${name} ${value} is taken`, () => assert.doesNotThrow(() => make({ [name]: value })))
+  for (const value of values) test(`${make.name} ${name} ${value} is taken`, () => assert.doesNotThrow(() => make({ [name]: value })))
 }
 const badWeights = [-0.1, -1, NaN, Infinity, -Infinity], badFloors = [-0.1, 1, 2, NaN, Infinity, -Infinity]
 

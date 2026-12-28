@@ -19,7 +19,7 @@ export class Provider {
   checks: Prompt[] = []
   reviews: Prompt[] = []
   replies: string[] = []
-  judgments: string[] = []
+  judgments: Awaited<ReturnType<DreamAsk>>[] = []
   verdicts: string[] = []
   propose(...changes: unknown[]) { this.replies.push(JSON.stringify({changes})) }
   check(...checks: unknown[]) { this.judgments.push(JSON.stringify({checks})) }

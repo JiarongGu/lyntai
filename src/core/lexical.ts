@@ -1,7 +1,7 @@
 // An engine over a store that finds texts by their words, and what every engine without a graph refuses.
 
 import type { MemoryEngine, Pruning } from './engine.ts'
-import { UnsupportedError } from './errors.ts'
+import { ArgumentError, UnsupportedError } from './errors.ts'
 import { contentId } from './keys.ts'
 import { isStopped, warn, type Cancel, type Log } from './models.ts'
 import { onlyKnown } from './options.ts'
@@ -45,6 +45,7 @@ export class LexicalMemory implements MemoryEngine {
   readonly #log: Log
 
   constructor(name: string, store: WordStore, options: LexicalOptions = {}) {
+    if (!store) throw new ArgumentError(`Lexical engine '${name}' needs a WordStore.`)
     onlyKnown('lexicalMemory', options, ['log'] satisfies (keyof LexicalOptions)[])
     this.name = name
     this.#store = store
