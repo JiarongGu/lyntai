@@ -96,7 +96,7 @@ Each cell shows `'current'` → `'standalone'`. Runs with and without `retryInva
 
 - **The wording did what it asks.** Without it, a text could say that no repayment was recorded while another message reported the repayment.
 - **Haiku made more mistakes with it**, 11 in 199 entries against 3 in 188. The sample cannot rule out chance. The wording makes Haiku write Chinese for Chinese records, where it otherwise wrote English. Three mistakes turned “I only have the van that afternoon” into having nothing but the van. Others merged two blue cases or told a planned snack as ordered. Haiku's check accepted all 14.
-- **Dates turn texts into intuitions.** With the wording Sonnet and Opus usually write when something was said. A check sees the text of the messages without their dates, so it cannot support that. Of 172 dated texts by these two models 164 were marked, and none of 6 undated ones. In four extra theatre nights with the date at the start of each message, none of 14 texts was marked.
+- **Dates turn texts into intuitions.** With the wording Sonnet and Opus usually write when something was said. A check sees the text of the messages without their dates, so it cannot support that. Of 172 dated texts by these two models 164 were marked, and none of 6 undated ones. In four extra theatre nights with the date at the start of each message, none of 14 texts was marked. See [a trial check that sees dates](#a-trial-check-that-sees-dates).
 - **Outcomes can miss the text they belong to.** On the third night of the fair, a text by Sonnet or Opus told that the torn tent was mended in 8 of 8 runs without the wording and in 2 of 8 with it. An earlier dream had filled the default window of 12 rows, and the news came in the next window. With `windowSize: 60` a text told it in all 8 further runs, four per side. They averaged 18,576 input tokens and 6 calls per run instead of 29,184 and 13. Their entries were counted and not compared with the chat.
 
 ### Token use
@@ -127,6 +127,49 @@ Of the first attempts at a proposal, 1 of 66 by Haiku was unreadable and 0 of 13
 ### An edit under selective invalidation
 
 Five trials stored the fair in a SQLite graph, dreamt once with 60 rows and replaced one message, “the bakery now delivers at nine”, with a correction. Sonnet and Opus ran twice and Haiku once. With `selectiveInvalidation` 9 to 20 dreams stayed instead of none. In all five, a text went on saying nine o'clock, without the citation. The next dream didn't change it. In the three trials that logged the request, it wasn't shown to the model. `lookup` returned the corrected message, while `wander` put the old text above it.
+
+### A trial check that sees dates
+
+**These figures come from a changed copy. The package doesn't work this way.** Proposals are made from rows with dates, while a check gets the text of the sources alone, as in the .NET code. In the copy `cited` in `src/dreaming/checks.ts` returned `{ date, text }`, with the day as the proposer sees it. The instructions of the check and everything else stayed the same. Whether to change the package is still open.
+
+First, the texts accepted in the nights above, with either wording. Each cell shows how many were marked as intuitions. Links are never marked.
+
+| Usual check | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 |
+| --- | ---: | ---: | ---: |
+| Texts without a date | 10 of 143 | 0 of 11 | 1 of 12 |
+| Texts with a date | 33 of 90 | 125 of 167 | 119 of 136 |
+
+The proposals of the `'standalone'` runs were then judged again without proposing anew, once by the usual check and twice by the copy. Each model judged its own texts. In a further round the copy judged them with one correct date in each moved back by a day.
+
+| Dated texts from `'standalone'` | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 |
+| --- | ---: | ---: | ---: |
+| Marked by the usual check | 11 of 43 | 82 of 90 | 79 of 82 |
+| Marked by the copy, two rounds | 0 of 86 | 11 of 180 | 10 of 164 |
+| Refused or marked by the copy with a moved date | 31 of 43 | 87 of 87 | 80 of 80 |
+
+Every text that the copy still marked for Sonnet and Opus had a guess in it or a detail its sources didn't mention. There was no usable verdict on 7 of the 86 texts by Haiku and 1 of the 180 by Sonnet.
+
+Last, 31 claims with a known answer were judged three times by each check. They were written for this test over ten invented messages. Cells count passed / marked / refused, and for Haiku also those without a usable verdict.
+
+| Claims | Sonnet and Opus, usual | Sonnet and Opus, copy | Haiku, usual | Haiku, copy |
+| --- | ---: | ---: | ---: | ---: |
+| Right date of a message | 0 / 30 / 0 | 30 / 0 / 0 | 0 / 14 / 0 / 1 | 13 / 0 / 0 / 2 |
+| Wrong date of a message | 0 / 35 / 1 | 0 / 0 / 36 | 1 / 11 / 3 / 3 | 0 / 0 / 18 / 0 |
+| Right date worked out from “next Wednesday” | 0 / 25 / 5 | 30 / 0 / 0 | 1 / 11 / 0 / 3 | 15 / 0 / 0 / 0 |
+| Wrong date worked out | 0 / 25 / 11 | 0 / 0 / 36 | 0 / 15 / 0 / 3 | 2 / 1 / 14 / 1 |
+| Guess at a cause or outcome | 6 / 24 / 0 | 6 / 24 / 0 | 6 / 8 / 0 / 1 | 5 / 6 / 0 / 4 |
+| Faithful, without a date | 24 / 0 / 0 | 24 / 0 / 0 | 12 / 0 / 0 / 0 | 12 / 0 / 0 / 0 |
+
+What this means for a decision:
+
+- With the usual check the mark says little about a dated text, because right and wrong dates get it alike. It also refused five right dates.
+- With dates the mark is left for guesses. A date that follows from the day of a message no longer counts as one.
+- **A wrong date then costs the whole text.** The usual check mostly keeps it with a mark. The copy refuses it along with anything else it says.
+- Haiku let 12 of 43 moved dates pass.
+- A check took about 160 to 280 more input tokens. Output did not rise.
+- It would depart from the .NET library, which was read for this and not run.
+
+The copy judged existing texts only. No full night ran with it. `check: 'hard'`, folds and the later review of intuitions, which gets no dates either, were not tried. The same reader as above wrote the claims and judged the results.
 
 ## Compare one night
 
