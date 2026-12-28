@@ -394,8 +394,9 @@ export class Memory {
   }
 
   /**
-   * Delete eligible entries below the retention threshold (default 0.05) or last written before the supplied date.
-   * Protects history, authoritative and isolated entries, rechecks and source entries.
+   * Delete eligible entries surely below the retention threshold (default 0.05) or last written before the supplied
+   * date. An entry stays while ties or novelty could have kept one of its age above the threshold, so this deletes
+   * fewer than `count` calls faded. Protects history, authoritative and isolated entries, rechecks and source entries.
    */
   async prune(taskKey: string, options: { scope?: string; below?: number; before?: Date } = {}): Promise<number> {
     onlyKnown('prune', options, names.prune)
@@ -520,13 +521,19 @@ export class Memory {
       ...identity, ...stated, apart, headline: headline ?? (grade === 'authoritative' ? content : headlineOf(content, this.#sizes.headline)), position: here, stability: this.#parts.forgetting.initialStability * (tick?.firmness ?? 1), now,
     })
     if (held) this.#store.state(id, { ...stated, headline }, { now, used: here })
-    if (replaced.length > 0) this.#supersede(id, replaced, write.reason?.trim(), taskKey, now)
+    if (replaced.length > 0) {
+      const own = this.#entry(id)!, { validity } = own
+      if (hasOwnEnd(own) || (validity?.end && validity.end <= (validity.from ?? now))) throw new Error(`entry ${id} has an end of its own by then, so it can replace nothing`)
+      this.#supersede(id, replaced, write.reason?.trim(), taskKey, now)
+    }
     for (const node of sources) {
       this.#store.tie({ from: id, to: node.id, kind: 'comes-from', position: here, connects: !isQuiet, seen: standOf(node, now) })
       this.#store.tie({ from: node.id, to: id, kind: 'led-to', position: here, connects: !isQuiet })
     }
     for (const link of write.links ?? []) this.#link(id, link)
-    if (!isQuiet) for (const policy of this.#parts.linking) if (!policy.waits) this.#linkBy(policy, { entry: this.#entry(id)!, nearest: [], subjects: [] }, here)
+    // told once more, it is tied by what is said this time: what that leaves out was tied when it was said
+    const written = { ...this.#entry(id)!, ...(held && metadata === undefined ? { metadata: undefined } : {}) }
+    if (!isQuiet) for (const policy of this.#parts.linking) if (!policy.waits) this.#linkBy(policy, { entry: written, nearest: [], subjects: [] }, here)
     fresh.push({ id, content, isQuiet, context, headline, isUngraded: !held && grade === undefined, wordings: write.foundBy ? this.#store.keepWordings(id, wordingsOf(write.foundBy), now) : [] })
     return id
   }
@@ -559,34 +566,39 @@ export class Memory {
   }
 
   #supersede(by: number, replaced: number[], reason: string | undefined, taskKey: string, now: Date, at?: Date): void {
-    const own = this.#entry(by)!, { validity } = own, start = at ?? validity?.from ?? now
-    if (hasOwnEnd(own) || (validity?.end && validity.end <= start)) throw new Error(`entry ${by} has an end of its own by then, so it can replace nothing`)
+    const { validity } = this.#entry(by)!, start = at ?? validity?.from ?? now
     const after = new Set<number>()
     for (let next = validity?.supersededBy; next !== undefined && !after.has(next); next = this.#entry(next)?.validity?.supersededBy) after.add(next)
     for (const id of replaced) {
       if (id === by) throw new RangeError(`entry ${id} cannot replace itself`)
       if (after.has(id)) throw new Error(`entry ${id} replaces entry ${by}, and cannot be replaced by it; end it, or give the other a later start`)
       const node = this.#own(id, taskKey), { validity: held } = node
-      if (held?.supersededBy !== undefined && held.supersededBy !== by && this.#entry(held.supersededBy)) throw new Error(`entry ${id} was already replaced by entry ${held.supersededBy}; replace that one instead`)
+      this.#hasNoOther(node, by)
       if (held?.from && start < held.from) throw new RangeError(`entry ${id} began after the entry that would replace it`)
       if (reason !== undefined && hasOwnEnd(node)) throw new Error(`entry ${id} had been ended already, with a reason of its own, which another would take the place of; replace it without one, or \`reopen\` it first`)
       this.#store.supersede(id, by, start, reason)
     }
   }
 
+  /** An entry gives way to one other, for as long as that one is there. */
+  #hasNoOther({ id, validity }: Node, by: number): void {
+    const other = validity?.supersededBy
+    if (other !== undefined && other !== by && this.#entry(other)) throw new Error(`entry ${id} was already replaced by entry ${other}; replace that one instead`)
+  }
+
   #end(id: number, ending: Ending): boolean {
     onlyKnown('end', ending, names.ending)
     const { taskKey, reason, by, at: when } = ending
     if (!reason.trim()) throw new TypeError('reason is blank')
-    const { validity } = this.#own(id, taskKey), now = this.#now(), at = when ?? now
-    if (by !== undefined) {
-      if (validity?.endedReason !== undefined) return false
-      if (this.#own(by, taskKey).derived) this.#mayReplace(this.#store.sources([by]).get(by)?.map((s) => s.node) ?? [], [id], taskKey)
-      this.#supersede(by, [id], reason.trim(), taskKey, now, when)
-      return true
-    }
+    const node = this.#own(id, taskKey), other = by === undefined ? undefined : this.#own(by, taskKey), { validity } = node, now = this.#now(), at = when ?? other?.validity?.from ?? now
+    if (other?.id === id) throw new RangeError(`entry ${id} cannot replace itself`)
     if (validity?.from && at < validity.from) throw new RangeError(`entry ${id} had not begun by then`)
-    return this.#store.end(id, reason.trim(), at)
+    if (!other) return this.#store.end(id, reason.trim(), at)
+    this.#hasNoOther(node, other.id)
+    if (validity?.endedReason !== undefined) return false
+    if (other.derived) this.#mayReplace(this.#store.sources([other.id]).get(other.id)?.map((s) => s.node) ?? [], [id], taskKey)
+    this.#supersede(other.id, [id], reason.trim(), taskKey, now, when)
+    return true
   }
 
   #forget(taskKey: string, what?: string | number[]): number {

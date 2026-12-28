@@ -136,14 +136,14 @@ test('how much of each is for you to say, and what cannot be is refused', async 
     for (let i = 0; i < 20; i++) await memory.remember({ ...home, content: `The boiler hums, day ${i}. ${'It is loud and old. '.repeat(20)}` })
     return memory
   }
-  const usual = await fill({}), small = await fill({ page: 3, headline: 20, passage: 40, expand: 60, longest: 500, hops: 1, faded: 0.9 }), recall = { taskKey: 'me', query: 'boiler', detail: 'matching' } as const
+  const usual = await fill({}), small = await fill({ page: 3, headline: 20, passage: 40, expand: 60, longest: 500, hops: 1, faded: 0.95 }), recall = { taskKey: 'me', query: 'boiler', detail: 'matching' } as const
   const [many, few] = [await usual.recall(recall), await small.recall(recall)]
   assert.deepEqual([many.items.length, few.items.length, few.items[0]!.headline, few.items[0]!.passage!.text.length <= 40, many.items[0]!.passage!.text.length > 300], [10, 3, 'The boiler hums, day…', true, true])
   assert.ok((await usual.expand(5, { lens: 'wander', hops: 2 })).items.length > 2 && (await small.expand(5, { lens: 'wander' })).items.length === 1, 'an entry that is opened is there, however long it is')
   assert.ok((await small.expand(5, { lens: 'wander', charBudget: 5000, hops: 2 })).items.every((i) => !i.reach || i.reach.steps === 1))
   await assert.rejects(small.remember({ ...home, content: 'x'.repeat(501) }), /501 characters, and 500 are the most/)
   assert.ok((await small.count('me')).entries === 20 && (await small.count('me')).faded > (await usual.count('me')).faded)
-  assert.deepEqual([(await small.count('me', undefined, 0.9)).faded, (await small.count('me', 'home', 0.05)).faded], [(await small.count('me')).faded, 0], 'or below whatever you ask for')
+  assert.deepEqual([(await small.count('me', undefined, 0.95)).faded, (await small.count('me', 'home', 0.05)).faded], [(await small.count('me')).faded, 0], 'or below whatever you ask for')
   assert.ok(await small.prune('me') > 0)
   assert.throws(() => openMemory(':memory:', { sizes: { page: 0 } }), /page is 1 or more/)
   assert.throws(() => openMemory(':memory:', { sizes: { faded: 2 } }), /faded is between 0 and 1/)
@@ -226,7 +226,7 @@ test('reading in a document does not bury what was known before it', async (t) =
 })
 
 test('how fast an entry fades can go by what it is, and using one can hold it longer for good', async (t) => {
-  const forgetting = paced(powerLaw({ initialStability: 5 }), (entry) => (entry.kind === 'promise' ? 0 : 1)), memory = memoryOf(t, { forgetting })
+  const forgetting = paced(powerLaw({ initialStability: 0.9 }), (entry) => (entry.kind === 'promise' ? 0 : 1)), memory = memoryOf(t, { forgetting })
   const promise = await memory.remember({ ...home, kind: 'promise', content: 'I bring the ladder.' }), plain = await memory.remember({ ...home, content: 'It rained.' })
   for (let i = 0; i < 2100; i++) await memory.remember({ taskKey: 'me', scope: 'log', content: `Line ${i}.` })
   const held = async (id: number) => (await memory.expand(id, { lens: 'lookup' })).items[0]?.retrievability
@@ -260,6 +260,27 @@ test('which ties a write makes can be chosen, and one of yours stands beside the
   await assert.rejects(memory.link(1, 2, { kind: 'same-place' }), /written by the memory itself/)
   assert.throws(() => openMemory(':memory:', { linking: [bySequence(), bySequence()] }), /'precedes' are written by more than one/)
   assert.throws(() => openMemory(':memory:', { channels: [words(), words()] }), /two named 'words'/)
+})
+
+test('told once more, an entry is tied anew by what is said this time, and what that leaves out stays as old as it is', async (t) => {
+  for (const [metadata, order] of [[{ thread: 'trip' }, [2, 1]], [undefined, [1, 2]]] as const) {
+    const memory = memoryOf(t, { threadKey: 'thread' }), said = { taskKey: 'me', scope: 'b', content: 'It leaves at nine.' }
+    await memory.remember({ taskKey: 'me', scope: 'b', content: 'Rain.' }), await memory.remember({ taskKey: 'me', scope: 'a', content: 'Shall we go?', metadata: { thread: 'trip' } })
+    const { id } = await memory.remember({ ...said, metadata: { thread: 'trip' } }), near = async () => (await memory.expand(id, { lens: 'wander', chosen: false })).items.slice(1).map((i) => i.id)
+    for (let i = 0; i < 5; i++) await memory.remember({ taskKey: 'me', scope: 'log', content: `Line ${i}.` })
+    assert.deepEqual(await near(), [2, 1])
+    await memory.remember({ ...said, metadata })
+    assert.deepEqual([await near(), (await memory.entries({ taskKey: 'me', ids: [id] }))[0]?.metadata], [order, { thread: 'trip' }])
+  }
+})
+
+test('how hard an entry is to keep is noted with every use, though none lasts longer for it unless you say so', async (t) => {
+  const told: Used[] = [], memory = memoryOf(t, { onUsed: (used) => told.push(...used) }), { id } = await memory.remember({ ...home, content: 'The plumber is called Otto.' })
+  const use = async (writes: number) => { for (let i = 0; i < writes; i++) await memory.remember({ taskKey: 'me', scope: 'log', content: `Line ${i} ${Math.random()}.` }); await memory.expand(id) }
+  await use(4), await use(200)
+  const [soon, late] = told
+  assert.ok(soon!.after!.difficulty < 5 && late!.before.difficulty === soon!.after!.difficulty && late!.after!.difficulty > late!.before.difficulty, 'easier when it was hardly forgotten, harder when it nearly was')
+  assert.deepEqual([soon!.after!.stability, late!.after!.stability], [20, 20])
 })
 
 test('a rule for ties can look at what it ties to, and say which way the tie leads and whether it holds the two', async (t) => {

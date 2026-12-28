@@ -232,6 +232,7 @@ test('pruning deletes what has surely faded, and never what is authoritative or 
   await memory.remember({ ...people, content: 'Anna runs the choir.', validTo: new Date('2030-01-01') })
   for (let i = 0; i < 400; i++) await memory.remember({ taskKey: 'other', scope: 'log', content: `Entry number ${i} of the log.` })
   assert.equal(await memory.prune('me'), 0, 'faded, but not beyond doubt')
+  assert.deepEqual([(await memory.count('me', undefined, 0.15)).faded, await memory.prune('me', { below: 0.15 })], [1, 0], 'nor is it for as long as ties or novelty could have held one of its age')
   assert.equal(await memory.prune('me', { below: 0.5 }), 1)
   assert.deepEqual((await memory.expand(id)).items, [])
   assert.equal((await memory.count('me')).entries, 2)

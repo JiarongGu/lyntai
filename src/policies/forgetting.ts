@@ -23,7 +23,10 @@ export interface Forgetting {
   retrievability(state: DecayState, entry: MemoryEntry): number
   /** Optionally update stability and difficulty when an entry is used. */
   reinforce?(state: DecayState, entry: MemoryEntry): Pick<DecayState, 'stability' | 'difficulty'>
-  /** Age in stability units below which pruning can skip the entry. */
+  /**
+   * Age in stability units up to which `prune` keeps every entry. Leave room for whatever can lengthen retention, since
+   * a deleted entry doesn't come back.
+   */
   past(floor: number): number
 }
 
@@ -84,16 +87,16 @@ export function powerLaw({ initialStability = 20, decay = -0.5, tiesBoost = 0.5,
   return {
     initialStability,
     retrievability,
-    ...(gain > 0 ? {
-      reinforce(state: DecayState) {
-        const stability = stabilityOf(state), left = retrievability(state), difficulty = Math.min(Math.max(state.difficulty, 1), 10)
-        const grown = stability * (1 + gain * Math.exp(-hard * (difficulty - 1)) * stability ** -held * (Math.exp(spacing * (1 - left)) - 1))
-        // nobody grades a recall, so how hard it was is told by how much had been forgotten
-        const damped = difficulty - (change * (2 * left - 1) * (10 - difficulty)) / 9
-        return { stability: Math.max(stability, Math.min(grown, mostStability)), difficulty: state.age <= 0 ? difficulty : Math.min(Math.max(back * backTo + (1 - back) * damped, 1), 10) }
-      },
-    } : {}),
-    past: (floor) => (floor > 0 ? (floor ** (1 / decay) - 1) / factor : Infinity),
+    // without a gain nothing lasts longer for being used, but how hard it is goes on being noted, for whoever sets one later
+    reinforce(state: DecayState) {
+      const stability = stabilityOf(state), left = retrievability(state), difficulty = Math.min(Math.max(state.difficulty, 1), 10)
+      const grown = stability * (1 + gain * Math.exp(-hard * (difficulty - 1)) * stability ** -held * (Math.exp(spacing * (1 - left)) - 1))
+      // nobody grades a recall, so how hard it was is told by how much had been forgotten
+      const damped = difficulty - (change * (2 * left - 1) * (10 - difficulty)) / 9
+      return { stability: Math.max(stability, Math.min(grown, mostStability)), difficulty: state.age <= 0 ? difficulty : Math.min(Math.max(back * backTo + (1 - back) * damped, 1), 10) }
+    },
+    // what is deleted does not come back: so it has to be past this even if its ties and its novelty held it for as long as they ever can
+    past: (floor) => (floor > 0 ? ((floor ** (1 / decay) - 1) / factor) * Math.max(mostBoost, 1) * Math.max(mostSalience, 1) * (1 + 1e-9) : Infinity),
   }
 }
 

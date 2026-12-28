@@ -216,9 +216,9 @@ These task notes are separate from an entry's `note` and never appear in search.
 
 | Call | Result and defaults |
 | --- | --- |
-| `count(taskKey, scope?, below = 0.05)` | `{ entries, authoritative, faded, links, subjects }`. A faded entry may still be protected from pruning. |
+| `count(taskKey, scope?, below = 0.05)` | `{ entries, authoritative, faded, links, subjects }`. [Pruning deletes fewer](files.md#delete-data) than `faded` counts. |
 | `reindex(taskKey?, scope?)` | `{ embedded, failed }` counts. Requires an embedder. Rebuilds missing vectors for the current model. Defaults to all tasks. |
 | `relink(taskKey, { scope?, kinds? } = {})` | `void`. Rebuilds automatic ties for selected policies. Defaults to all configured linking policies. |
-| `prune(taskKey, { scope?, below?, before? } = {})` | Number deleted. `below` defaults to `sizes.faded` (0.05). `before` adds a separate age criterion. |
+| `prune(taskKey, { scope?, below?, before? } = {})` | Number deleted. `below` defaults to `sizes.faded` (0.05). An entry goes only once it would be below that even with the largest boost from ties and novelty. `before` adds a separate age criterion. |
 | `forget(taskKey, what?)` | Number deleted. Pass an ID array or scope string. **Omitting `what` deletes the entire task.** |
 | `scrub()` | Boolean. [Rewrites the database](files.md#delete-data) and attempts to truncate the write-ahead log. |

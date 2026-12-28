@@ -288,7 +288,11 @@ with `via` or a walk's `choose`.
   `paced(curve, entry => rate)` scales age. Use 1 for normal speed and 0 to prevent fading.
   `novelty({ weight: 1.5, least: 3 })` needs at least three vector neighbors.
 - With the [`powerLaw` defaults](#powerlaw-defaults), using an entry resets its age
-  without permanently extending stability. Increasing `gain` can amplify ranking errors.
+  without permanently extending stability. Its difficulty is still updated, so a `gain` you set
+  later starts from what was observed. Increasing `gain` can amplify ranking errors.
+- A curve of your own implements `past(floor)`, the age in units of stability up to which
+  `prune` keeps every entry. `powerLaw` allows for the largest boost from ties and novelty,
+  16 times the age with the defaults.
 - To fit your own curve, record `onUsed(used, by)` from the start. `by` is `'recall'`
   or `'expand'`. Each record has `id`, prior `retrievability`, `before` (age, stability,
   difficulty, salience, strength and strengthAge), optional `after` and `verified`.

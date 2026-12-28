@@ -147,7 +147,10 @@ Fading alone never deletes content. These operations do.
   releases its predecessor. [Legacy dream replacements](migration.md#upgrade-from-01)
   have special handling.
 - `await memory.prune(taskKey, { below: 0.05, before })` removes eligible entries
-  below the retention threshold **or** last written before an optional Date.
+  surely below the retention threshold **or** last written before an optional Date.
+  An entry stays for as long as ties or novelty could have kept one of its age above the
+  threshold. So `prune` deletes fewer entries than `count` reports as `faded`. On a personal
+  memory of 4,440 entries, 2,516 had faded and 354 were deleted.
   It protects authoritative, isolated, ended and reviewable entries and sources
   of other entries. Add `scope` to narrow the operation.
 - SQLite overwrites deleted rows and the library cleans the search indexes.

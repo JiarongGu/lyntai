@@ -56,7 +56,7 @@ replacement preserves the existing reason.
 | --- | --- |
 | You don't know the previous ID | `await memory.findUpdates(write)` suggests matches. Inspect each `item` before replacing it. |
 | The fact ended without a replacement | `await memory.end(id, { taskKey, reason })`. Add `at` to set the end date. |
-| The replacement already exists | `await memory.end(id, { taskKey, reason, by: replacement.id })`. Here `by` is a number. |
+| The replacement already exists | `await memory.end(id, { taskKey, reason, by: replacement.id })`. Here `by` is a number. The replacement may have ended since. |
 | You ended or superseded the wrong entry | `await memory.reopen(id, { taskKey })`. The replacement still exists. |
 | You need to change a label or add search terms | `await memory.amend(id, { taskKey, foundBy: ['stage fright'] })` leaves the content, age and end intact. |
 

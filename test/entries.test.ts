@@ -198,11 +198,24 @@ test('two that are there already can be told apart later: the one took the place
   assert.deepEqual((await memory.expand(early.id)).items[0]?.validity?.end, at, 'or when you say')
   // what a write that supersedes may not do, this may not either
   const bonn = await memory.remember({ ...home, content: 'The office is in Bonn.' }), sum = await memory.remember({ ...home, content: 'It moves a lot.', from: [late.id, bonn.id], derived: true })
-  await assert.rejects(memory.end(late.id, { taskKey: 'me', by: early.id, reason: 'no' }), /entry 1 has an end of its own|entry 2 replaces entry 1/)
+  await assert.rejects(memory.end(late.id, { taskKey: 'me', by: early.id, reason: 'no' }), /entry 2 had not begun by then/)
+  await assert.rejects(memory.end(late.id, { taskKey: 'me', by: early.id, reason: 'no', at }), /entry 2 replaces entry 1/)
   await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: bonn.id, reason: 'no' }), /cannot replace itself/)
   await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: sum.id, reason: 'no' }), /is made of entry 3, and cannot replace it/)
   await assert.rejects(memory.end(bonn.id, { taskKey: 'me', by: 99, reason: 'no' }), /there is no entry 99/)
   assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'office', lens: 'lookup' })).items.map((i) => i.id).sort(), [late.id, bonn.id])
+})
+
+test('one can be said to have given way to another that is over by now, and to one other alone', async (t) => {
+  const memory = memoryOf(t), say = async (content: string) => (await memory.remember({ ...home, content })).id, end = (id: number, by?: number) => memory.end(id, { taskKey: 'me', by, reason: 'It was moved.' })
+  const [monday, tuesday, friday] = [await say('The play is on Monday.'), await say('The play is on Tuesday.'), await say('The play is on Friday.')]
+  assert.equal(await end(tuesday), true)
+  assert.equal(await end(monday, tuesday), true, 'that it was so for a while can be told afterwards')
+  assert.deepEqual((await memory.expand(monday)).items[0]?.validity?.supersededBy, tuesday)
+  // a second one is told of, whether or not there was a reason, and not passed over as if nothing had been asked
+  await assert.rejects(end(monday, friday), /entry 1 was already replaced by entry 2/)
+  await assert.rejects(memory.remember({ ...home, content: 'The play is off.', supersedes: [monday] }), /already replaced by entry 2/)
+  assert.deepEqual((await memory.recall({ taskKey: 'me', query: 'play', lens: 'lookup' })).items.map((i) => i.id), [friday])
 })
 
 test('what is said for new words alone leaves what was said of those that are there', async (t) => {
