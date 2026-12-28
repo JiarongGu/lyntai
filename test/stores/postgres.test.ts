@@ -260,7 +260,7 @@ if (hasVectors) {
 
 // ——— what only `EntryStore` has, the same as in the store in memory ———
 
-type Entries = Required<Omit<EntryStore, 'transaction' | 'close'>>
+type Entries = Required<Omit<EntryStore, 'transaction' | 'close' | 'seedWithCues' | 'tidy'>>
 const openers: [name: string, open: () => Promise<Entries>][] = [['PostgreSQL', async () => (await opened()).graph], ['memory', async () => memoryGraph()]]
 
 function entryFact(title: string, run: (store: Entries, key: string) => Promise<void>): void {

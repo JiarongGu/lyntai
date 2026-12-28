@@ -67,7 +67,7 @@ const types = new Map(Object.entries({
   bigint: ['id', 'from', 'to', 'by', 'expected', 'nodeId', 'writtenId', 'beforeId', 'revision', 'ordinal', 'chars', 'contentLength', 'provenanceRetrievability', 'provenanceSalience', 'limit', 'limitPerKind', 'max', 'cap', 'least'],
   integer: ['grade', 'authoritative', 'recallCount', 'accumulate', 'connects', 'operation', 'outcome'],
   float8: ['advance', 'position', 'salience', 'stability', 'difficulty', 'weight', 'cut', 'unset', 'preAge', 'preStability', 'preDifficulty', 'preStrength', 'preStrengthAge', 'reviewGrade', 'postStability', 'postDifficulty'],
-  boolean: ['headlineStated', 'gradeStated', 'keepMetadata', 'metadataStated', 'hasDifficulty', 'signalsStated', 'enabled', 'enabledOnly', 'verified', 'derived'],
+  boolean: ['headlineStated', 'gradeStated', 'keepMetadata', 'metadataStated', 'hasDifficulty', 'signalsStated', 'reasonStated', 'enabled', 'enabledOnly', 'verified', 'derived'],
   'text::timestamptz': ['now', 'at', 'since', 'validFrom', 'validFromIfUnset', 'validTo', 'createdAt', 'createdBefore', 'supersededAt', 'confirmedAt', 'expiresAt', 'encodedAt'],
   'text::jsonb': ['signals'],
   'text::bigint[]': ['ids'],

@@ -2,7 +2,8 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Awaitable, Cancel } from '../models.ts'
-import type { Candidate, Ranked, Verification } from '../policies/contracts.ts'
+import { requireCount } from '../options.ts'
+import type { Candidate, Ranked, Ranking, SeedSource, Verification } from '../policies/contracts.ts'
 import { competitionRanks } from '../policies/ranking.ts'
 import { admits, refKey, type CandidateOutcome, type Expansion, type ItemRelation, type Learning, type MemoryItem, type MemoryQuery, type MemoryRecall, type MemoryWrite, type Reach, type RecallCandidate, type SeedRank, limits } from '../records.ts'
 import { validityOf, type GraphEdgeWrite, type GraphNeighbour, type GraphNode, type GraphTouch, type ReviewWrite } from '../store.ts'
@@ -17,7 +18,17 @@ import { isThisWrite } from './writing.ts'
  * treated like one that doesn't hold at that time: it takes no place, more is read in its stead, and links lead on through it.
  */
 export interface Extra {
+  /** Called with entries before `admits` is asked about any of them, to look up at once what that takes. */
+  load?(nodes: readonly GraphNode[]): Awaitable<void>
   admits?(node: GraphNode): boolean
+  /** Whether links lead on through an entry. Through any of them if left out. */
+  leadsOn?(node: GraphNode): boolean
+  /** Which channels to read, whatever the lens says. */
+  seeds?(source: SeedSource): boolean
+  /** Rank in another way, given the ranking that was chosen. */
+  ranked?(ranking: Ranking): Ranking
+  /** Most candidates to ask a channel for, in place of the engine's option: a filter can leave out far more than has ended. */
+  widest?: number
   /** Entries to tell in the place of some of these, by the ID of the one they stand in for. They take over how it was found. */
   standIns?(nodes: readonly GraphNode[]): Awaitable<ReadonlyMap<number, readonly GraphNode[]>>
 }
@@ -58,15 +69,16 @@ function guarded({ admits: wanted }: Extra): (node: GraphNode) => boolean {
 
 export async function recall(core: GraphCore, query: MemoryQuery, { learns = true, extra = {} }: { learns?: boolean; extra?: Extra } = {}, cancel?: Cancel): Promise<Read> {
   cancel?.signal?.throwIfAborted()
-  const { options } = core, read = core.lensed(query.lens, query.ranking), { validity = 'current', explain = false } = query
+  const { options } = core, read = core.lensed(query.lens, query.ranking, extra.seeds), ranking = extra.ranked ? extra.ranked(read.ranking) : read.ranking, { validity = 'current', explain = false } = query
   const nothing = (candidates: RecallCandidate[] = [], gathered: GraphNode[] = []): Read => ({ recall: { items: [], ran: [], ...(explain && { candidates }) }, nodes: [], gathered })
   const limit = query.limit ?? options.defaultLimit
+  requireCount(query.spanChars ?? limits.spanChars, 1, 'MemoryQuery', 'spanChars', 'a passage of no characters shows nothing.')
   if (!(limit > 0)) return nothing()
   const now = core.now(), holds = guarded(extra), isAdmitted = (node: GraphNode) => admits(validity, validityOf(node), now) && holds(node)
 
   let gathered: Gathered[], found: Gathered[]
   try {
-    gathered = await gather(core, query, read, limit, isAdmitted, cancel)
+    gathered = await gather(core, query, read, limit, isAdmitted, extra, cancel)
     if (extra.standIns) gathered = await stoodIn(core, gathered, extra.standIns)
     found = gathered.filter(({ node }) => isAdmitted(node))
   } catch (error) {
@@ -77,7 +89,7 @@ export async function recall(core: GraphCore, query: MemoryQuery, { learns = tru
   const all = gathered.map(({ node }) => node), isFound = new Set(found)
   const outside = explain ? gathered.filter((one) => !isFound.has(one)).map(({ node, ranks, hop }): RecallCandidate => ({ reference: core.refOf(node.id), outcome: 'outside-validity', ranks, hop })) : []
   const candidates = found.map(({ node, hop, ranks }): Candidate => ({ node, retrievability: core.retrievability(node), hop, ranks }))
-  const ranked = pinFirst(read.ranking(candidates, { limit, engine: core.name }), new Map(found.flatMap(({ node, pin }) => (pin === undefined ? [] : [[node.id, pin]]))))
+  const ranked = pinFirst(ranking(candidates, { limit, engine: core.name }), new Map(found.flatMap(({ node, pin }) => (pin === undefined ? [] : [[node.id, pin]]))))
   if (ranked.length === 0 && candidates.length === 0) return nothing(outside, all)
 
   const { reserved, others } = reserveAuthoritative(candidates, ranked, Math.min(limit, options.authoritativeReserve ?? limit))
@@ -166,22 +178,23 @@ function explained(core: GraphCore, { candidates, ranked, order, placed, kept, i
 /** How much further each reading goes when entries that don't hold took the places of those that do. */
 const growth = 4
 
-async function gather(core: GraphCore, query: MemoryQuery, read: LensedRead, limit: number, isAdmitted: (node: GraphNode) => boolean, cancel?: Cancel): Promise<Gathered[]> {
+async function gather(core: GraphCore, query: MemoryQuery, read: LensedRead, limit: number, isAdmitted: (node: GraphNode) => boolean, extra: Extra, cancel?: Cancel): Promise<Gathered[]> {
   const wanted = bounded(limit * core.options.candidateMultiplier)
   for (let window = wanted; ;) {
-    const { gathered, isCutShort } = await gatherWindow(core, query, read, window, wanted, isAdmitted, cancel), next = Math.min(core.options.widenedCandidateLimit, bounded(window * growth))
+    const { gathered, isCutShort } = await gatherWindow(core, query, read, window, wanted, isAdmitted, extra, cancel), next = Math.min(extra.widest ?? core.options.widenedCandidateLimit, bounded(window * growth))
     if (!isCutShort || next <= window) return gathered
     window = next
   }
 }
 
-async function gatherWindow(core: GraphCore, query: MemoryQuery, read: LensedRead, window: number, wanted: number, isAdmitted: (node: GraphNode) => boolean, cancel?: Cancel): Promise<{ gathered: Gathered[]; isCutShort: boolean }> {
+async function gatherWindow(core: GraphCore, query: MemoryQuery, read: LensedRead, window: number, wanted: number, isAdmitted: (node: GraphNode) => boolean, { load, leadsOn }: Extra, cancel?: Cancel): Promise<{ gathered: Gathered[]; isCutShort: boolean }> {
   const { name: engine, store } = core, request = { engine, store, query, limit: window }, found = new Map<number, Gathered>()
   let isCutShort = false
   for (const source of read.seeds) {
     cancel?.signal?.throwIfAborted()
     const produced = await source.seed(request, cancel), here = new Set<number>(), eligible: GraphNode[] = []
     let admittedHere = 0
+    await load?.(produced)
     for (const node of produced) {
       if (here.has(node.id)) continue
       here.add(node.id)
@@ -195,15 +208,16 @@ async function gatherWindow(core: GraphCore, query: MemoryQuery, read: LensedRea
     if (source.pins) for (const node of eligible) { const one = found.get(node.id)!; one.pin = Math.max(one.pin ?? node.relevance, node.relevance) }
     for (const [i, rank] of ranksIn(eligible).entries()) if (rank > 0) found.get(eligible[i]!.id)!.ranks.push({ source: source.name, rank, relevance: eligible[i]!.relevance })
   }
-  let frontier = [...found.keys()]
+  let frontier = [...found.values()].filter(({ node }) => leadsOn?.(node) ?? true).map(({ node }) => node.id)
   const origin = new Map(frontier.map((id) => [id, id]))
   for (let hop = 1; hop <= read.recallHops && frontier.length > 0; hop++) {
     cancel?.signal?.throwIfAborted()
     const neighbours = await store.neighbours(engine, query.taskKey, read.traversal.request(frontier, wanted))
+    await load?.(neighbours.map(({ node }) => node))
     frontier = []
     for (const neighbour of core.walked(neighbours, read.traversal)) {
       const { id } = neighbour.node
-      if (found.has(id)) continue
+      if (found.has(id) || leadsOn?.(neighbour.node) === false) continue
       origin.set(id, origin.get(neighbour.from)!)
       found.set(id, { node: neighbour.node, hop, ranks: [], reach: reachOf(core, neighbour, hop, origin.get(id)!) })
       frontier.push(id)
@@ -257,14 +271,16 @@ export async function expand(core: GraphCore, expansion: Expansion, { learns = t
   const walked: { neighbour: GraphNeighbour; steps: number }[] = [], seen = new Set([node.id]), depth = Math.min(Math.max(hops, 0), read.expandHops)
   let frontier = [node.id], isOpened: boolean
   try {
+    await extra.load?.([node])
     isOpened = holds(node)
     for (let steps = 1; steps <= depth && frontier.length > 0; steps++) {
       const { excludedKinds, ...request } = read.traversal.request(frontier, bounded(options.defaultLimit))
       const next = await store.neighbours(name, node.taskKey, includedKinds ? { ...request, includedKinds } : { ...request, ...(excludedKinds && { excludedKinds }) })
+      await extra.load?.(next.map((neighbour) => neighbour.node))
       frontier = []
       for (const neighbour of core.walked(next, includedKinds ? undefined : read.traversal)) {
         const other = neighbour.node
-        if (seen.has(other.id)) continue
+        if (seen.has(other.id) || extra.leadsOn?.(other) === false) continue
         seen.add(other.id)
         if (options.expansionRetrievabilityFloor > 0 && core.retrievability(other) < options.expansionRetrievabilityFloor) continue
         if (admits(validity, validityOf(other), now) && holds(other)) walked.push({ neighbour, steps })

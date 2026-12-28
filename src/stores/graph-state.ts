@@ -521,6 +521,7 @@ export class GraphState {
     const next = revised(record, {
       ...record, headline: fields.headline ?? record.headline, grade: fields.grade ?? record.grade, occurrence: fields.occurrence ?? record.occurrence,
       metadata: fields.metadata === undefined ? record.metadata : ownMetadata(fields.metadata ?? undefined),
+      endedReason: fields.endedReason === undefined || (record.supersededAt === undefined && record.validTo === undefined) ? record.endedReason : fields.endedReason ?? undefined,
     })
     const identity = identityOfRecord(next)
     const owner = this.#byIdentity.get(identity)
@@ -752,8 +753,8 @@ export class GraphState {
     return row && this.#node(row)
   }
 
-  find(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined): GraphNode | undefined {
-    const id = this.#byIdentity.get(identityKey(engine, taskKey, scope, { content, occurrence }))
+  find(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined, metadata?: Metadata): GraphNode | undefined {
+    const id = this.#byIdentity.get(identityKey(engine, taskKey, scope, { content, occurrence, metadata }))
     return id === undefined ? undefined : this.get(engine, id)
   }
 
@@ -914,7 +915,8 @@ function refreshed({ record, state }: Row, write: GraphNodeWrite, totals: Totals
 
 /** A store none of whose methods answers with a promise. */
 export type AtOnce<S> = { [K in keyof S]-?: NonNullable<S[K]> extends (...args: infer A) => infer R ? (...args: A) => Exclude<R, Promise<unknown>> : S[K] }
-export type EntryStoreAtOnce = Omit<AtOnce<EntryStore>, 'transaction'> & { transaction<T>(work: () => T): T }
+type Extras = 'seedWithCues' | 'tidy'
+export type EntryStoreAtOnce = Omit<AtOnce<EntryStore>, 'transaction' | Extras> & Partial<Pick<AtOnce<EntryStore>, Extras>> & { transaction<T>(work: () => T): T }
 
 /**
  * How a change has to reach the disk, for a store that has one.
@@ -1019,7 +1021,7 @@ export function entryStore({ graph, commit, transaction, close }: Keeper): Entry
       commit(change, successor.engine, 'succession')
       return result
     },
-    find: (engine, taskKey, scope, content, occurrence) => graph().find(engine, taskKey, scope, content, occurrence),
+    find: (engine, taskKey, scope, content, occurrence, metadata) => graph().find(engine, taskKey, scope, content, occurrence, metadata),
     deleteIfUnchanged: (engine, judged) => remove(engine, graph().unchangedIds(engine, judged)),
     exportTask: (engine, taskKey, scope) => graph().export(engine, taskKey, scope),
     importNodes(engine, taskKey, nodes) {

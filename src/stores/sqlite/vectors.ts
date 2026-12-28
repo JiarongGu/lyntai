@@ -45,6 +45,8 @@ export function sqliteVectors({ all, each, run }: Sql): Omit<AtOnce<VectorStore>
     // never by LIKE, which takes no notice of the case and would read a prefix as a pattern
     listCollections: (prefix) => all<{ collection: string }>('SELECT DISTINCT collection FROM lyntai_vector WHERE substr(collection, 1, length(@prefix)) = @prefix ORDER BY collection', { prefix: scrub(prefix) }).map((row) => row.collection),
 
+    idsIn: (collection) => all<{ id: string }>('SELECT vec_id AS id FROM lyntai_vector WHERE collection = @collection', { collection: scrub(collection) }).map((row) => row.id),
+
     get(collection, ids) {
       if (ids.length === 0) return []
       return all<{ id: string; blob: Uint8Array | null; text: string; payload: string }>('SELECT vec_id AS id, vector_blob AS blob, vector AS text, payload FROM lyntai_vector WHERE collection = @collection AND vec_id IN (SELECT value FROM json_each(@ids))',

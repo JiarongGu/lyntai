@@ -29,6 +29,8 @@ export interface VectorStore {
   listCollections?(prefix: string): Awaitable<string[]>
   /** Read vectors back. */
   get?(collection: string, ids: readonly string[]): Awaitable<VectorEntry[]>
+  /** The IDs in a collection, for whoever looks for what is missing. */
+  idsIn?(collection: string): Awaitable<string[]>
   close?(): Awaitable<void>
 }
 

@@ -1,8 +1,8 @@
 // Opens a file and sees to it that it has today's tables.
 //
 // The tables, columns, indexes and triggers are those of the .NET library, and so is the record of the steps that made them. So
-// either of the two opens what the other made. Our own are the columns `note`, `seen` and `derived` of a link and the table
-// `lyntai_memory_note`. The library neither needs nor minds them.
+// either of the two opens what the other made. Our own are the columns `note`, `seen` and `derived` of a link, the table
+// `lyntai_memory_note` and three indexes. The library neither needs nor minds them.
 
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -186,7 +186,10 @@ CREATE TABLE lyntai_memory_note (
     name TEXT NOT NULL,
     value TEXT NOT NULL,
     PRIMARY KEY (engine, task_key, name)
-)`
+);
+CREATE INDEX ix_lyntai_memory_node_occurrence ON lyntai_memory_node(engine, occurrence) WHERE occurrence IS NOT NULL;
+CREATE INDEX ix_lyntai_memory_node_successor ON lyntai_memory_node(superseded_by) WHERE superseded_by IS NOT NULL;
+CREATE INDEX ix_lyntai_memory_node_recheck ON lyntai_memory_node(engine, task_key) WHERE recheck IS NOT NULL`
 
 interface Column { name: string; type: string; notnull: number; dflt_value: string | null }
 interface Part { type: 'table' | 'virtual' | 'index' | 'trigger'; name: string; sql: string; columns: Column[] }

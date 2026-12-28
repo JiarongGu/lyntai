@@ -323,6 +323,8 @@ export interface Restated {
   occurrence?: string
   signals?: Signals
   provenanceSalience?: number
+  /** Why it ended, for one that has ended. `null` leaves it ended without a reason. */
+  endedReason?: string | null
 }
 
 /**
@@ -384,7 +386,7 @@ export interface GraphStore {
 
 export type GraphCountsKept = { entries: number; authoritative: number; links: number; subjects: number }
 
-type Needed = 'supersede' | 'end' | 'confirm' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
+type Needed = 'supersede' | 'end' | 'confirm' | 'due' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
 
 /**
  * What `openMemory` asks beyond that, and no engine does: to read entries by what is noted of them, and to put right what was
@@ -393,6 +395,8 @@ type Needed = 'supersede' | 'end' | 'confirm' | 'supersedeWith' | 'find' | 'expo
 export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<GraphStore, Needed>> {
   /** In the order they were first written. */
   list(engine: string, taskKey: string, which: Which): Awaitable<GraphNode[]>
+  /** `metadata` tells entries in the same words apart that note another kind, or that they were derived. */
+  find(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined, metadata?: Metadata): Awaitable<GraphNode | undefined>
   /** Links from or to these entries, in the order of their IDs. */
   edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<GraphLink[]>
   /** Those whose place was taken by one of these. */
@@ -407,6 +411,14 @@ export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<Grap
   /** Texts kept for a task by name. `undefined` deletes one. */
   note(engine: string, taskKey: string, name: string, value: string | undefined): Awaitable<void>
   notes(engine: string, taskKey: string, prefix: string): Awaitable<{ name: string; value: string }[]>
+  /**
+   * `seed`, but each entry can also be found by its other wordings. These are entries of the engine `cues`, and the occurrence of
+   * each begins with `cue/` and the ID of the entry it is for. An entry comes once, by whatever matches best. Without this the two
+   * are searched one after the other.
+   */
+  seedWithCues?(engine: string, cues: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number): Awaitable<GraphNode[]>
+  /** Drop what an index still holds of the words of deleted entries. */
+  tidy?(): Awaitable<void>
   /**
    * Write all that `work` does, or nothing if it throws. Only a store that answers at once has it, and only over such a store
    * can a memory make several changes as one.

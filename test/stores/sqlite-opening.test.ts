@@ -102,7 +102,7 @@ test('a new file is what the .NET library makes, with the few parts of our own b
   const parts = partsIn(database(at))
   assert.equal(parts.filter((part) => own.test(part)).length, 1)
   const expected = text('net-schema').split('\n')
-  assert.deepEqual(parts.filter((part) => !part.includes('lyntai_memory_note ')).map((part) => part.replace(own, '')), expected.filter((line) => line.startsWith('CREATE')))
+  assert.deepEqual(parts.filter((part) => !/lyntai_memory_note |ix_lyntai_memory_node_(?:occurrence|successor|recheck) /.test(part)).map((part) => part.replace(own, '')), expected.filter((line) => line.startsWith('CREATE')))
   assert.deepEqual(migrations.map((step) => `-- ${step.version} ${step.name}`), expected.filter((line) => /^-- \d/.test(line)))
 })
 

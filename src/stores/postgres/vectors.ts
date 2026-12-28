@@ -54,6 +54,8 @@ export function postgresVectors(db: Database): PostgresVectors {
     listCollections: async (prefix) =>
       (await db.all('SELECT DISTINCT collection FROM lyntai_vector WHERE left(collection, length(@prefix)) COLLATE "C" = @prefix', { prefix: scrub(prefix) })).map((row) => row.collection as string),
 
+    idsIn: async (collection) => (await db.all('SELECT vec_id FROM lyntai_vector WHERE collection = @collection', { collection: scrub(collection) })).map((row) => row.vec_id as string),
+
     async get(collection, ids) {
       if (ids.length === 0) return []
       // as text, pgvector writes every component with as many digits as it takes to read the same number back

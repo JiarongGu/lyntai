@@ -123,10 +123,11 @@ export class GraphCore {
     return isReservedKind(kind) || (kind !== undefined && this.linking.some((policy) => policy.kinds.includes(kind)))
   }
 
-  lensed(lens: string | undefined, ranking: string | undefined): LensedRead {
-    const chosen = this.#lens(lens)
+  /** `seeds` takes the place of what the lens says of the channels. */
+  lensed(lens: string | undefined, ranking: string | undefined, seeds?: (source: SeedSource) => boolean): LensedRead {
+    const chosen = this.#lens(lens), isRead = seeds ?? chosen?.seeds
     return {
-      seeds: chosen?.seeds ? this.#seeds.filter(chosen.seeds) : this.#seeds,
+      seeds: isRead ? this.#seeds.filter(isRead) : this.#seeds,
       ranking: ranking !== undefined ? this.#rankingNamed(ranking) : this.#rankingOf(chosen),
       traversal: chosen?.traversal ?? this.#traversal,
       recallHops: chosen?.recallHops ?? this.options.hops,

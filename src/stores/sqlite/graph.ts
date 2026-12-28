@@ -3,13 +3,14 @@
 import { anchorPosition, anchorTime, anchorWhole } from '../../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError, KeyConflictError } from '../../core/errors.ts'
 import { finiteDifficulty, finiteStability, finiteWeight, minimumStability, touchedStability, unsetStability } from '../../core/finite.ts'
-import { metadataFromJson, metadataToJson } from '../../core/keys.ts'
+import { contentKey, metadataFromJson, metadataToJson } from '../../core/keys.ts'
 import type { Log } from '../../core/models.ts'
 import { crossesTrimBoundary } from '../../core/pacing.ts'
 import type { Grade, OperationKind, OperationOutcome } from '../../core/records.ts'
 import { relevanceAt } from '../../core/relevance.ts'
 import { difficultyOf, salienceOf, signalsFromJson, signalsToJson } from '../../core/signals.ts'
-import { checkPreceding } from '../../core/store.ts'
+import { endOf } from '../../core/records.ts'
+import { checkPreceding, validityOf } from '../../core/store.ts'
 import type {
   AgeSample, GraphConfirm, GraphConfirmResult, GraphEdgeWrite, GraphEnd, GraphEndResult, GraphLink, GraphNode, GraphNodeWrite, GraphPredecessor, GraphPredecessorResult, GraphReceipt, GraphSupersedeResult, GraphTouch, Keyed,
   OperationKey, ReviewWrite, TypedLink,
@@ -134,6 +135,9 @@ const linkOf = ({ ordinalAge, volumeAge, strengthenedAt, connects, note, seen, d
 // ——— SQL ———
 
 const inTask = 'n.engine = @engine AND n.task_key = @taskKey AND (@scope IS NULL OR n.scope = @scope)'
+/** The entries of an engine and the wordings by which they are found, and the entry each of them means. */
+const inReach = 'w.engine IN (@engine, @cues) AND w.task_key = @taskKey AND (@scope IS NULL OR w.scope = @scope)'
+const meant = 'CASE w.engine WHEN @cues THEN CAST(substr(w.occurrence, 5) AS INTEGER) ELSE w.id END'
 /** A statement about entries by their IDs. The `+` keeps the index of the engine out of it, which would go through all it has. */
 const ofEngine = (alias = ''): string => `+${alias}engine = @engine`
 /** Whether the entry that took the place of this one is still there. */
@@ -257,16 +261,20 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     })
   }
 
-  function seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number): GraphNode[] {
+  /** With `cues`, a match in a wording of that engine counts for the entry it is for, and an entry comes once, by its best match. */
+  function seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number, cues?: string): GraphNode[] {
     const totals = totalsOf(engine)
-    const values = { engine, taskKey, scope, limit: atMost(limit), authoritative: grades.authoritative }
+    const values = { engine, taskKey, scope, limit: atMost(limit), authoritative: grades.authoritative, cues }
     const match = ftsQuery(query)
     if (match !== undefined) {
       try {
         // of what matched, the better match comes first, and the salience only decides between equal ones
-        const hits = found(`SELECT n.id FROM lyntai_memory_node_fts f JOIN lyntai_memory_node n ON n.id = f.rowid
+        const hits = found(cues === undefined ? `SELECT n.id FROM lyntai_memory_node_fts f JOIN lyntai_memory_node n ON n.id = f.rowid
           WHERE f.lyntai_memory_node_fts MATCH @match AND ${inTask}
-          ORDER BY (n.grade = @authoritative) DESC, bm25(f.lyntai_memory_node_fts), n.salience DESC, n.id DESC LIMIT @limit`, { ...values, match }, totals)
+          ORDER BY (n.grade = @authoritative) DESC, bm25(f.lyntai_memory_node_fts), n.salience DESC, n.id DESC LIMIT @limit` : `WITH hit AS MATERIALIZED (SELECT rowid AS id, bm25(lyntai_memory_node_fts) AS score FROM lyntai_memory_node_fts WHERE lyntai_memory_node_fts MATCH @match),
+          best AS MATERIALIZED (SELECT ${meant} AS id, MIN(h.score) AS score FROM hit h CROSS JOIN lyntai_memory_node w ON w.id = h.id WHERE ${inReach} GROUP BY 1)
+          SELECT n.id FROM best b CROSS JOIN lyntai_memory_node n ON n.id = b.id WHERE n.engine = @engine
+          ORDER BY (n.grade = @authoritative) DESC, b.score, n.salience DESC, n.id DESC LIMIT @limit`, { ...values, match }, totals)
         if (hits.length > 0) {
           // a full-text query can't let what is authoritative in and keep the order of the rest, so these are asked for apart
           const exact = found(`SELECT n.id FROM lyntai_memory_node n WHERE ${inTask} AND n.grade = @authoritative
@@ -281,6 +289,12 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     if (isBlank(query)) {
       return found(`SELECT n.id FROM lyntai_memory_node n WHERE ${inTask}
         ORDER BY (n.grade = @authoritative) DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, values, totals)
+    }
+    if (cues !== undefined) {
+      const { predicate, matchCount, parameters } = foldedClause(query, 'w.content', 'w.headline')
+      return found(`WITH best AS MATERIALIZED (SELECT ${meant} AS id, MAX(${matchCount}) AS score FROM lyntai_memory_node w WHERE ${inReach} AND ${predicate} GROUP BY 1)
+        SELECT n.id, b.id IS NOT NULL AS matched FROM lyntai_memory_node n LEFT JOIN best b ON b.id = n.id WHERE ${inTask} AND (n.grade = @authoritative OR b.id IS NOT NULL)
+        ORDER BY (n.grade = @authoritative) DESC, COALESCE(b.score, 0) DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, { ...values, ...parameters }, totals)
     }
     const { predicate, matchCount, parameters } = foldedClause(query, 'n.content', 'n.headline')
     return found(`SELECT n.id, ${predicate} AS matched FROM lyntai_memory_node n WHERE ${inTask} AND (n.grade = @authoritative OR ${predicate})
@@ -477,6 +491,7 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
 
     // ——— reading ———
     seed: (engine, taskKey, scope, query, limit) => (limit > 0 ? reading(() => seed(engine, taskKey, scope, query, limit)) : []),
+    seedWithCues: (engine, cues, taskKey, scope, query, limit) => (limit > 0 ? reading(() => seed(engine, taskKey, scope, query, limit, cues)) : []),
     neighbours(engine, taskKey, { ids, limitPerKind, includedKinds, excludedKinds, maxNeighbours = Infinity }) {
       if (ids.length === 0 || !(limitPerKind > 0) || !(maxNeighbours > 0) || includedKinds?.length === 0) return []
       const totals = totalsOf(engine)
@@ -500,7 +515,7 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
       })
     },
     get: (engine, id) => byId(engine, id),
-    find: (engine, taskKey, scope, content, occurrence) => node('n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash = @hash', engine, { taskKey, scope, hash: identityOf({ content, occurrence }) }),
+    find: (engine, taskKey, scope, content, occurrence, metadata) => node('n.engine = @engine AND n.task_key = @taskKey AND n.scope = @scope AND n.content_hash = @hash', engine, { taskKey, scope, hash: identityOf({ content, occurrence, metadata }) }),
     preceding(engine, taskKey, request) {
       checkPreceding(request)
       const { beforeId, scope, metadataKey: key, metadataValue: value } = request
@@ -538,8 +553,8 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
       const wanted = Object.entries(metadata)
       const noted = wanted.map(([, value], i) => ` AND n.id IN (SELECT node_id FROM lyntai_memory_node_meta WHERE key = @key${i}${value === true ? '' : ` AND value = @value${i}`})`)
       const among = `${ids ? 'n.id IN (SELECT value FROM json_each(@ids)) AND +' : ''}n.engine = @engine AND n.task_key = @taskKey`
-      return nodes(`SELECT ${nodeColumns} FROM lyntai_memory_node n WHERE ${among}${scope === undefined ? '' : ' AND n.scope = @scope'}${content === undefined ? '' : ' AND n.content = @content'}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${noted.join('')}
-        ORDER BY n.id`, engine, { taskKey, ids: ids && listed(ids), scope, content, occurrence, ...Object.fromEntries(wanted.flatMap(([key, value], i) => [[`key${i}`, key], [`value${i}`, value]])) })
+      return nodes(`SELECT ${nodeColumns} FROM lyntai_memory_node n WHERE ${among}${scope === undefined ? '' : ' AND n.scope = @scope'}${content === undefined ? '' : " AND n.content_hash >= @hash AND n.content_hash < @hash || '~' AND n.content = @content"}${occurrence === undefined ? '' : ' AND n.occurrence = @occurrence'}${rechecked ? ' AND n.recheck IS NOT NULL' : ''}${noted.join('')}
+        ORDER BY n.id`, engine, { taskKey, ids: ids && listed(ids), scope, content, hash: content === undefined ? undefined : contentKey(content), occurrence, ...Object.fromEntries(wanted.flatMap(([key, value], i) => [[`key${i}`, key], [`value${i}`, value]])) })
     },
     edges(engine, ids, among) {
       const totals = totalsOf(engine)
@@ -600,18 +615,21 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     },
 
     // ——— correcting ———
-    restate: (engine, id, { headline, grade, metadata, occurrence, signals, provenanceSalience }) => whole(() => {
+    restate: (engine, id, { headline, grade, metadata, occurrence, signals, provenanceSalience, endedReason }) => whole(() => {
       const held = byId(engine, id)
       if (!held) return
       const next = { content: held.content, occurrence: occurrence ?? held.occurrence, metadata: metadata === undefined ? held.metadata : (metadata ?? undefined) }
       const hash = identityOf(next)
-      const owner = idOf(engine, held.taskKey, held.scope, hash)
+      // earlier versions of the package could keep the same words twice, once for each time they held, and the older one has a key of its own
+      const isOther = hash !== identityOf(held)
+      const owner = isOther ? idOf(engine, held.taskKey, held.scope, hash) : undefined
       if (owner !== undefined && owner !== id) throw new ArgumentRangeError(`Entry ${id} would be the same as entry ${owner} then. Nothing was written.`)
-      run(`UPDATE lyntai_memory_node SET headline = @headline, grade = @grade, metadata = CASE WHEN @hasMetadata THEN @metadata ELSE metadata END, occurrence = @occurrence, content_hash = @hash,
-        revision = revision + (@headline IS NOT headline OR @grade IS NOT grade OR (@hasMetadata AND @metadata IS NOT metadata) OR @occurrence IS NOT occurrence),
+      run(`UPDATE lyntai_memory_node SET headline = @headline, grade = @grade, metadata = CASE WHEN @hasMetadata THEN @metadata ELSE metadata END, occurrence = @occurrence, content_hash = COALESCE(@hash, content_hash), ended_reason = @endedReason,
+        revision = revision + (@headline IS NOT headline OR @grade IS NOT grade OR (@hasMetadata AND @metadata IS NOT metadata) OR @occurrence IS NOT occurrence OR @endedReason IS NOT ended_reason),
         signals = CASE WHEN @hasSignals THEN @signals ELSE signals END, salience = CASE WHEN @hasSignals THEN @salience ELSE salience END, difficulty = COALESCE(@difficulty, difficulty), provenance_salience = COALESCE(@provenanceSalience, provenance_salience)
         WHERE id = @id`, {
-        id, headline: headline ?? held.headline, grade: grades[grade ?? held.grade], hasMetadata: metadata !== undefined, metadata: metadataToJson(metadata ?? undefined), occurrence: next.occurrence, hash,
+        id, headline: headline ?? held.headline, grade: grades[grade ?? held.grade], hasMetadata: metadata !== undefined, metadata: metadataToJson(metadata ?? undefined), occurrence: next.occurrence, hash: isOther ? hash : undefined,
+        endedReason: endedReason === undefined || !endOf(validityOf(held) ?? {}) ? held.endedReason : endedReason,
         hasSignals: signals !== undefined, signals: signalsToJson(signals), salience: salienceOf(signals ?? {}), difficulty: signals && Object.hasOwn(signals, 'difficulty') ? difficultyOf(signals) : undefined, provenanceSalience,
       })
     }),
@@ -675,6 +693,8 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     },
     // never by LIKE, which takes no notice of the case and would read a prefix as a pattern
     notes: (engine, taskKey, prefix) => all<{ name: string; value: string }>('SELECT name, value FROM lyntai_memory_note WHERE engine = @engine AND task_key = @taskKey AND substr(name, 1, length(@prefix)) = @prefix ORDER BY name', { engine, taskKey, prefix }).map((row) => ({ ...row })),
+
+    tidy: () => void run("INSERT INTO lyntai_memory_node_fts(lyntai_memory_node_fts) VALUES ('optimize')"),
 
     transaction: (work) => whole(work),
   }

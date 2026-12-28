@@ -240,10 +240,13 @@ export function signalsOf(core: GraphCore, write: MemoryWrite, near: readonly Ve
   }
 }
 
-/** The entry as it is to be stored. `start` is when it begins if neither it nor the stored entry says so. Moves the engine's age on. */
-export function nodeOf(core: GraphCore, write: MemoryWrite, start: Date | undefined, { near, annotation }: Looked): GraphNodeWrite {
+/**
+ * The entry as it is to be stored. `start` is when it begins if neither it nor the stored entry says so. Moves the engine's age on,
+ * unless the entry `isQuiet`: such a one buries nothing that was known.
+ */
+export function nodeOf(core: GraphCore, write: MemoryWrite, start: Date | undefined, { near, annotation }: Looked, isQuiet = false): GraphNodeWrite {
   const { name: engine, options, ages, forgetting } = core, { taskKey, scope, content, metadata, validFrom, validTo, recheck, occurrence } = write
-  const grade: Grade = write.grade ?? annotation.grade ?? 'associative', tick = ages.advance(write, engine), { signals, provenance } = signalsOf(core, write, near?.near)
+  const grade: Grade = write.grade ?? annotation.grade ?? 'associative', tick = isQuiet ? { position: 0, encoding: 1 } : ages.advance(write, engine), { signals, provenance } = isQuiet ? { signals: {}, provenance: 0 } : signalsOf(core, write, near?.near)
   return {
     engine, taskKey, scope, content, grade, headline: write.headline ?? (grade === 'authoritative' ? content : deriveHeadline(content, options.headlineChars)),
     initialStability: core.storedStability(tick.encoding), advance: ordinary(tick.position), signals, provenanceRetrievability: forgetting.provenance, provenanceSalience: provenance,

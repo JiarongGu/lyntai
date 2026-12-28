@@ -100,7 +100,7 @@ export async function searchWithin(vectors: VectorStore, collection: string, que
 
 // ——— in this process ———
 
-type FullVectorStore = VectorStore & Required<Pick<VectorStore, 'listCollections' | 'get'>>
+type FullVectorStore = VectorStore & Required<Pick<VectorStore, 'listCollections' | 'get' | 'idsIn'>>
 
 /**
  * Keeps vectors in memory and compares a query with every one of a collection. Good for some thousands of them. Nothing is left
@@ -134,6 +134,7 @@ export function memoryVectors(): FullVectorStore {
       collections.delete(scrub(collection))
     },
     listCollections: (prefix) => [...collections].filter(([name, kept]) => kept.size > 0 && name.startsWith(scrub(prefix))).map(([name]) => name),
+    idsIn: (collection) => [...of(collection)?.keys() ?? []],
     get(collection, ids) {
       const kept = of(collection)
       return [...new Set(ids.map((id) => scrub(id)))].sort(compareOrdinal).flatMap((id): VectorEntry[] => {
@@ -230,6 +231,7 @@ export function spacedVectors(inner: VectorStore, { space, kept = false, log = w
       await inner.delete(stamps, collection)
     },
     ...(inner.listCollections && { listCollections: async (prefix: string) => (await inner.listCollections!(prefix)).filter((name) => name !== stamps) }),
+    ...(inner.idsIn && { idsIn: (collection: string) => inner.idsIn!(collection) }),
     ...(inner.get && {
       async get(collection: string, ids: readonly string[]) {
         const held = await stampOf(collection)

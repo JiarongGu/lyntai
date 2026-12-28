@@ -18,7 +18,7 @@ import * as statements from './graph-sql.ts'
 import { keyed, readReceipt, refusalOf, stateOf, supersedeWith } from './receipts.ts'
 
 /** Everything but `transaction`, which needs a store that answers at once. */
-export type PostgresGraph = Promised<Omit<EntryStore, 'transaction' | 'close'>>
+export type PostgresGraph = Promised<Omit<EntryStore, 'transaction' | 'close' | 'seedWithCues' | 'tidy'>>
 
 /** Where an engine stands. Ages are counted from here. */
 interface Totals {
@@ -270,7 +270,7 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
 
     supersedeWith: (successor, predecessors, reason, at, key) => supersedeWith(db, successor, predecessors, reason, at, key, (sql) => upsertIn(sql, successor)),
 
-    find: async (engine, taskKey, scope, content, occurrence) => (await nodesOf(statements.nodeByIdentity, { engine, taskKey, scope, hash: identityOf({ content, ...(occurrence !== undefined && { occurrence }) }) }))[0],
+    find: async (engine, taskKey, scope, content, occurrence, metadata) => (await nodesOf(statements.nodeByIdentity, { engine, taskKey, scope, hash: identityOf(present({ content, occurrence, metadata })) }))[0],
 
     async deleteIfUnchanged(engine, judged) {
       if (judged.length === 0) return []
@@ -361,7 +361,7 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
 
     replacedBy: async (engine, ids) => (ids.length === 0 ? [] : nodesOf(statements.replacedNodes, { engine, ids })),
 
-    restate: (engine, id, { headline, grade, metadata, occurrence, signals, provenanceSalience }) => db.transaction(async (within) => {
+    restate: (engine, id, { headline, grade, metadata, occurrence, signals, provenanceSalience, endedReason }) => db.transaction(async (within) => {
       const [held] = await within.all(statements.nodeForRestating, { id, engine })
       if (!held) return
       const { task_key: taskKey, scope, content } = held as { task_key: string; scope: string; content: string }
@@ -370,7 +370,7 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
       const [owner] = await within.all(statements.nodeIdByIdentity, { engine, taskKey, scope, hash })
       if (owner && Number(owner.id) !== id) throw new ArgumentRangeError(`Entry ${id} would be the same as entry ${Number(owner.id)} then; nothing was written.`)
       await within.run(statements.restateNode, {
-        id, headline, grade: grade && grades[grade], metadata: metadata === undefined ? held.metadata as string | null : metadataToJson(next.metadata), occurrence: next.occurrence, hash,
+        id, headline, grade: grade && grades[grade], metadata: metadata === undefined ? held.metadata as string | null : metadataToJson(next.metadata), occurrence: next.occurrence, hash, reasonStated: endedReason !== undefined, endedReason: endedReason ?? undefined,
         signalsStated: signals !== undefined, signals: signalsToJson(signals), salience: salienceOf(signals ?? {}), hasDifficulty: signals !== undefined && Object.hasOwn(signals, 'difficulty'), difficulty: difficultyOf(signals ?? {}), provenanceSalience,
       })
     }),

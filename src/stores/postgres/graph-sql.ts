@@ -99,12 +99,14 @@ export const nodeForRestating = 'SELECT task_key, scope, content, metadata, occu
 
 export const restateNode = `UPDATE lyntai_memory_node SET
     headline = COALESCE(@headline, headline), grade = COALESCE(@grade, grade), metadata = @metadata, occurrence = @occurrence, content_hash = @hash,
+    ended_reason = CASE WHEN @reasonStated AND (superseded_at IS NOT NULL OR valid_to IS NOT NULL) THEN @endedReason ELSE ended_reason END,
     signals = CASE WHEN @signalsStated THEN @signals ELSE signals END,
     salience = CASE WHEN @signalsStated THEN @salience ELSE salience END,
     difficulty = CASE WHEN @hasDifficulty THEN @difficulty ELSE difficulty END,
     provenance_salience = COALESCE(@provenanceSalience, provenance_salience),
     revision = revision + CASE WHEN COALESCE(@headline, headline) <> headline OR COALESCE(@grade, grade) <> grade
-                                 OR @metadata IS DISTINCT FROM metadata OR @occurrence IS DISTINCT FROM occurrence THEN 1 ELSE 0 END
+                                 OR @metadata IS DISTINCT FROM metadata OR @occurrence IS DISTINCT FROM occurrence
+                                 OR (@reasonStated AND (superseded_at IS NOT NULL OR valid_to IS NOT NULL) AND @endedReason IS DISTINCT FROM ended_reason) THEN 1 ELSE 0 END
   WHERE id = @id`
 
 /** An entry with an end isn't touched: reading history doesn't keep it. */

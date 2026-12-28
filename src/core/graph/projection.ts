@@ -57,6 +57,11 @@ export class VectorProjection {
       this.#goOn('embedding failed; storing without its vector, signals or links', error, cancel)
       return undefined
     }
+    return this.nearest(write, vector, k, cancel)
+  }
+
+  /** The same for a write that was embedded with others. */
+  async nearest(write: MemoryWrite, vector: Float32Array, k: number, cancel?: Cancel): Promise<Near> {
     try {
       return { vector, near: await this.#vectors!.search(this.collectionOf(write), vector, k + 1) }
     } catch (error) {

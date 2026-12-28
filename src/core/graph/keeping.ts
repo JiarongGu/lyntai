@@ -1,6 +1,7 @@
 // What is done to a whole task: deleting, counting, embedding and linking anew, and carrying it elsewhere.
 
 import { ArgumentError, ArgumentRangeError, UnsupportedError } from '../errors.ts'
+import { minimumStability } from '../finite.ts'
 import type { Pruning } from '../engine.ts'
 import type { Cancel } from '../models.ts'
 import { orderKinds, type VectorMatch } from '../policies/contracts.ts'
@@ -22,16 +23,25 @@ function* chunks<T>(items: readonly T[], size: number): Generator<T[]> {
 /** Longest age to prune past, in milliseconds: before that no entry was written. */
 const oldest = 100_000 * 86_400_000
 
-export function prune(core: GraphCore, taskKey: string, { scope, minRetrievability, olderThan }: Pruning = {}, cancel?: Cancel): Promise<number> {
+/** What whoever stands on the engine can add: what stays whatever its age, and to be told what was deleted. */
+export interface PruneExtra {
+  keeps(node: GraphNode): boolean
+  removed(nodes: readonly GraphNode[]): void
+}
+
+export function prune(core: GraphCore, taskKey: string, { scope, minRetrievability, olderThan }: Pruning = {}, cancel?: Cancel, extra?: PruneExtra): Promise<number> {
   cancel?.signal?.throwIfAborted()
   return core.removals.hold(async () => {
     const { name, store, vectors, ages } = core, floor = minRetrievability ?? core.options.minRetrievability
     if (!(floor >= 0 && floor <= 1)) throw new ArgumentRangeError(`A retrievability floor lies between 0 (never prune on retrievability) and 1; got ${floor}.`)
     if (olderThan !== undefined && !(olderThan >= 0)) throw new ArgumentRangeError(`An age to prune past cannot be negative; got ${olderThan}.`)
     const past = olderThan === undefined ? undefined : Math.min(olderThan, oldest)
-    if (!ages.anyDerivable) return pruneInStore(core, taskKey, scope, floor, past, cancel)
+    if (!ages.anyDerivable && !extra) return pruneInStore(core, taskKey, scope, floor, past, cancel)
     const before = past === undefined ? undefined : new Date(core.now().getTime() - past), doomed: GraphNode[] = []
-    const isDue = (node: GraphNode) => node.grade !== 'authoritative' && !statesEnd(node) && ((floor > 0 && core.retrievability(node) < floor) || (before !== undefined && node.createdAt < before))
+    // the same rule as a store's, where only the position is known
+    const cutoff = core.forgetting.candidateCutoff(floor), unset = core.forgetting.initialStability, isPast = ({ age, stability }: GraphNode) => age / (stability > 0 ? Math.max(stability, minimumStability) : unset) > cutoff
+    const isFaded = (node: GraphNode) => floor > 0 && (ages.anyDerivable ? core.retrievability(node) < floor : isPast(node))
+    const isDue = (node: GraphNode) => node.grade !== 'authoritative' && !statesEnd(node) && (isFaded(node) || (before !== undefined && node.createdAt < before)) && !extra?.keeps(node)
     for (const candidate of (await all(core, taskKey, scope)).filter(isDue)) {
       // it may have been used since the list was read, and what is deleted doesn't come back
       const now = await store.get(name, candidate.id)
@@ -40,6 +50,7 @@ export function prune(core: GraphCore, taskKey: string, { scope, minRetrievabili
       if (deleted > 0) doomed.push(now)
     }
     if (doomed.length > 0 && vectors.isWired) await vectors.remove(doomed, await all(core, taskKey, scope), cancel)
+    extra?.removed(doomed)
     return doomed.length
   })
 }
@@ -128,7 +139,8 @@ const indexBatch = (core: GraphCore, batch: readonly GraphNode[], made: readonly
 
 // ——— linking anew ———
 
-export async function relink(core: GraphCore, taskKey: string, { scope, kinds }: { scope?: string; kinds?: readonly string[] } = {}, cancel?: Cancel): Promise<number> {
+/** `isLinked` says which entries take part, all of them if it is left out. */
+export async function relink(core: GraphCore, taskKey: string, { scope, kinds }: { scope?: string; kinds?: readonly string[] } = {}, cancel?: Cancel, isLinked: (node: GraphNode) => boolean = () => true): Promise<number> {
   cancel?.signal?.throwIfAborted()
   const { name, store, vectors, linking, options } = core, owned = new Set(linking.flatMap((policy) => policy.kinds)), relinked = new Set(kinds ?? owned)
   for (const kind of relinked) if (!owned.has(kind)) throw new ArgumentError(`No linking policy of memory engine '${name}' writes edges of kind '${kind}', so re-linking it would remove edges nothing writes again. An app's own links and a write's declared ones are never re-linked.`)
@@ -138,7 +150,7 @@ export async function relink(core: GraphCore, taskKey: string, { scope, kinds }:
   if (isCompared && relinked.has('resembles') && !vectors.isReadable) throw new UnsupportedError(`Memory engine '${name}' cannot re-link 'resembles': its vector store has no \`get\`, so a stored vector cannot be read back to find its neighbours. Nothing was removed.`)
 
   // all that is needed is read before anything is removed
-  const nodes = await all(core, taskKey, scope), subjectsOf = new Map<number, string[]>(), nearestOf = new Map<number, VectorMatch[]>()
+  const nodes = (await all(core, taskKey, scope)).filter(isLinked), subjectsOf = new Map<number, string[]>(), nearestOf = new Map<number, VectorMatch[]>()
   for (const subject of await store.knownSubjects(name, taskKey, scope, everything)) {
     for (const id of await store.nodesBySubject(name, taskKey, scope, subject, everything)) subjectsOf.set(id, [...subjectsOf.get(id) ?? [], subject])
   }
