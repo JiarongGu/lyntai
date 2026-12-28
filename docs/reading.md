@@ -17,6 +17,9 @@ It refreshes eligible results and links the first five. Supplying `kind` alone s
 `lookup`. Both `lookup` and the initial `wander` search skip learning. Opening a lead
 you chose with `wander` can refresh it.
 
+**To wander, call `walk`, not `recall`.** `recall` with `lens: 'wander'` runs only the
+initial search and follows no ties, so its results look much like those of `lookup`.
+
 ## From a missed ferry to a bank loan
 
 A search for ferries won't find a bakery. A walk can reach it through the next entry
@@ -69,7 +72,8 @@ Only the story includes the loan among those three reads. The application or age
 chooses each step. A walk is useful if it suggests a new lead, even when it misses the answer.
 
 - Keep walks small. `limit` defaults to 10 initial results. `maxItems` defaults to twice
-  the number actually returned by the initial search.
+  the number actually returned by the initial search, which leaves as many places for
+  connected entries as for matches. If you set both, keep `limit` well below `maxItems`.
 - A **tie** connects two entries. `reach` explains which tie led to a result.
   For multiple ties between the same entries, the display prefers one with a `note`,
   otherwise the strongest. This choice doesn't reorder the results. `memory.ties([id])` lists them all.

@@ -93,7 +93,7 @@ zero subjects. The entry commits before either model runs. The promise waits for
 | `detail` | `'headline'` | `'matching'` adds a matching passage when available. `'full'` includes content. |
 | `passageLength` | 400 (`sizes.passage`) | Maximum passage length. |
 | `charBudget` | unlimited | Counts returned text including earlier versions and reasons. Keeps the first and authoritative items even over budget. A later short item may fit. |
-| `lens` | none, or `'lookup'` with `kind` | `'lookup'`, `'wander'` or a configured lens name. |
+| `lens` | none, or `'lookup'` with `kind` | `'lookup'`, `'wander'` or a configured lens name. With `'wander'`, `recall` returns only the starting matches. Use [`walk`](#expand-and-walk) to follow their ties. |
 | `channels` | lens selection | Array of configured channel names. Overrides the lens filter. |
 | `ranking` | lens ranking, then memory ranking | Name from `options.rankings`. Overrides both. |
 | `derived` | `'sources'` in `lookup`, otherwise `'itself'` unless configured | [Choose originals, derived entries or neither derived entries nor derived paths](dreaming.md#read-the-results). |

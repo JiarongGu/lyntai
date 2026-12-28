@@ -150,8 +150,9 @@ export interface MemoryQuery {
   /** Defaults to `'current'`. Supply a Date for a historical snapshot or `'history'` for all periods. */
   validity?: Reading
   /**
-   * `'lookup'` ranks matches without learning. `'wander'` starts a walk from a few matches. With no lens or kind,
-   * recall also follows ties and learns from results.
+   * `'lookup'` ranks matches without learning. `'wander'` makes `recall` return only the matches a walk starts from.
+   * Pass the query to `walk` to follow their ties. With no lens or kind, recall also follows ties and learns from
+   * results.
    */
   lens?: string
   /** Names of configured search channels. Overrides the lens filter. `['words']` skips query embedding. */

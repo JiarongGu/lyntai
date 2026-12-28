@@ -56,6 +56,21 @@ test('wandering from an entry reaches what was written around it, though they sh
   assert.deepEqual((await memory.expand(rain.id, { kinds: ['threatens'] })).items.map((i) => i.id), [rain.id, trip.id])
 })
 
+test('a walk gives as many places to what it comes upon as to what it found, where a recall by the same lens only finds', async (t) => {
+  const memory = memoryOf(t)
+  for (const content of ['Mei lost a glove.', 'The ferry was late.', 'Otto paints his door.', 'Soup again.', 'A ferry to the island.', 'Anna sings at noon.', 'The bank is shut.', 'No ferry on Sunday.', 'Lin bakes bread.']) await memory.remember({ ...people, content })
+  const query = { taskKey: 'me', query: 'ferry', lens: 'wander', limit: 3 }, isFound = (i: MemoryItem) => i.headline.includes('ferry')
+  const found = (await memory.recall({ ...query, limit: 6 })).items
+  assert.deepEqual([found.length, found.every((i) => isFound(i) && !i.reach)], [3, true])
+
+  let held: MemoryItem[] = []
+  for await (const step of memory.walk(query)) held = step.items
+  const [first, others] = [held.slice(0, 3), held.slice(3)]
+  assert.ok(first.every((i) => isFound(i) && !i.reach))
+  assert.equal(others.length, 3)
+  assert.ok(others.every((i) => !isFound(i) && first.some((f) => f.id === i.reach?.origin)), 'and each says from which of these it was come to')
+})
+
 test('entries found together are tied, and a later recall of one brings the other', async (t) => {
   const memory = memoryOf(t)
   await memory.remember({ ...people, content: 'The boiler was serviced by Anna.' })
