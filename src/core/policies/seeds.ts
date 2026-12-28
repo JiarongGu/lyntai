@@ -51,16 +51,16 @@ export function subjectSeeds(options: SubjectSeedOptions = {}): SeedSource {
       try {
         cancel?.signal?.throwIfAborted()
         const ids = new Set<number>()
-        for (const subject of await store.knownSubjects(engine, taskKey, scope, bounded(scan))) {
+        for (const subject of await store.knownSubjects(engine, taskKey, scope, bounded(scan), cancel)) {
           if (!matchesSubject(query, subject)) continue
           cancel?.signal?.throwIfAborted()
-          for (const id of await store.nodesBySubject(engine, taskKey, scope, normalizeSubject(subject), bounded(k))) ids.add(id)
+          for (const id of await store.nodesBySubject(engine, taskKey, scope, normalizeSubject(subject), bounded(k), cancel)) ids.add(id)
         }
         const found: GraphNode[] = []
         for (const id of ids) {
           if (found.length >= limit) break
           cancel?.signal?.throwIfAborted()
-          const node = await store.get(engine, id)
+          const node = await store.get(engine, id, cancel)
           if (node) found.push(node)
         }
         return found
@@ -146,7 +146,7 @@ export function semanticSeeds(options: SemanticSeedOptions): SeedSource {
           seen.add(id)
           cancel?.signal?.throwIfAborted()
           // a vector can outlive its entry, or name one of another task
-          const node = await store.get(engine, id)
+          const node = await store.get(engine, id, cancel)
           if (node && node.taskKey === taskKey && (scope === undefined || node.scope === scope)) found.push({ ...node, relevance: share(score), matched: true })
         }
       } catch (error) {

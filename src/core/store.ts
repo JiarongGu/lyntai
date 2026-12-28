@@ -324,54 +324,56 @@ export interface Restated {
  */
 export interface GraphStore {
   /** Insert an entry or refresh the one with the same task, scope, content and occurrence. Moves the engine's position. */
-  upsert(write: GraphNodeWrite): Awaitable<number>
+  upsert(write: GraphNodeWrite, cancel?: Cancel): Awaitable<number>
   /** Find by words, best first, with authoritative entries in any case. Without a query, the most recently used. */
   seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number, cancel?: Cancel): Awaitable<GraphNode[]>
   /** Strongest first. */
-  neighbours(engine: string, taskKey: string, request: NeighbourRequest): Awaitable<GraphNeighbour[]>
-  get(engine: string, id: number): Awaitable<GraphNode | undefined>
-  preceding(engine: string, taskKey: string, request: PrecedingRequest): Awaitable<GraphNode | undefined>
-  removeEdges(engine: string, taskKey: string, scope: string | undefined, kinds: readonly string[]): Awaitable<number>
+  neighbours(engine: string, taskKey: string, request: NeighbourRequest, cancel?: Cancel): Awaitable<GraphNeighbour[]>
+  get(engine: string, id: number, cancel?: Cancel): Awaitable<GraphNode | undefined>
+  preceding(engine: string, taskKey: string, request: PrecedingRequest, cancel?: Cancel): Awaitable<GraphNode | undefined>
+  removeEdges(engine: string, taskKey: string, scope: string | undefined, kinds: readonly string[], cancel?: Cancel): Awaitable<number>
   /** Refresh entries that haven't ended. */
-  touch(engine: string, touches: readonly GraphTouch[]): Awaitable<void>
-  linkMany(engine: string, edges: readonly GraphEdgeWrite[]): Awaitable<void>
-  writeBack(engine: string, work: GraphWriteBack): Awaitable<void>
+  touch(engine: string, touches: readonly GraphTouch[], cancel?: Cancel): Awaitable<void>
+  /** Write one edge, optionally in both directions. */
+  link?(engine: string, from: number, to: number, kind: string | undefined, weight: number, symmetric: boolean, cancel?: Cancel): Awaitable<void>
+  linkMany(engine: string, edges: readonly GraphEdgeWrite[], cancel?: Cancel): Awaitable<void>
+  writeBack(engine: string, work: GraphWriteBack, cancel?: Cancel): Awaitable<void>
   /** Delete entries past this age in units of their stability, or created more than `olderThan` milliseconds ago. `unset` is the stability of one that has none. */
-  prune(engine: string, taskKey: string, scope: string | undefined, maxAgeOverStability: number | undefined, olderThan: number | undefined, unset?: number): Awaitable<number>
-  delete(engine: string, ids: readonly number[]): Awaitable<number>
-  forget(engine: string, taskKey: string, scope: string | undefined): Awaitable<void>
-  recordReviews(engine: string, reviews: readonly ReviewWrite[], cap: number): Awaitable<void>
-  reviews(engine: string): Awaitable<Review[]>
+  prune(engine: string, taskKey: string, scope: string | undefined, maxAgeOverStability: number | undefined, olderThan: number | undefined, unset?: number, cancel?: Cancel): Awaitable<number>
+  delete(engine: string, ids: readonly number[], cancel?: Cancel): Awaitable<number>
+  forget(engine: string, taskKey: string, scope: string | undefined, cancel?: Cancel): Awaitable<void>
+  recordReviews(engine: string, reviews: readonly ReviewWrite[], cap: number, cancel?: Cancel): Awaitable<void>
+  reviews(engine: string, cancel?: Cancel): Awaitable<Review[]>
   /** Replace the subjects of an entry. */
-  recordSubjects(engine: string, nodeId: number, subjects: readonly string[]): Awaitable<void>
+  recordSubjects(engine: string, nodeId: number, subjects: readonly string[], cancel?: Cancel): Awaitable<void>
   /** Latest first. */
-  nodesBySubject(engine: string, taskKey: string, scope: string | undefined, subject: string, limit: number): Awaitable<number[]>
+  nodesBySubject(engine: string, taskKey: string, scope: string | undefined, subject: string, limit: number, cancel?: Cancel): Awaitable<number[]>
   /** Most used first. */
-  knownSubjects(engine: string, taskKey: string, scope: string | undefined, limit: number): Awaitable<string[]>
+  knownSubjects(engine: string, taskKey: string, scope: string | undefined, limit: number, cancel?: Cancel): Awaitable<string[]>
 
-  count?(engine: string, taskKey: string, scope: string | undefined): Awaitable<GraphCountsKept>
+  count?(engine: string, taskKey: string, scope: string | undefined, cancel?: Cancel): Awaitable<GraphCountsKept>
   /** Holds valid time. Returns how many it ended. */
-  supersede?(engine: string, supersessions: readonly GraphSupersession[]): Awaitable<number>
-  end?(engine: string, end: GraphEnd): Awaitable<GraphEndResult>
-  confirm?(engine: string, confirm: GraphConfirm): Awaitable<GraphConfirmResult>
+  supersede?(engine: string, supersessions: readonly GraphSupersession[], cancel?: Cancel): Awaitable<number>
+  end?(engine: string, end: GraphEnd, cancel?: Cancel): Awaitable<GraphEndResult>
+  confirm?(engine: string, confirm: GraphConfirm, cancel?: Cancel): Awaitable<GraphConfirmResult>
   /** Current entries with a `recheck` that weren't confirmed since, never confirmed ones first. */
-  due?(engine: string, taskKey: string, scope: string | undefined, notConfirmedSince: Date, now: Date, limit: number): Awaitable<GraphNode[]>
-  linksAmong?(engine: string, taskKey: string, ids: readonly number[], kinds: readonly string[]): Awaitable<TypedLink[]>
-  receipt?(engine: string, taskKey: string, key: string, now: Date): Awaitable<GraphReceipt | undefined>
-  upsertKeyed?(write: GraphNodeWrite, key: OperationKey): Awaitable<Keyed<number>>
-  linkKeyed?(engine: string, from: number, to: number, kind: string, weight: number, key: OperationKey): Awaitable<Keyed<boolean>>
-  confirmKeyed?(engine: string, confirm: GraphConfirm, key: OperationKey): Awaitable<Keyed<GraphConfirmResult>>
-  endKeyed?(engine: string, end: GraphEnd, key: OperationKey): Awaitable<Keyed<GraphEndResult>>
+  due?(engine: string, taskKey: string, scope: string | undefined, notConfirmedSince: Date, now: Date, limit: number, cancel?: Cancel): Awaitable<GraphNode[]>
+  linksAmong?(engine: string, taskKey: string, ids: readonly number[], kinds: readonly string[], cancel?: Cancel): Awaitable<TypedLink[]>
+  receipt?(engine: string, taskKey: string, key: string, now: Date, cancel?: Cancel): Awaitable<GraphReceipt | undefined>
+  upsertKeyed?(write: GraphNodeWrite, key: OperationKey, cancel?: Cancel): Awaitable<Keyed<number>>
+  linkKeyed?(engine: string, from: number, to: number, kind: string, weight: number, key: OperationKey, cancel?: Cancel): Awaitable<Keyed<boolean>>
+  confirmKeyed?(engine: string, confirm: GraphConfirm, key: OperationKey, cancel?: Cancel): Awaitable<Keyed<GraphConfirmResult>>
+  endKeyed?(engine: string, end: GraphEnd, key: OperationKey, cancel?: Cancel): Awaitable<Keyed<GraphEndResult>>
   /** Store the successor and end the predecessors, or write nothing at all. */
-  supersedeWith?(successor: GraphNodeWrite, predecessors: readonly GraphPredecessor[], reason: string | undefined, at: Date, key: OperationKey | undefined): Awaitable<GraphSupersedeResult>
+  supersedeWith?(successor: GraphNodeWrite, predecessors: readonly GraphPredecessor[], reason: string | undefined, at: Date, key: OperationKey | undefined, cancel?: Cancel): Awaitable<GraphSupersedeResult>
   /** Holds occurrences. */
-  find?(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined): Awaitable<GraphNode | undefined>
+  find?(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined, cancel?: Cancel): Awaitable<GraphNode | undefined>
   /** Delete those that are as they were judged, and return their IDs. */
-  deleteIfUnchanged?(engine: string, judged: readonly GraphNode[]): Awaitable<number[]>
-  exportTask?(engine: string, taskKey: string, scope: string | undefined): Awaitable<GraphExport>
+  deleteIfUnchanged?(engine: string, judged: readonly GraphNode[], cancel?: Cancel): Awaitable<number[]>
+  exportTask?(engine: string, taskKey: string, scope: string | undefined, cancel?: Cancel): Awaitable<GraphExport>
   /** Insert entries as they were. One that is there already stays as it is. */
-  importNodes?(engine: string, taskKey: string, nodes: readonly GraphNodeImport[]): Awaitable<{ id: number; inserted: boolean }[]>
-  importLinks?(engine: string, links: readonly GraphLink[]): Awaitable<number>
+  importNodes?(engine: string, taskKey: string, nodes: readonly GraphNodeImport[], cancel?: Cancel): Awaitable<{ id: number; inserted: boolean }[]>
+  importLinks?(engine: string, links: readonly GraphLink[], cancel?: Cancel): Awaitable<number>
   close?(): Awaitable<void>
 }
 
@@ -387,7 +389,7 @@ export type StoredEdgeWrite = GraphEdgeWrite & LegacyColumns
 export type StoredExport = Omit<GraphExport, 'links'> & { links: StoredLink[] }
 
 /** Internal operations for store maintenance and reading previous file formats. */
-export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<GraphStore, Needed>> {
+export interface EntryStore extends Omit<GraphStore, Needed | 'link'>, Required<Pick<GraphStore, Needed>> {
   neighbours(engine: string, taskKey: string, request: NeighbourRequest): Awaitable<StoredNeighbour[]>
   linkMany(engine: string, edges: readonly StoredEdgeWrite[]): Awaitable<void>
   exportTask(engine: string, taskKey: string, scope: string | undefined): Awaitable<StoredExport>

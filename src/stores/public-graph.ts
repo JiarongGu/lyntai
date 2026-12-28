@@ -1,17 +1,18 @@
+import { cancellable, graphCalls } from './cancel.ts'
 import { onlyKnown } from '../core/options.ts'
 import type { GraphStore, GraphExport, GraphEdgeWrite, GraphLink, GraphNeighbour } from '../core/store.ts'
 import type { AtOnce } from './graph-state.ts'
 import type { Promised } from './postgres/client.ts'
 
 const methods = {
-  upsert: true, seed: true, neighbours: true, get: true, preceding: true, removeEdges: true, touch: true, linkMany: true, writeBack: true,
+  upsert: true, seed: true, neighbours: true, get: true, preceding: true, removeEdges: true, touch: true, link: true, linkMany: true, writeBack: true,
   prune: true, delete: true, forget: true, recordReviews: true, reviews: true, recordSubjects: true, nodesBySubject: true, knownSubjects: true,
   count: true, supersede: true, end: true, confirm: true, due: true, linksAmong: true, receipt: true, upsertKeyed: true, linkKeyed: true,
   confirmKeyed: true, endKeyed: true, supersedeWith: true, find: true, deleteIfUnchanged: true, exportTask: true, importNodes: true,
   importLinks: true, close: true,
 } satisfies Record<keyof GraphStore, true>
 
-type MethodsOf<T> = Pick<GraphStore, keyof T & keyof GraphStore>
+type MethodsOf<T> = Pick<GraphStore, keyof T & keyof GraphStore | 'link'>
 export type PublicGraph<T extends GraphStore> = ReturnType<T['upsert']> extends Promise<number> ? Promised<MethodsOf<T>> : AtOnce<MethodsOf<T>>
 
 function checked(edges: readonly GraphEdgeWrite[]): void {
@@ -33,6 +34,7 @@ function exported(task: GraphExport): GraphExport {
 /** Built-in adapters return plain objects whose functions close over the store. */
 export function asGraph<T extends GraphStore>(store: T): PublicGraph<T> {
   const graph: GraphStore = Object.fromEntries(Object.entries(store).filter(([method]) => Object.hasOwn(methods, method))) as GraphStore
+  graph.link = (engine, from, to, kind, weight, symmetric, cancel) => store.linkMany(engine, [{ from, to, kind, weight, symmetric }], cancel)
   graph.linkMany = (engine, edges) => {
     checked(edges)
     return store.linkMany(engine, edges)
@@ -47,5 +49,5 @@ export function asGraph<T extends GraphStore>(store: T): PublicGraph<T> {
     for (const link of links) onlyKnown('link', link, ['from', 'to', 'kind', 'weight', 'ages', 'age', 'connects'] satisfies (keyof GraphLink)[])
     return store.importLinks!(engine, links)
   }
-  return graph as PublicGraph<T>
+  return cancellable(graph, graphCalls) as PublicGraph<T>
 }

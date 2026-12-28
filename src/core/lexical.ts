@@ -55,7 +55,7 @@ export class LexicalMemory implements MemoryEngine {
     refuseUnheld(write, this.name)
     refuseAuthoritative(write, this.name)
     cancel?.signal?.throwIfAborted()
-    await this.#store.remember(write.taskKey, write.scope, write.content)
+    await this.#store.remember(write.taskKey, write.scope, write.content, undefined, cancel)
     return { reference: this.#refOf(write), ran: ['lexical'] }
   }
 
@@ -64,7 +64,7 @@ export class LexicalMemory implements MemoryEngine {
     // whatever a store makes of a zero
     if (limit !== undefined && limit <= 0) return emptyRecall()
     try {
-      const entries = await this.#store.recall(taskKey, scope, query, limit)
+      const entries = await this.#store.recall(taskKey, scope, query, limit, cancel)
       return entries.length === 0 ? emptyRecall() : { items: entries.map((entry) => plainItem(this.#refOf(entry), entry.content, 1)), ran: ['lexical'] }
     } catch (error) {
       if (isStopped(cancel)) throw error
@@ -76,7 +76,7 @@ export class LexicalMemory implements MemoryEngine {
   /** Unlike a recall it fails with the store, or it would report as deleted what is still there. */
   async forget(taskKey: string, scope?: string, cancel?: Cancel): Promise<void> {
     cancel?.signal?.throwIfAborted()
-    await this.#store.forget(taskKey, scope)
+    await this.#store.forget(taskKey, scope, cancel)
   }
 
   /** Deletes by age alone. With a scope or a retention, which the store can't tell apart, it deletes nothing and returns 0. */
@@ -87,7 +87,7 @@ export class LexicalMemory implements MemoryEngine {
       return 0
     }
     cancel?.signal?.throwIfAborted()
-    return this.#store.prune(taskKey, olderThan)
+    return cancel ? this.#store.prune(taskKey, olderThan, cancel) : this.#store.prune(taskKey, olderThan)
   }
 
   // the store gives no ID back, and knows an entry by its exact text

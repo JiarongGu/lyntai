@@ -57,7 +57,7 @@ export class CuratedMemory implements MemoryEngine {
       throw new UnsupportedError(`Memory engine '${this.name}' is a curated catalog and stores every write as an exact fact. Route associative material to an engine whose \`supported\` includes 'associative' — or, to keep it in this catalog, write it without a grade, carrying your provenance in \`metadata\`, and pass a \`grade\` function that reads it back.`)
     }
     cancel?.signal?.throwIfAborted()
-    const id = await this.#store.add({ kind: this.#kind, content, enabled: true, taskKey, scope, dedup: true, ...(metadata && { metadata }) })
+    const id = await this.#store.add({ kind: this.#kind, content, enabled: true, taskKey, scope, dedup: true, ...(metadata && { metadata }) }, cancel)
     return { reference: { engine: this.name, id: String(id) }, ran: ['curated'] }
   }
 
@@ -68,8 +68,8 @@ export class CuratedMemory implements MemoryEngine {
     try {
       const entries = query === undefined || isBlank(query)
         // reads the whole catalog, so the section and the limit are applied here
-        ? (await this.#store.forComposition(taskKey, scope === undefined ? [] : [scope], true)).filter(({ kind }) => this.#kind === undefined || kind === this.#kind).slice(0, limit)
-        : await this.#store.search(query, { kind: this.#kind, taskKey, scope, enabledOnly: true, limit })
+        ? (await this.#store.forComposition(taskKey, scope === undefined ? [] : [scope], true, cancel)).filter(({ kind }) => this.#kind === undefined || kind === this.#kind).slice(0, limit)
+        : await this.#store.search(query, { kind: this.#kind, taskKey, scope, enabledOnly: true, limit }, cancel)
       if (entries.length === 0) return emptyRecall()
       const items = entries.map((entry) => ({ ...plainItem({ engine: this.name, id: String(entry.id) }, entry.content, 1, this.#gradeOf(entry)), ...(entry.metadata && { metadata: entry.metadata }) }))
       return { items, ran: ['curated'] }
@@ -84,7 +84,7 @@ export class CuratedMemory implements MemoryEngine {
   async export(taskKey: string, scope: string | undefined, write: (line: string) => void | Promise<void>, cancel?: Cancel): Promise<ExportResult> {
     if (isBlank(taskKey)) throw new ArgumentError('An export names a task that isn\'t blank.')
     cancel?.signal?.throwIfAborted()
-    const entries = await this.#store.list({ kind: this.#kind, enabledOnly: false, taskKey, scope })
+    const entries = await this.#store.list({ kind: this.#kind, enabledOnly: false, taskKey, scope }, cancel)
     for (const entry of entries) {
       cancel?.signal?.throwIfAborted()
       const { kind, content, enabled, metadata, createdAt, updatedAt, revision } = entry
@@ -117,13 +117,13 @@ export class CuratedMemory implements MemoryEngine {
     }
     // only for the count: it is `dedup` that keeps an entry from being added twice
     const keyOf = ({ kind, content, scope: of }: Pick<CuratedWrite, 'kind' | 'content' | 'scope'>) => JSON.stringify([kind, content, of ?? null])
-    const held = new Set((await this.#store.list({ kind: this.#kind, enabledOnly: false, taskKey, scope })).map(keyOf))
+    const held = new Set((await this.#store.list({ kind: this.#kind, enabledOnly: false, taskKey, scope }, cancel)).map(keyOf))
     let imported = 0
     for (const entry of entries) {
       if (held.has(keyOf(entry))) continue
       cancel?.signal?.throwIfAborted()
       held.add(keyOf(entry))
-      await this.#store.add(entry)
+      await this.#store.add(entry, cancel)
       imported++
     }
     return { imported, alreadyPresent: entries.length - imported, links: 0, linksDropped: 0 }

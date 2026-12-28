@@ -241,7 +241,8 @@ test('lookup through a term unique to a refinement leads to original text in the
   await add('Slow transfers')
   await add('Fast transfers')
   assert.ok(await journal.apply(await propose(lesson,{...topic('Fast transfers bypass the queue',3,4),reason:'speed'})))
-  const graph = await (await read()).build(), query = {...lookup,query:'bypass',limit:1}
+  const store = memoryGraph()
+  const graph = await (await read()).build('both', store), query = {...lookup,query:'bypass',limit:1}
   const {items:[raw]} = await graph.index.recall(query)
   assert.equal(raw!.headline,'Fast transfers bypass the queue')
   const result = await graph.recall(query)
@@ -249,6 +250,14 @@ test('lookup through a term unique to a refinement leads to original text in the
   assert.deepEqual(result.items,result.original.items)
   assert.deepEqual((await graph.expand({reference:raw!.reference,lens:'lookup'})).items.map(i=>i.content),['Slow transfers','Fast transfers'])
   assert.deepEqual((await graph.recall({...query,limit:5,charBudget:1})).items.map(i=>i.content),['Slow transfers'])
+  const { engine } = raw!.reference
+  for (const [removed, expected] of [['Slow transfers', 'Fast transfers'], ['Fast transfers', raw!.headline]] as const) {
+    const source = store.find(engine, place.taskKey, place.scope, removed, undefined)!
+    assert.equal(store.delete(engine, [source.id]), 1)
+    assert.deepEqual((await graph.recall(query)).items.map(i => i.content), [expected])
+    const opened = await graph.expand({ reference: raw!.reference, lens: 'lookup', detail: 'full' })
+    assert.deepEqual(opened.items.map(i => i.content), [expected])
+  }
 })
 
 test('several refinements may displace original hits under a fixed budget',async () => {
