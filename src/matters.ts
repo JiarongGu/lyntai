@@ -51,7 +51,7 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
   const among = (items: MemoryItem[]): Matter[] => items.flatMap((item) => matterOf(item, now()) ?? [])
   function dueOf(matters: Matter[], { quietDays, limit = 10 }: DueMatters): Matter[] {
     const at = now().getTime(), quiet = (m: Matter) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000
-    const due = matters.filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) <= at))
+    const due = matters.filter(({ opens, raised, ...m }) => !(opens && opens.getTime() > at) && (!raised || (opens !== undefined && opens > raised) || raised.getTime() + quiet({ ...m, opens, raised }) < at))
     const turn = (m: Matter) => (m.raised ?? m.opens)?.getTime() ?? Infinity
     return due.sort((a, b) => Number(a.raised !== undefined) - Number(b.raised !== undefined) || turn(a) - turn(b) || a.id - b.id).slice(0, limit)
   }
@@ -88,7 +88,8 @@ export function openMatters(memory: Memory, { now = () => new Date() }: { now?: 
       settle({ id, taskKey, revision }: Read, outcome: Omit<MemoryWrite, 'taskKey'>): number | undefined {
         const entry = change.entry(id)
         if (entry?.taskKey !== taskKey || entry.validity?.end || (revision !== undefined && entry.revision !== revision)) return undefined
-        return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id] })
+        // tied as well, for what it had come from leads on by ties, and to how it ended by this one
+        return change.remember({ ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID(), supersedes: [...outcome.supersedes ?? [], id], links: [...outcome.links ?? [], { to: id, kind: 'settles', symmetric: true }] })
       },
       drop: ({ id, taskKey, revision }: Read, reason: string): boolean => (revision === undefined || change.entry(id)?.revision === revision) && change.end(id, { taskKey, reason }),
     }

@@ -43,7 +43,7 @@ Pass its ID in the write's `from` array. The event stays true after resolution.
 | `all({ taskKey, scope?, where? })` | All open `Matter` items, including future reminders. |
 | `due({ taskKey, scope?, where?, quietDays, limit = 10 })` | Due matters, never raised first, then least recently raised. `quietDays` is required. Supply a number or a function of the matter. Rescheduling to a date after the last mention overrides the quiet period. |
 | `raised(matter)` | Boolean. Records the mention. |
-| `settle(matter, outcome)` | New outcome ID or `undefined`. The outcome is a write without `taskKey`. Identical resolutions get distinct IDs by default. |
+| `settle(matter, outcome)` | New outcome ID or `undefined`. The outcome is a write without `taskKey`. It replaces the matter and gets a `'settles'` tie to it, so a walk from the original event can reach the outcome. Identical resolutions get distinct IDs by default. |
 | `drop(matter, reason)` | Boolean. Ends the matter without an outcome entry. |
 | `within(change)` | The six calls above for use in a transaction, [synchronous](#write-a-batch-as-one). |
 

@@ -81,6 +81,20 @@ test('what is unsettled comes back by itself on its day, until somebody says how
   assert.equal(await memory.prune('me', { before: new Date(9e12) }) > 0 && (await book.all({ taskKey: 'me' })).length, 1, 'and is not pruned away')
 })
 
+test('what a matter came from leads on to how it ended, and a matter rests for as many days as you say', async (t) => {
+  for (const [talk, open, done] of [['We talked of the ladder.', 'Otto wants his ladder.', 'Otto has it.'], ['我们说起了梯子。', '小鹿要他的梯子。', '还给他了。']] as const) {
+    const memory = memoryOf(t), book = openMatters(memory, { now: () => new Date(at) }), said = await memory.remember({ taskKey: 'me', scope: 'talk', content: talk })
+    let at = Date.UTC(2026, 0, 1)
+    const matter = await book.open({ taskKey: 'me', scope: 'open', content: open, links: [{ to: said.id, kind: 'left-open-by', symmetric: true }] }), due = async () => ids(await book.due({ taskKey: 'me', quietDays: 3 }))
+    await book.raised({ id: matter.id, taskKey: 'me' }), at += 3 * day
+    assert.deepEqual(await due(), [])
+    at += 1
+    assert.deepEqual(await due(), [matter.id])
+    const ended = await book.settle({ id: matter.id, taskKey: 'me' }, { scope: 'ends', content: done }), { items } = await memory.expand(said.id, { lens: 'wander', hops: 2 })
+    assert.deepEqual(items.map((i) => [i.id, i.reach?.kind, i.reach?.steps]), [[said.id, undefined, undefined], [ended, 'settles', 2]], 'through what is over, which is not told itself')
+  }
+})
+
 test('two who say it in the same words have two matters, and one that was numbered is that one alone', async (t) => {
   const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), call = { ...home, content: 'Call me back.' }
   const [mei, lin] = [await book.open({ ...call, by: 'Mei' }), await book.open({ ...call, by: 'Lin' })]
