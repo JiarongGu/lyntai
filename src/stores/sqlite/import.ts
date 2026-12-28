@@ -1,5 +1,6 @@
 // Carries what an older file holds into a new one, once.
 
+import { upgradeLegacy } from './upgrade.ts'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, closeSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, openSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -130,7 +131,7 @@ function bringUpToDate(copy: string, old: string): ImportedDatabase['left'] {
     if (!holdsMemory(database)) throw new InvalidDataError(`'${old}' holds no memory.`)
     if ([...appliedIn(database) ?? []].some((version) => !featureOf.has(version))) throw new InvalidDataError(`'${old}' was made by a later version of Lyntai than this one knows.`)
     database.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
-    inTransaction(database, 'BEGIN IMMEDIATE', () => upgrade(database))
+    inTransaction(database, 'BEGIN IMMEDIATE', () => upgrade(database, { upgradeLegacy }))
     return removeStrays(database)
   } catch (error) {
     if (codeOf(error) !== codes.corrupt && codeOf(error) !== codes.notADatabase) throw error

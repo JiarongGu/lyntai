@@ -490,8 +490,8 @@ test('others can be told in the place of an entry, and take over how it was foun
   assert.ok(instead.recall.items.some((item) => item.reference.id === two.id))
 })
 
-test('the same words as another kind of entry are another entry, which a write can name', async () => {
-  const engine = engineOf(), said = await refOf(engine, 'the cellar is dry'), dreamt = await refOf(engine, 'the cellar is dry', { metadata: { 'said.kind': 'dream', 'said.derived': '1' }, disputes: [said] })
+test('the same words with another occurrence are another entry, which a write can name', async () => {
+  const engine = engineOf(), said = await refOf(engine, 'the cellar is dry'), dreamt = await refOf(engine, 'the cellar is dry', { occurrence: 'dream', metadata: { 'said.kind': 'dream', 'said.derived': '1' }, disputes: [said] })
   assert.notEqual(dreamt.id, said.id)
   await assert.rejects(engine.remember(say('the cellar is dry', { disputes: [said] })), /related to itself/)
 })

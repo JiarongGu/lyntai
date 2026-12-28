@@ -1,16 +1,72 @@
-// What earlier versions of this package have written, brought into today's form: once, when a file is first opened by this one, within the transaction that adds what it
-// lacks; and in a copy in memory where the file may not be written. Nothing that anybody said is lost by it. All of this can go once no such file is left.
-//
-// They kept the record of a dream as a row of its own, wrote into the metadata of what a dream made what the memory had to know of it, and could put one entry in the
-// place of others. Of an entry whose words had been deleted for that, a row without words had stayed. No dream puts away today what somebody said: where the words are there they hold
-// again, and what had stood in their place stands on them, as all does that a dream makes. Where words are gone it is all there is of them, and has become an entry like any other. And
-// where somebody has replaced or ended since what stood in their place, that was said of them as well, and they stay history. Whichever it is: a dream had written it, so it goes with any of
-// those it was made of.
-
+// Convert the earlier Node files inside the transaction that completes the .NET schema.
+// The early journal and history repairs below are the ones from the last Node release.
 import type { DatabaseSync } from 'node:sqlite'
+import { contentKey, vectorCollection } from '../../core/keys.ts'
+import { textOf, vectorOf } from './blob.ts'
 
-/** The tables that nothing asks for any more. */
-export const outgrown = ['claim', 'dreamt', 'scrub', 'scrub_mark'].map((name) => `lyntai_memory_${name}`)
+export function upgradeLegacy(database: DatabaseSync): void {
+  const columns = new Set(database.prepare("SELECT name FROM pragma_table_info('lyntai_memory_node')").all().map(row => row.name))
+  database.exec(`DROP TRIGGER IF EXISTS lyntai_memory_node_pairs_ad;
+    DROP TRIGGER IF EXISTS lyntai_memory_beside_ai;
+    DROP TRIGGER IF EXISTS lyntai_memory_beside_au;
+    DROP TRIGGER IF EXISTS lyntai_memory_beside_ad;
+    DROP TRIGGER IF EXISTS lyntai_memory_beside_pairs_ad;
+    DROP TABLE IF EXISTS lyntai_memory_beside_pairs;
+    DROP TABLE IF EXISTS lyntai_memory_beside_fts;
+    DROP TABLE IF EXISTS lyntai_memory_node_pairs;`)
+  if (!columns.has('entry_kind')) return
+  if (!columns.has('derived')) {
+    database.exec('ALTER TABLE lyntai_memory_node ADD COLUMN derived INTEGER NULL')
+    dreams(database)
+  }
+  numbers(database)
+
+  // An entry's metadata no longer participates in its key. Keep a distinct occurrence for
+  // each collision, including periods that ended before the same words were written again.
+  const rows = database.prepare(`SELECT id, engine, task_key, scope, content, occurrence, content_hash,
+    metadata, entry_kind, standing, days, derived FROM lyntai_memory_node ORDER BY id`).all()
+  const update = database.prepare('UPDATE lyntai_memory_node SET occurrence = ?, content_hash = ?, metadata = ? WHERE id = ?')
+  const taken = new Set<string>()
+  const identity = (row: typeof rows[number], hash: string) => JSON.stringify([row.engine, row.task_key, row.scope, hash])
+  for (const row of rows) if (row.content_hash === contentKey(String(row.content), row.occurrence as string ?? undefined)) taken.add(identity(row, String(row.content_hash)))
+  database.exec("UPDATE lyntai_memory_node SET content_hash = 'migrating/' || id")
+  for (const row of rows) {
+    const metadata = JSON.parse(String(row.metadata ?? '{}')) as Record<string, string>
+    const note = (name: string, value: unknown): void => {
+      if (value == null) return
+      while (Object.hasOwn(metadata, name)) name = 'legacy.' + name
+      metadata[name] = String(value)
+    }
+    note('kind', row.entry_kind)
+    note('said.derived', row.derived)
+    note('said.days', row.days)
+    note('said.standing', row.standing)
+    for (const name of ['by', 'source', 'at', 'story']) note(name, metadata['said.' + name])
+    let occurrence = row.occurrence as string | null, hash = contentKey(String(row.content), occurrence ?? undefined)
+    if (hash !== row.content_hash && taken.has(identity(row, hash))) {
+      note('said.occurrence', occurrence)
+      occurrence = 'legacy/' + row.id
+      while (taken.has(identity(row, contentKey(String(row.content), occurrence)))) occurrence += '/'
+      hash = contentKey(String(row.content), occurrence)
+    }
+    taken.add(identity(row, hash))
+    update.run(occurrence, hash, Object.keys(metadata).length ? JSON.stringify(metadata) : null, row.id!)
+  }
+
+  // Copy saved embeddings into the graph's collection. The old model name and its bytes remain in the file.
+  if (database.prepare("SELECT 1 FROM sqlite_master WHERE name = 'lyntai_memory_vector'").get()) {
+    const add = database.prepare('INSERT OR IGNORE INTO lyntai_vector (collection, vec_id, vector, vector_blob, payload) VALUES (?, ?, ?, ?, ?)')
+    for (const row of database.prepare(`SELECT n.engine, n.task_key, n.scope, n.id, n.content, v.vector
+      FROM lyntai_memory_vector v JOIN lyntai_memory_node n ON n.id = v.node_id`).iterate()) {
+      const bytes = row.vector as Uint8Array, vector = vectorOf(bytes)
+      if (vector) add.run(vectorCollection(String(row.engine), String(row.task_key), String(row.scope)), String(row.id), textOf(vector), bytes, row.content!)
+    }
+  }
+
+  database.exec(`DROP INDEX IF EXISTS ix_lyntai_memory_node_kind;
+    DROP INDEX IF EXISTS ix_lyntai_memory_node_standing;
+    ALTER TABLE lyntai_memory_node DROP COLUMN entry_kind`)
+}
 
 const placed = "lyntai_memory_claim c WHERE c.what = 'placed'"
 /** That an entry holds, or was put away itself, in the end for one that does. */
@@ -37,16 +93,6 @@ const inner = ['dream.what', 'dream.holds', 'dream.through', 'dream.heard', 'dre
 const named = "ended_reason GLOB 'entry [0-9]* says otherwise'"
 const guesses = (of = '') => `FROM ${of}lyntai_memory_note t, json_each(CASE WHEN json_valid(t.value) THEN t.value ELSE '{}' END, '$.corrected') c JOIN ${of}lyntai_memory_node n ON n.id = c.value WHERE t.name GLOB 'dreaming/*' AND n.derived = 1 AND n.${named}`
 const accounts = (of = '') => `FROM ${of}lyntai_memory_node_meta m JOIN ${of}lyntai_memory_node n ON n.id = m.node_id WHERE m.key = 'understanding' AND n.recheck GLOB 'rests-on *' AND json_extract(n.metadata, '$."said.internal"') IS NULL`
-/** Whether a file whose tables are today's holds any of that. */
-export const isBehind = (database: DatabaseSync): boolean => [guesses('main.'), accounts('main.')].some((from) => database.prepare(`SELECT 1 ${from} LIMIT 1`).get() !== undefined)
-
-/** `lacking` names the columns of an entry that the file had not until now: by these one sees who wrote it. */
-export function upgrade(database: DatabaseSync, lacking: string[]): void {
-  // Neither the .NET library nor the first version knew of dreams: there every key of the metadata is the application's, whatever it is called
-  if (lacking.includes('derived') && !lacking.includes('entry_kind')) dreams(database)
-  numbers(database)
-}
-
 function numbers(database: DatabaseSync): void {
   const all = (sql: string) => database.prepare(sql).all() as Record<string, any>[]
   database.exec(`UPDATE lyntai_memory_node SET metadata = json_set(json_remove(metadata, '$.understanding'), '$."said.internal"', json_extract(metadata, '$.understanding')) WHERE id IN (SELECT n.id ${accounts()})`)

@@ -8,6 +8,7 @@ import { onlyKnown, requireCount } from '../../core/options.ts'
 import type { CuratedStore, Eviction, VectorStore, WordStore } from '../../core/stores.ts'
 import type { AtOnce, EntryStoreAtOnce } from '../graph-state.ts'
 import { sqliteCurated } from './curated.ts'
+import { upgradeLegacy } from './upgrade.ts'
 import { openDatabase } from './database.ts'
 import { sqliteGraph } from './graph.ts'
 import { codeOf, codes, sqlOf } from './sql.ts'
@@ -59,7 +60,7 @@ export function sqliteStores(at: string | DatabaseSync, options: SqliteOptions =
   const { now = () => new Date(), log = warn, recallLimit = 20, readOnly } = options
   const rules = evictionOf(options.eviction)
   requireCount(recallLimit, 0, 'sqliteStores', 'recallLimit', 'a recall returns whole texts')
-  const { database, isOurs } = openDatabase(at, { readOnly })
+  const { database, isOurs } = openDatabase(at, { readOnly, upgradeLegacy })
   const sql = sqlOf(database)
   const close = (): void => { if (isOurs && database.isOpen) database.close() }
   return {

@@ -1,28 +1,29 @@
-import { Memory, type MemoryOptions } from './memory.ts'
-import { SqliteStore } from './sqlite/store.ts'
-import type { MemoryStore } from './store.ts'
-
-/**
- * Open or create a SQLite memory, or use a synchronous `MemoryStore`. A writable open upgrades older files. Use a
- * file URI such as `file:memory.db?mode=ro` to read without modifying the database. Call `close()` when finished.
- */
-export function openMemory(kept: string | MemoryStore, options: MemoryOptions = {}): Memory {
-  const store = typeof kept === 'string' ? new SqliteStore(kept, options.engine) : kept
-  try {
-    return new Memory(store, options)
-  } catch (error) {
-    store.close()
-    throw error
-  }
-}
-
-export { dayOf, inTime, whenOf } from './entries.ts'
-export type { Changes, Ending, Memory, MemoryOptions, Used } from './memory.ts'
-export { inPieces } from './pieces.ts'
-export * from './policies/index.ts'
-export { SqliteStore } from './sqlite/store.ts'
-export type { Among, Hit, Identity, MemoryStore, Neighbour, NewNode, NewTie, Node, Source, Stated, Tie, Which } from './store.ts'
-export type {
-  Amendment, AroundOptions, Ask, DerivedAs, Detail, DueQuery, Earlier, Embedder, EntriesQuery, ExpandOptions, Grade, MemoryCounts, MemoryEntry, MemoryItem, MemoryLink, MemoryLinkedBy, MemoryQuery, MemoryRecall, MemorySource, MemoryText,
-  MemoryTie, MemoryWrite, Passage, Reach, Reading, RecallCandidate, Tool, UpdateCandidate, Validity, WalkOptions, WalkStep, Where, WriteResult,
-} from './types.ts'
+export * from './core/records.ts'
+export * from './core/engine.ts'
+export * from './core/composite.ts'
+export * from './core/factory.ts'
+export { graphMemory, GraphMemory, type GraphOptions, type GraphParts } from './core/graph/engine.ts'
+export { lexicalMemory, LexicalMemory, type LexicalOptions } from './core/lexical.ts'
+export { curatedMemory, CuratedMemory, type CuratedOptions } from './core/curated.ts'
+export * from './core/semantic.ts'
+export { walkEngine, type EngineWalkOptions, type EngineWalkStep } from './core/walk.ts'
+export * from './core/policies/index.ts'
+export * from './core/composition.ts'
+export * from './core/gate.ts'
+export * from './core/engine-tools.ts'
+export type { Tool } from './types.ts'
+export type * from './core/models.ts'
+export { ArgumentError, ArgumentRangeError, InvalidDataError, UnsupportedError, KeyConflictError } from './core/errors.ts'
+export type * from './core/stores.ts'
+export * from './core/store.ts'
+export { contentKey, vectorCollection, vectorPrefix, semanticCollection } from './core/keys.ts'
+export { checkProvenance } from './core/provenance.ts'
+export { splitChunks } from './core/text/chunks.ts'
+export { deriveHeadline } from './core/text/headline.ts'
+export { flatten } from './core/text/line.ts'
+export { matchesSubject, normalizeSubject, isUsableSubject } from './core/text/subject.ts'
+export * from './core/text/search-terms.ts'
+export { memoryGraph, memoryCurated, memoryWords } from './stores/memory.ts'
+export { memoryVectors, spacedVectors, cosine, normalizeInPlace, weightedMeanDirection, searchWithin, type SpacedVectors, type VectorSpaceOptions } from './core/vectors.ts'
+export * from './stores/files/index.ts'
+export * from './stores/sqlite/index.ts'

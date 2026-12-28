@@ -258,11 +258,11 @@ test('an entry is put right, and its revision moves on only if something changed
   graph.restate('e', 99, { headline: 'x' })
 })
 
-test('the same words of another kind are another entry', () => {
+test('the same words with another metadata value refresh the entry', () => {
   const { graph } = open()
   const said = graph.upsert(write('tea at ten', { metadata: { 'said.kind': 'fact' } }))
-  assert.notEqual(graph.upsert(write('tea at ten')), said)
-  assert.notEqual(graph.upsert(write('tea at ten', { metadata: { 'said.kind': 'fact', 'said.derived': '1' } })), said)
+  assert.equal(graph.upsert(write('tea at ten')), said)
+  assert.equal(graph.upsert(write('tea at ten', { metadata: { 'said.kind': 'fact', 'said.derived': '1' } })), said)
   assert.equal(graph.upsert(write('tea at ten', { metadata: { 'said.kind': 'fact', by: 'Mei' } })), said)
 })
 

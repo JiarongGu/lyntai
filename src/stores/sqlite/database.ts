@@ -263,9 +263,11 @@ function copyOf(from: DatabaseSync, upgradeLegacy: OpenOptions['upgradeLegacy'])
         to.exec('DELETE FROM sqlite_sequence')
         copyRows(from, to, 'sqlite_sequence', `WHERE name IN (${tables.map((table) => `'${table}'`).join(', ')})`)
       }
-      upgrade(to, { upgradeLegacy, isCopy: true })
     }))
-    to.exec('PRAGMA foreign_keys = ON; PRAGMA query_only = ON')
+    // A migration can remove an old placeholder. Its links must cascade here just as they do on disk.
+    to.exec('PRAGMA foreign_keys = ON')
+    inTransaction(to, 'BEGIN', () => upgrade(to, { upgradeLegacy, isCopy: true }))
+    to.exec('PRAGMA query_only = ON')
     return to
   } catch (error) {
     to.close()

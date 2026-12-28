@@ -1,4 +1,4 @@
-// What somebody said is unsettled comes back without being asked for, and nothing else does: over any engine, and over a memory.
+// What somebody said is unsettled comes back without being asked for, and nothing else does: over a memory engine.
 
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
@@ -12,12 +12,13 @@ import { lexicalMemory } from '../src/core/lexical.ts'
 import type { SeedSource } from '../src/core/policies/contracts.ts'
 import type { DeclaredLink, MemoryRef, MemoryWrite, Reading, ViewItem } from '../src/core/records.ts'
 import type { EntryStore } from '../src/core/store.ts'
-import { matterBook, matterOf, matterTool, openMatters, openMatterTool, readMatter, renderMatters, tellMatters, type MatterBook, type OpenMatter } from '../src/matters.ts'
+import { matterBook, openMatterTool, readMatter, renderMatters, type MatterBook, type OpenMatter } from '../src/matters.ts'
 import { fileGraph } from '../src/stores/files/index.ts'
 import { memoryGraph, memoryWords } from '../src/stores/memory.ts'
 import { sqliteStores } from '../src/stores/sqlite/index.ts'
-import type { MemoryWrite as Said } from '../src/types.ts'
-import { day, folder, home, ids, memoryOf } from './help.ts'
+import { folder } from './help.ts'
+
+const day = 86_400_000
 
 const monday = new Date('2026-03-02T09:00:00Z'), after = (days: number) => new Date(monday.getTime() + days * day)
 
@@ -382,166 +383,4 @@ for (const [way, open, over] of [['most recent', 0, 0], ['intense', 0, 3], ['int
 
 test('a matter that nobody stated is not brought back', async () => {
   assert.deepEqual(await opened('stated', lives[0]!.map(([text, arousal]): Moment => [text, arousal, false])), [])
-})
-
-// ——— over a memory ———
-
-test('what is unsettled comes back by itself on its day, until somebody says how it ended', async (t) => {
-  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), due = async (quietDays = 3) => ids(await book.due({ taskKey: 'me', quietDays }))
-  const quarrel = await memory.remember({ ...home, content: 'Argued with the landlord.' }), deposit = await book.open({ ...home, content: 'The landlord owes the deposit.', from: [quarrel.id] })
-  const interview = await book.open({ ...home, content: 'How the interview went.' }, { from: new Date(memory.now().getTime() + 4 * day) })
-  assert.deepEqual([await due(), (await book.all({ taskKey: 'me' })).length], [[deposit.id], 2])
-  assert.equal(tellMatters(await book.due({ taskKey: 'me', quietDays: 3 })).split('\n')[1], `- [${deposit.id}] The landlord owes the deposit.`, 'by its number, or a model could not say of which one it hears that it is settled')
-  assert.equal(tellMatters([{ headline: 'Ring\nOtto.' }]).split('\n')[1], '- Ring Otto.')
-
-  // told again while it is open it is the same one, and brought up it is left alone for a while
-  assert.equal((await book.open({ ...home, content: 'The landlord owes the deposit.' })).id, deposit.id)
-  assert.equal(await book.raised({ id: deposit.id, taskKey: 'me' }), true)
-  assert.deepEqual([await due(), await due(0)], [[], [deposit.id]])
-  memory.pass(5 * day)
-  assert.deepEqual(await due(), [interview.id, deposit.id], 'what was never brought up comes first')
-
-  // settled, it is over, and how it ended is what is found
-  const [matter] = (await book.all({ taskKey: 'me' })).filter((m) => m.id === deposit.id), paid = await book.settle(matter!, { scope: 'home', content: 'The landlord paid the deposit back.' })
-  const found = ids((await memory.recall({ taskKey: 'me', query: 'landlord deposit', lens: 'lookup' })).items), [ended] = await memory.entries({ taskKey: 'me', ids: [deposit.id] })
-  assert.deepEqual([await due(), found.includes(deposit.id), found.includes(paid!), ended?.validity?.supersededBy, ended?.validity?.endedReason], [[interview.id], false, true, paid, 'settled'])
-  assert.deepEqual([await book.settle(matter!, { scope: 'home', content: 'Again.' }), await book.raised(matter!)], [undefined, false])
-  assert.equal(await book.drop({ id: interview.id, taskKey: 'me' }, 'she took another job'), true)
-  assert.notEqual((await book.open({ ...home, content: 'The landlord owes the deposit.' })).id, deposit.id, 'it can come back')
-})
-
-test('what a matter came from leads on to how it ended, and a matter rests for as many days as you say', async (t) => {
-  for (const [talk, open, done] of [['We talked of the ladder.', 'Otto wants his ladder.', 'Otto has it.'], ['我们说起了梯子。', '小鹿要他的梯子。', '还给他了。']] as const) {
-    const memory = memoryOf(t), book = openMatters(memory, { now: () => new Date(at) }), said = await memory.remember({ taskKey: 'me', scope: 'talk', content: talk })
-    let at = Date.UTC(2026, 0, 1)
-    const matter = await book.open({ taskKey: 'me', scope: 'open', content: open, links: [{ to: said.id, kind: 'left-open-by', symmetric: true }] }), due = async () => ids(await book.due({ taskKey: 'me', quietDays: 3 }))
-    await book.raised({ id: matter.id, taskKey: 'me' }), at += 3 * day
-    assert.deepEqual(await due(), [])
-    at += 1
-    assert.deepEqual(await due(), [matter.id])
-    const ended = await book.settle({ id: matter.id, taskKey: 'me' }, { scope: 'ends', content: done, reason: 'he came by' }), { items } = await memory.expand(said.id, { lens: 'wander', hops: 2 })
-    assert.deepEqual(items.map((i) => [i.id, i.reach?.kind, i.reach?.steps]), [[said.id, undefined, undefined], [ended, 'settles', 2]], 'through what is over, which is not told itself')
-    assert.equal((await memory.entries({ taskKey: 'me', ids: [matter.id] }))[0]?.validity?.endedReason, 'he came by')
-  }
-})
-
-test('two who say it in the same words have two matters, and one that was numbered is that one alone', async (t) => {
-  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), call = { ...home, content: 'Call me back.' }
-  const [mei, lin] = [await book.open({ ...call, by: 'Mei' }), await book.open({ ...call, by: 'Lin' })]
-  assert.notEqual(mei.id, lin.id)
-  assert.equal((await book.open({ ...call, by: 'Mei' })).id, mei.id)
-  const event = await memory.remember({ ...call, occurrence: 'm1' }), first = await book.open({ ...call, occurrence: 'm1' }, { from: '2025-12-24' }), again = await book.open({ ...call, occurrence: 'm1' })
-  assert.deepEqual([first.id === event.id, first.id === again.id, (await book.all({ taskKey: 'me' })).find((m) => m.id === first.id)?.opens], [false, true, new Date(2025, 11, 24)])
-  await book.drop({ id: first.id, taskKey: 'me' }, 'done')
-  await assert.rejects(book.open({ ...call, occurrence: 'm1' }), /'m1' is over/)
-  await assert.rejects(book.open({ ...call }, { from: '2025-02-30' }), /is no day such as/)
-  assert.equal(matterOf((await memory.expand(event.id)).items[0]!), undefined)
-})
-
-test('matters can be opened, raised, settled and dropped inside a change, and roll back with it', async (t) => {
-  for (const [said, promise, done, again] of [['We talked of the ladder.', 'Give Otto the ladder back.', 'Otto has the ladder.', 'Ring Lin.'], ['我们说起了梯子。', '把梯子还给小鹿。', '梯子还给小鹿了。', '给小林打电话。']] as const) {
-    const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), open = async () => (await book.all({ taskKey: 'me' })).map((m) => [m.id, m.content])
-    await assert.rejects(memory.change((change) => {
-      const from = change.remember({ ...home, content: said })
-      book.within(change).open({ ...home, content: promise, from: [from] })
-      change.remember({ ...home, content: ' ' })
-    }), /content is blank/)
-    assert.deepEqual([(await memory.count('me')).entries, await open()], [0, []])
-
-    const { id } = await memory.change((change) => {
-      const matters = book.within(change), from = change.remember({ ...home, content: said }), first = matters.open({ ...home, content: promise, from: [from] }, { from: '2025-12-31' })
-      // reads inside the change see what it has written
-      assert.deepEqual([matters.open({ ...home, content: promise }), matters.all({ taskKey: 'me' }).map((m) => [m.id, m.opens]), matters.due({ taskKey: 'me', quietDays: 3 }).map((m) => m.id)], [first, [[first.id, new Date(2025, 11, 31)]], [first.id]])
-      matters.open({ ...home, content: again })
-      return first
-    })
-    assert.deepEqual((await open()).map(([, text]) => text), [promise, again])
-    const outcome = await memory.change((change) => { const matters = book.within(change), [first, second] = matters.all({ taskKey: 'me' }); return [matters.raised(first!), matters.settle(first!, { scope: 'home', content: done }), matters.drop(second!, 'no need'), matters.drop(second!, 'no need')] })
-    assert.deepEqual([outcome.map((o) => typeof o), outcome[0], outcome[2], outcome[3], await open(), (await memory.expand(id)).items[0]?.validity?.supersededBy], [['boolean', 'number', 'boolean', 'boolean'], true, true, false, [], outcome[1]])
-    // concurrent calls with the same words open one matter, since each checks and writes in one transaction
-    const both = await Promise.all([1, 2].map(() => book.open({ ...home, content: again })))
-    assert.equal(new Set(both.map((b) => b.id)).size, 1)
-    await assert.rejects(book.open({ ...home, content: said }, { form: '2026-01-01' } as object), /open: unknown name 'form'/)
-    await assert.rejects(book.due({ taskKey: 'me' } as never), /quietDays is required/)
-    assert.equal((await open()).length, 1)
-  }
-})
-
-test('two matters that ended in the same words ended each by itself', async (t) => {
-  for (const [calls, done] of [[['Call Mei.', 'Call Lin.'], 'Called.'], [['给小梅打电话。', '给小林打电话。'], '打过了。']] as const) {
-    const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), ended: number[] = []
-    for (const content of calls) { const { id } = await book.open({ ...home, content }); ended.push(id, (await book.settle({ id, taskKey: 'me' }, { scope: 'home', content: done }))!) }
-    assert.deepEqual([new Set(ended).size, (await memory.ties([ended[1]!, ended[3]!], ['settles'])).filter((tie) => tie.from === ended[1] || tie.from === ended[3]).map((tie) => tie.to)], [4, [ended[0], ended[2]]])
-  }
-})
-
-test('a write that says itself when it holds and does not hold now opens nothing', async (t) => {
-  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), soon = new Date(memory.now().getTime() + 30 * day)
-  await assert.rejects(book.open({ ...home, content: 'Ring Otto.', validFrom: soon }), /does not read as open/)
-  assert.equal((await memory.count('me')).entries, 0)
-  assert.ok(await book.open({ ...home, content: 'Ring Otto.', validTo: soon }))
-  const { engine, book: other } = session()
-  await assert.rejects(other.open({ ...say('ring Otto'), validFrom: new Date(Date.now() + day) }), /does not read as open/)
-  assert.deepEqual((await engine.due!('me', new Date(Date.UTC(9000, 0)))).length, 0)
-})
-
-test('a memory and an engine give the same answers to the same telling', async (t) => {
-  const memory = memoryOf(t), host = session(memoryGraph({ now: () => memory.now() }), { now: () => memory.now() }), book = openMatters(memory, { now: () => memory.now() }), names = new Map<string, string>()
-  /** The matters in the order they are told, each by the step that opened it first. */
-  const both = async (step: number, open?: [Said, MemoryWrite, Date?]) => {
-    if (open) {
-      const [said, write, from] = open, { id } = await book.open(said, { from }), { item } = await host.book.open(write, { from })
-      const [here, there] = [`memory ${id}`, `engine ${item.reference.id}`]
-      if (!names.has(here)) names.set(here, `step ${step}`)
-      if (!names.has(there)) names.set(there, `step ${step}`)
-      assert.equal(names.get(here), names.get(there), `step ${step}`)
-    }
-    for (const quiet of [0, 3]) {
-      const here = (await book.due({ taskKey: 'me', quietDays: quiet })).map((m) => [names.get(`memory ${m.id}`), m.content, m.opens, m.raised])
-      host.at(memory.now())
-      const there = (await host.book.toRaise({ taskKey: 'me', quiet: quiet * day, limit: 10 })).map((m) => [names.get(`engine ${m.item.reference.id}`), m.text, m.from, m.lastRaised])
-      assert.deepEqual(here, there, `step ${step}, ${quiet} days`)
-    }
-  }
-  const events = await Promise.all(['We talked of the ladder.', '房东来过电话。'].map(async (content) => ({ id: (await memory.remember({ ...home, scope: 'chat', content })).id, reference: await tell(host, content) })))
-  const written = (content: string, from: number[] = [], more: { occurrence?: string } = {}): [Said, MemoryWrite] => [
-    { taskKey: 'me', scope: 'chat', content, ...more, links: from.map((i) => ({ to: events[i]!.id, kind: 'left-open-by' })) }, { ...say(content), ...more, links: from.map((i) => ({ to: events[i]!.reference, kind: 'left-open-by' })) },
-  ]
-  const raise = async (at: number) => {
-    const [here, there] = [(await book.all({ taskKey: 'me' }))[at]!, (await host.book.all({ taskKey: 'me' }))[at]!]
-    host.at(memory.now())
-    assert.deepEqual([await book.raised(here), await host.book.raised('me', there) !== undefined], [true, true])
-  }
-  await both(1, written('把梯子还给小林。'))
-  await both(2, written('把梯子还给小林。', [0]))
-  await both(3, written('把梯子还给小林。', [1]))
-  await both(4, written('把梯子还给小林。'))
-  await both(5, [...written('Ring the landlord.', [], { occurrence: 'm1' }), new Date(memory.now().getTime() + 2 * day)])
-  await raise(0)
-  memory.pass(2.5 * day)
-  await both(6, written('把梯子还给小林。'))
-  await raise(1)
-  // brought up, and given a new day since: it rests all the same
-  await both(7, [...written('把梯子还给小林。'), new Date(memory.now().getTime() + day)])
-  for (let i = 0; i < 4; i++) { memory.pass(day); await both(8 + i) }
-})
-
-// ——— the tool over a memory ———
-
-test('a model can note what is unsettled in a memory, and a day that is in no calendar is refused', async (t) => {
-  const memory = memoryOf(t), book = openMatters(memory, { now: memory.now }), note = matterTool(book, { ...home, stamp: { by: 'Mei' } })
-  const { id, from } = JSON.parse(await note.run({ matter: ' Give Lin the book back. ', from: '2026-03-06' }))
-  assert.deepEqual([from, (await book.all({ taskKey: 'me' })).map((m) => [m.id, m.content, m.by, m.opens])], ['2026-03-06', [[id, 'Give Lin the book back.', 'Mei', new Date(2026, 2, 6)]]])
-  for (const [given, error] of [[{}, /say in 'matter' what is unsettled/], [{ matter: 'Ring Otto.', from: 'soon' }, /'from' is 'soon'/], [{ matter: 'Ring Otto.', from: '2026-02-30' }, /is no day such as/]] as const) assert.match(JSON.parse(await note.run(given)).error, error)
-  for (const day of ['2026-13-01', '2026-02-30', '2026-13', '2026-02-30T08:00:00']) assert.ok(JSON.parse(await note.run({ matter: 'Ring Otto.', from: day })).error, day)
-  assert.equal((await book.all({ taskKey: 'me' })).length, 1)
-})
-
-test('the same words that are hidden from a model are another matter, and what it writes that is hidden gets no number', async (t) => {
-  for (const [mine, sunday] of [['I take the goods in.', 'The goods come on Sunday.'], ['由我收货。', '周日送货。']] as const) {
-    const memory = memoryOf(t), where = (e: { metadata?: Record<string, string> }) => !e.metadata?.secret, book = openMatters(memory), promise = await book.open({ ...home, content: sunday, metadata: { secret: 'yes' } }), note = matterTool(book, { ...home, where })
-    const noted = JSON.parse(await note.run({ matter: sunday })), again = JSON.parse(await note.run({ matter: sunday }))
-    assert.deepEqual([noted.id !== promise.id, again.id], [true, noted.id])
-    assert.equal(JSON.parse(await matterTool(book, { ...home, where: () => false }).run({ matter: mine })).id, undefined)
-  }
 })

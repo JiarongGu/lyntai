@@ -40,26 +40,26 @@ function entryTest(name: string, run: (given: Given) => void): void {
 
 // ——— identity ———
 
-test('an entry is known by its words and its occurrence, and one that notes a kind by that too', () => {
+test('an entry is known by its words and its occurrence, regardless of metadata', () => {
   const sha = (text: string): string => contentKey(text)
   assert.equal(identityOf({ content: 'a' }), sha('a'))
   assert.equal(identityOf({ content: 'a', occurrence: 'o', metadata: { kind: 'dream' } }), `${sha('a')}:${sha('o')}`)
-  assert.equal(identityOf({ content: 'a', metadata: { 'said.kind': 'dream' } }), `${sha('a')}::${sha('dream')}`)
-  assert.equal(identityOf({ content: 'a', occurrence: 'o', metadata: { 'said.kind': 'dream', 'said.derived': '1' } }), `${sha('a')}:${sha('o')}:${sha('dream')}:derived`)
-  assert.equal(identityOf({ content: 'a', metadata: { 'said.derived': '1' } }), `${sha('a')}::${sha('')}:derived`)
+  assert.equal(identityOf({ content: 'a', metadata: { 'said.kind': 'dream' } }), sha('a'))
+  assert.equal(identityOf({ content: 'a', occurrence: 'o', metadata: { 'said.kind': 'dream', 'said.derived': '1' } }), `${sha('a')}:${sha('o')}`)
+  assert.equal(identityOf({ content: 'a', metadata: { 'said.derived': '1' } }), sha('a'))
 })
 
-entryTest('the same words of another kind are another entry, and a search for the words finds the one without a kind', ({ store, again }) => {
+entryTest('changing the metadata refreshes an entry regardless of key names', ({ store, again }) => {
   const plain = store.upsert(write('rain'))
   const dream = store.upsert(write('rain', { metadata: { 'said.kind': 'dream' } }))
   const derived = store.upsert(write('rain', { metadata: { 'said.kind': 'dream', 'said.derived': '1' } }))
-  assert.equal(new Set([plain, dream, derived]).size, 3)
+  assert.equal(new Set([plain, dream, derived]).size, 1)
 
   for (const open of [() => store, again]) {
     const s = open()
     assert.equal(s.find('e', 't', 's', 'rain', undefined)!.id, plain)
     assert.equal(s.upsert(write('rain', { metadata: { 'said.kind': 'dream' } })), dream)
-    assert.deepEqual(contents(s.list('e', 't', { content: 'rain' })), ['rain', 'rain', 'rain'])
+    assert.deepEqual(contents(s.list('e', 't', { content: 'rain' })), ['rain'])
   }
 })
 

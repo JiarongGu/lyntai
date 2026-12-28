@@ -54,13 +54,9 @@ const when = (date: Date): string => date.toISOString()
 /** The farthest instant a receipt is kept until, the last that both libraries can write. */
 const farthest = Date.UTC(9999, 11, 31, 23, 59, 59, 999)
 
-/** Of what an entry of `openMemory` is noted to be, by which stores tell the same words apart as well. */
-const telling = ['said.kind', 'said.derived']
-const notedIn = (metadata: MemoryWrite['metadata'], key: string): string | undefined => (metadata && Object.hasOwn(metadata, key) ? metadata[key] : undefined)
-
 /** Whether an entry is the one that this write would refresh. */
 export const isThisWrite = (node: GraphNode, write: Pick<MemoryWrite, 'taskKey' | 'scope' | 'content' | 'occurrence' | 'metadata'>): boolean =>
-  node.taskKey === write.taskKey && node.scope === write.scope && node.content === write.content && node.occurrence === write.occurrence && telling.every((key) => notedIn(node.metadata, key) === notedIn(write.metadata, key))
+  node.taskKey === write.taskKey && node.scope === write.scope && node.content === write.content && node.occurrence === write.occurrence
 
 // ——— the whole of it ———
 

@@ -1,5 +1,4 @@
 // Explicit reminders for unresolved questions and promises. Only the application decides when to raise or settle them.
-// `matterBook` keeps them in any engine that can, and `openMatters` in a `Memory`. The rules are the same.
 
 import { randomUUID } from 'node:crypto'
 import { renderMemory } from './core/composition.ts'
@@ -7,16 +6,12 @@ import type { MemoryEngine } from './core/engine.ts'
 import { ArgumentError, UnsupportedError } from './core/errors.ts'
 import { roundTrip } from './core/gate.ts'
 import { Lock } from './core/graph/core.ts'
-import { run, runNow, wait, type Steps } from './core/graph/steps.ts'
+import { run, wait, type Steps } from './core/graph/steps.ts'
 import type { Awaitable, Cancel } from './core/models.ts'
 import { ranges, requireCount, requireNumber } from './core/options.ts'
 import { refKey, type MemoryItem as EngineItem, type MemoryWrite as EngineWrite } from './core/records.ts'
 import { isBlank, trim } from './core/text/search-terms.ts'
-import { oneLine } from './entries.ts'
-import { answered, Given, keptUnseen } from './given.ts'
-import { onlyKnown, type Names } from './known.ts'
-import type { Changes, Memory } from './memory.ts'
-import type { MemoryItem, MemoryWrite, Tool, Where } from './types.ts'
+import type { Tool } from './types.ts'
 
 // ——— the rules ———
 
@@ -240,163 +235,3 @@ export const openMatterTool = (book: Pick<MatterBook, 'open'>, { name, place }: 
     return JSON.stringify({ open: open.text, from: open.from ? roundTrip(open.from) : null })
   },
 })
-
-// ——— over a memory ———
-
-export interface Matter extends MemoryItem {
-  /** Earliest time to bring up this matter. */
-  opens?: Date
-  /** Last time someone actually raised it. */
-  raised?: Date
-}
-
-/** Read the reminder and last mention from an open matter. Returns `undefined` for an ended or unmarked entry. */
-export function matterOf(item: MemoryItem, now = new Date()): Matter | undefined {
-  const { recheck, confirmed, validity } = item, opening = openingIn(recheck)
-  if (!opening || (validity?.end && validity.end <= now)) return undefined
-  return { ...item, ...(opening.from && { opens: opening.from }), ...(confirmed && { raised: confirmed }) }
-}
-
-/** Pass the matter you read to check its revision before modifying it. */
-export type Read = Pick<MemoryItem, 'id' | 'taskKey'> & { revision?: number }
-
-/** Which matters to list. */
-export interface MatterQuery { taskKey: string; scope?: string; where?: Where }
-/** Which matters to bring up now. */
-export interface DueMatters extends MatterQuery { quietDays: number | ((matter: Matter) => number); limit?: number }
-/** How to open a matter. */
-export interface Opening { from?: string | Date; where?: Where }
-
-/** Track explicitly open questions and promises in this memory. The clock defaults to system time. */
-export function openMatters(memory: Memory, { now = () => new Date() }: { now?: () => Date } = {}) {
-
-  /** The open matter a telling repeats. What is said by another, or of another story, is another. */
-  function sameAs({ content, kind, occurrence, by, story, from = [], links = [] }: MemoryWrite, open: Matter[], ties: Changes['ties']): Matter | undefined {
-    if (occurrence !== undefined) return open.find((m) => m.content === content && m.occurrence === occurrenceOf(occurrence))
-    const isOther = (stated: string | undefined, held: string | undefined) => stated !== undefined && held !== undefined && stated !== held
-    const alike = open.filter((m) => m.content === content && m.kind === kind && !isOther(by, m.by) && !isOther(story, m.story))
-    const kinds = [...new Set(links.map((link) => link.kind))], cameFrom = (id: number) => `\n${id}`, linked = ({ to, kind }: { to: number; kind: string }) => `${kind}\n${to}`
-    return runNow(repeated(alike, [...from.map(cameFrom), ...links.map(linked)], (m) => new Set([
-      ...(from.length > 0 ? m.from ?? [] : []).map(cameFrom), ...(kinds.length > 0 ? ties([m.id], kinds).filter((tie) => tie.from === m.id) : []).map(linked),
-    ])))
-  }
-
-  const among = (items: MemoryItem[]): Matter[] => items.flatMap((item) => matterOf(item, now()) ?? [])
-  const dueOf = (matters: Matter[], { quietDays, limit = 10 }: DueMatters): Matter[] =>
-    toBringUp(matters, { at: now(), quiet: (m) => (typeof quietDays === 'number' ? quietDays : quietDays(m)) * 86_400_000, limit }, ({ opens: from, raised }) => ({ from, raised }))
-  function whichOf({ quietDays, limit: _, ...which }: DueMatters): MatterQuery {
-    // without it, a matter that was raised once would never be due again
-    if (typeof quietDays !== 'function' && !(quietDays >= 0)) throw new TypeError('due: quietDays is required. Pass a number of days from 0 up, or a function of the matter')
-    return which
-  }
-
-  /**
-   * Use the book inside `memory.change`, together with other writes that succeed or fail as one. Every method does the
-   * same as on the book and returns its result at once, without a promise. `open` returns `{ id }`.
-   */
-  function within(change: Changes) {
-    const all = (which: MatterQuery): Matter[] => among(change.due(which))
-    /** The entry, if it is as it was read and isn't over. */
-    const current = ({ id, taskKey, revision }: Read) => {
-      const entry = change.entry(id), { end, supersededBy, endedReason } = entry?.validity ?? {}
-      return entry?.taskKey !== taskKey || (revision !== undefined && entry.revision !== revision) || supersededBy !== undefined || endedReason !== undefined || (end && end <= now()) ? undefined : entry
-    }
-    return {
-      open(write: MemoryWrite, opening: Opening = {}): { id: number } {
-        onlyKnown('open', opening, { from: true, where: true } satisfies Names<Opening>)
-        const { from, where } = opening, { taskKey, scope, content, occurrence } = write, held = sameAs(write, all({ taskKey, scope, where }), (ids, kinds) => change.ties(ids, kinds))
-        if (!held && occurrence !== undefined && change.entries({ taskKey, scope, occurrence: occurrenceOf(occurrence), where: (e) => e.content === content }).length > 0) {
-          throw new Error(`the matter told as '${occurrence}' is over; under another occurrence it is open again`)
-        }
-        const id = change.remember({ ...write, occurrence: held?.occurrence ?? occurrenceOf(occurrence), recheck: markOf(typeof from === 'string' ? startOf(from) : from ?? held?.opens) })
-        // a write can succeed and open nothing, where it says itself when it holds
-        if ((write.validFrom || write.validTo) && !change.due({ taskKey, scope }).some((e) => e.id === id)) throw new Error('the matter does not read as open: its own valid time says that it is not current')
-        return { id }
-      },
-      all,
-      due: (which: DueMatters): Matter[] => dueOf(all(whichOf(which)), which),
-      raised(matter: Read): boolean {
-        if (!openingIn(current(matter)?.recheck)) return false
-        change.confirm(matter.id, { taskKey: matter.taskKey, at: now() })
-        return true
-      },
-      settle(matter: Read, outcome: Omit<MemoryWrite, 'taskKey'>): number | undefined {
-        const { id, taskKey } = matter
-        if (!current(matter)) return undefined
-        // tied as well, for what it had come from leads on by ties, and to how it ended by this one
-        return change.remember({
-          ...outcome, taskKey, occurrence: outcome.occurrence ?? randomUUID().replaceAll('-', ''), reason: outcome.reason ?? 'settled',
-          supersedes: [...outcome.supersedes ?? [], id], links: [...outcome.links ?? [], { to: id, kind: 'settles', symmetric: true }],
-        })
-      },
-      drop: ({ id, taskKey, revision }: Read, reason: string): boolean => (revision === undefined || change.entry(id)?.revision === revision) && change.end(id, { taskKey, reason }),
-    }
-  }
-
-  return {
-    within,
-
-    /**
-     * Open a matter or refresh a matching open one. Set `from` to a Date or local YYYY-MM-DD string. Reuse the
-     * existing reminder by omitting `from`. The same words with other sources in `from` or `links` open another
-     * matter. Choose a new occurrence after resolution. With `where`, a hidden matter is never the matching one.
-     */
-    open: (write: MemoryWrite, opening?: Opening): Promise<{ id: number }> => memory.change((change) => within(change).open(write, opening)),
-
-    /** List all open matters, including those scheduled for later. */
-    all: async (which: MatterQuery): Promise<Matter[]> => among(await memory.due(which)),
-
-    /**
-     * Return up to 10 due matters by default, never raised first. Supply `quietDays` as a number or function. A
-     * matter that was raised rests for that long, also if it got a new day since. This read makes no changes.
-     */
-    due: async (which: DueMatters): Promise<Matter[]> => dueOf(among(await memory.due(whichOf(which))), which),
-
-    /** Record an actual mention. Returns false for a closed, missing or stale matter. */
-    raised: (matter: Read): Promise<boolean> => memory.change((change) => within(change).raised(matter)),
-
-    /**
-     * End the matter and write a separate outcome atomically. The reason defaults to `'settled'`. Returns the outcome
-     * ID or `undefined` for a stale or ended matter.
-     */
-    settle: (matter: Read, outcome: Omit<MemoryWrite, 'taskKey'>): Promise<number | undefined> => memory.change((change) => within(change).settle(matter, outcome)),
-
-    /** End the matter with a reason and no outcome entry. Returns whether it changed. */
-    drop: (matter: Read, reason: string): Promise<boolean> => memory.change((change) => within(change).drop(matter, reason)),
-  }
-}
-
-export type Matters = ReturnType<typeof openMatters>
-
-/**
- * Create the `note_unsettled` tool. It can open matters. Use the separate end tool for reviewed closure
- * proposals. Pass the same `where` as to the other tools, so that the model learns of no hidden matter.
- */
-export const matterTool = (book: Pick<Matters, 'open'> & Partial<Pick<Matters, 'all'>>, { taskKey, scope, name = 'note_unsettled', stamp, where }: { taskKey: string; scope: string; name?: string; stamp?: Pick<MemoryWrite, 'by' | 'source' | 'story' | 'from' | 'metadata'>; where?: Where }): Tool => ({
-  name,
-  description: `${toolText} It comes up again until it is ended by its 'id': do that as soon as you hear that it is settled.`,
-  parameters: {
-    type: 'object', required: ['matter'], properties: {
-      matter: { type: 'string', description: matterText },
-      from: { type: 'string', description: 'Only if they gave a time: the date before which there is nothing to ask, such as 2026-03-06.' },
-    },
-  },
-  run: (given) => answered(async () => {
-    const asked = new Given(given), content = asked.needed('matter', 'what is unsettled'), day = asked.text('from'), from = day !== undefined && /^\d{4}-\d\d-\d\d$/.test(day) ? day : asked.date('from'), { id } = await book.open({ ...stamp, taskKey, scope, content }, { from, where })
-    const isSeen = !where || (await book.all?.({ taskKey, scope, where }))?.some((m) => m.id === id)
-    return { ...(isSeen ? { id } : { message: keptUnseen }), open: content, from: day }
-  }),
-})
-
-/**
- * Format one line per matter for a conversation prompt, with its ID in brackets so that a model can end it. Returns
- * an empty string for no matters.
- */
-export const tellMatters = (matters: (Pick<Matter, 'headline' | 'content'> & { id?: number })[], told = heading): string =>
-  (matters.length === 0 ? '' : `${told}\n${matters.map((m) => `- ${m.id === undefined ? '' : `[${m.id}] `}${oneLine(m.content ?? m.headline)}`).join('\n')}`)
-
-function startOf(day: string): Date {
-  const [year, month, date] = day.split('-').map(Number), start = new Date(year!, month! - 1, date), is = [start.getFullYear(), start.getMonth() + 1, start.getDate()].map((n) => String(n).padStart(2, '0')).join('-')
-  if (is !== day) throw new RangeError(`'${day}' is no day such as 2026-03-02`)
-  return start
-}
