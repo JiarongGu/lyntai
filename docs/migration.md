@@ -83,7 +83,7 @@ read-only open does the same in memory.
 | read the reply of `memory_remember` or `note_unsettled` when the tool has `where` | Always an `id`. | There is a `message` and no `id` if `where` hides the entry just written. |
 | rely on how the tools read dates | `2026-03-02` meant midnight UTC. | It means local midnight. As `at` of `memory_end`, today means now. An impossible date is an error. |
 | count upcoming entries with `sources` | Included. | Only entries that hold now count. List others with `entries({ taskKey, validity: 'history' })`. |
-| implement `MemoryStore` | No `internal`, no `texts`. | Store and return `internal` like `note`. Leave entries that start later out of `origins`. Add `texts(ids)`, and let `list` accept `story: true` for entries that name any story. |
+| implement `MemoryStore` | No `internal`, no `texts`. | Store and return `internal` like `note`. Leave entries that start later out of `origins`. Add `texts(ids)`, and let `list` accept `story: true` for entries that name any story. Let `supersede` record the time when `by` is `undefined`: `importTask` calls it so for an entry whose replacement isn't in the export. |
 
 ### New, and no change needed
 

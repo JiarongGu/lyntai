@@ -108,15 +108,13 @@ export function importTask(store: MemoryStore, lines: Iterable<string>, { taskKe
   const { entries, ties, notes, origin } = read(lines)
   return store.transaction(() => {
     const here = standIn(store, origin, aging), numbers = new Map<number, number>(), made = new Map<number, EntryLine>(), done: Carried = { entries: 0, there: 0, ties: 0, loose: 0, left: [], numbers }, dateOf = (text: string | undefined) => (text === undefined ? undefined : new Date(text))
-    const known = new Set(entries.map((e) => e.id)), endOf = (e: EntryLine) => [e.validTo, e.replaced].flatMap((d) => dateOf(d) ?? []).sort((a, b) => a.getTime() - b.getTime())[0]
+    const endOf = (e: EntryLine) => [e.validTo, e.replaced].flatMap((d) => dateOf(d) ?? []).sort((a, b) => a.getTime() - b.getTime())[0]
     for (const e of entries) {
       const { content, headline, grade, kind, occurrence, metadata, internal, by, source, story, note, derived, apart, recheck, days, stability, difficulty, salience } = e, identity = { taskKey, scope: scope ?? e.scope, content, kind, occurrence, derived }, validFrom = dateOf(e.validFrom)
       // what came back in the same words is another entry, and of those that were carried just now the ends are not told yet
       const until = endOf(e), isOfThen = ({ validity }: Node) => overlaps(validity, validFrom, until) || (validity?.from?.getTime() === validFrom?.getTime() && validity?.end?.getTime() === until?.getTime())
       const held = store.inWords(identity).find((n) => !made.has(n.id) && isOfThen(n)), id = held?.id ?? store.insert({
-        ...identity, headline, grade, metadata, internal, by, at: dateOf(e.at), source, story, note, apart, recheck, days, stability, difficulty, salience, validFrom, id: e.id, now: new Date(e.written), restated: dateOf(e.restated), position: here - e.age,
-        // without the one that took its place it is over all the same
-        validTo: dateOf(e.validTo ?? (e.supersededBy !== undefined && known.has(e.supersededBy) ? undefined : e.replaced)),
+        ...identity, headline, grade, metadata, internal, by, at: dateOf(e.at), source, story, note, apart, recheck, days, stability, difficulty, salience, validFrom, validTo: dateOf(e.validTo), id: e.id, now: new Date(e.written), restated: dateOf(e.restated), position: here - e.age,
       })
       numbers.set(e.id, id)
       if (held) { done.there++; continue }
@@ -132,9 +130,10 @@ export function importTask(store: MemoryStore, lines: Iterable<string>, { taskKe
       if (e.foundBy) store.keepWordings(id, e.foundBy, written)
       if (e.subjects) store.keepSubjects(id, e.subjects)
       if (e.confirmed) store.confirm(id, new Date(e.confirmed))
-      const isOwn = e.reason !== undefined && !(e.reasonCame && by !== undefined)
+      const isOwn = e.reason !== undefined && !e.reasonCame
       if (isOwn) store.end(id, e.reason!, dateOf(e.validTo ?? e.replaced)!)
-      if (replaced && by !== undefined) store.supersede(id, by, replaced, isOwn ? undefined : e.reason)
+      // without the one that took its place it is over all the same, and since then
+      if (replaced) store.supersede(id, by, replaced, isOwn ? undefined : e.reason)
       if (isMoved || before) for (const { entry } of renumbering) {
         const stated = entry?.(store.get([id])[0]!, numberOf)
         if (stated) store.state(id, stated, { now: dateOf(e.restated) ?? written })

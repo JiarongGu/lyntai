@@ -175,8 +175,11 @@ export interface MemoryStore {
   earlier(ids: number[]): Map<number, Node[]>
 
   touch(id: number, position: number, held?: { stability: number; difficulty: number }): void
-  /** Record a successor and end time. Omit the reason to preserve the existing one. */
-  supersede(id: number, by: number, at: Date, reason?: string): void
+  /**
+   * Record a successor and end time. The successor is `undefined` if an import doesn't hold it. Omit the reason to
+   * preserve the existing one.
+   */
+  supersede(id: number, by: number | undefined, at: Date, reason?: string): void
   /** Record an explicit end. Return false if an end reason was already recorded. */
   end(id: number, reason: string, at: Date): boolean
   /** Clear the explicit end or replacement and its reason. */

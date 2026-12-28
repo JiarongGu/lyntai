@@ -333,7 +333,7 @@ export class SqliteStore implements MemoryStore {
       WHERE id = @id AND engine = @engine`, { id, position, ...held })
   }
 
-  supersede(id: number, by: number, at: Date, reason?: string): void {
+  supersede(id: number, by: number | undefined, at: Date, reason?: string): void {
     this.#run(`UPDATE lyntai_memory_node SET superseded_by = @by, superseded_at = @at, ended_reason = COALESCE(@reason, ended_reason),
         reason_came = CASE WHEN @reason IS NOT NULL THEN 1 WHEN ended_reason IS NOT NULL AND superseded_at IS NULL THEN 0 ELSE reason_came END, revision = revision + 1
       WHERE id = @id AND engine = @engine`, { id, by, at: timeText(at), reason })

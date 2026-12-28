@@ -137,6 +137,24 @@ test('one scope can be carried by itself, and what is over stays so without the 
   assert.deepEqual((await to.memory.recall({ taskKey: 'mei', query: 'Mei lives' })).items, [])
 })
 
+test('what was replaced is over since then, and can be reopened as before, where nobody has what took its place', async (t) => {
+  const from = kept(t), to = kept(t), june = new Date('2026-06-01'), old: number[] = []
+  for (const [content, validTo] of [['The fee is nine.', june], ['The gate is shut.', june], ['小梅会唱歌。', undefined], ['It rains.', undefined]] as const) old.push((await from.memory.remember({ ...home, content, validTo })).id)
+  const [nine, shut, sings, rains] = old as [number, number, number, number], replace = (id: number, content: string, reason?: string) => from.memory.remember({ taskKey: 'me', scope: 'work', content, supersedes: [id], reason })
+  const ten = await replace(nine, 'The fee is ten.')
+  await replace(shut, 'The gate is open.', 'She looked.'), await replace(sings, '小梅只哼歌。'), await replace(rains, 'It snows.')
+  // ended as well, and only after it had been replaced
+  await from.memory.end(sings, { taskKey: 'me', reason: '她嗓子哑了。' }), await from.memory.forget('me', [ten.id])
+  const { numbers } = importTask(to.store, exportTask(from.store, { taskKey: 'me', scope: 'home' }), { taskKey: 'me' })
+  const told = async (memory: Memory, ids: number[]) => (await memory.entries({ taskKey: 'me', ids })).map(({ content, validity }) => [content, validity?.end, validity?.endedReason]), there = old.map((id) => numbers.get(id)!)
+  const is = await told(from.memory, old)
+  assert.deepEqual([is.every(([, end]) => end! < june), is.map(([, , reason]) => reason)], [true, [undefined, 'She looked.', '她嗓子哑了。', undefined]])
+  assert.deepEqual(await told(to.memory, there), is)
+  for (const [{ memory }, ids] of [[from, old], [to, there]] as const) for (const id of ids) await memory.reopen(id, { taskKey: 'me' })
+  assert.deepEqual((await told(to.memory, there)).map(([, end]) => end), [june, june, undefined, undefined], 'what its writer had said of its end still stands')
+  assert.deepEqual(await told(to.memory, there), await told(from.memory, old))
+})
+
 test('what names entries by their numbers names the same ones afterwards', async (t) => {
   const from = kept(t), to = kept(t), ask = async ({ system, user }: { system: string; user: string }) => JSON.stringify(system.startsWith('Independently') ? { checks: [{ id: 1, support: [[1]], contradicts: false, misattributed: false }] } : system.startsWith('Compare') ? { reviews: [] }
     : { changes: user.includes('"source":2') ? [{ kind: 'topic', text: `In short, of ${user.split('\n').length}.`, evidence: [{ source: 1 }, { source: 2 }] }] : [] })
