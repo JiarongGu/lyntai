@@ -23,6 +23,23 @@ The .NET replay at `a22eef10` started with 1,091 passages and added 218, 218, 21
 
 On 1,536 paired questions across ten LoCoMo conversations, the .NET retrieval experiment measured an evidence hit rate of 64.3% for the default graph, 64.5% for vector search and 70.3% with semantic seeding. It used `all-MiniLM-L6-v2` in process. No generation tokens were required. Hub correction changed the semantic result to 70.6%, losing nine hits and gaining thirteen. The reported paired test gave p = 0.523. The result supplied no reason to enable it by default.
 
+## Search and dream graph speed
+
+Measured in December 2026 on Node.js 26.13.1 with SQLite 3.54.1, comparing `7d7de71` with the version after it. The memory held 36,000 invented sentences of mostly Chinese, about a year of conversation. No model took part. A search goes through the texts one by one when no word of three or more characters is in the index.
+
+| Milliseconds | Before | After |
+| --- | ---: | ---: |
+| `seed` in SQLite, 4 questions of 8 to 17 characters and one word of 2, median | 1,682 | 188 |
+| Whole `recall` of the graph engine, 6 such questions, median | 2,395 | 372 |
+| Whole `recall`, one question of 38 characters | 15,272 | 442 |
+| Building a dream graph in memory from 36,000 originals and 1,800 changes | 14,700–19,800 | 630–710 |
+
+Each search folded every text again for each word and again to order the matches. It now folds a text once and counts all the words in it. Each entry of a graph in memory looked through all others for the one written before it. It now starts at the number below its own.
+
+Both versions answered 105,600 searches over random texts of letters that fold unusually, with NULs and halves of surrogate pairs among them. They also answered 154 whole recalls and built four dream graphs. Every ID, order, score and stored state was the same.
+
+Leaving out the longer words, which the index had just missed, would have saved at most about another fifth. The index folds some rare letters differently, such as U+1C80 and `в`, so that could lose a match. A bulk import into the dream graph was not needed. Building a dream graph into a SQLite file still commits every entry by itself, which took 28 to 38 seconds for 6,000 originals. The default keeps it in memory.
+
 ## Nights with the earlier Node implementation
 
 Commit `1ef85b2` recorded these December 2026 trials in “Nights with this package”. They used an earlier Node implementation at medium effort. Each cell compares version 0.2.0 with 0.3.0. Each model ran the bilingual bakery chat twice per round (57 messages, four writers, five days) and the Chinese family chat once (26 messages, three writers, three days). Claude Opus 5.6 wrote the chats, changed the implementation and judged the output. The reader was not independent.

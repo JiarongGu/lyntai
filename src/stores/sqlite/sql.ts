@@ -1,12 +1,31 @@
 // How the stores over one connection run their statements, and the form values have in the columns.
 
-import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
+import type { DatabaseSync, SQLInputValue, SQLOutputValue, StatementSync } from 'node:sqlite'
 import { InvalidDataError } from '../../core/errors.ts'
-import { foldCase, likeClause } from '../../core/text/search-terms.ts'
-import type { LikeClause } from '../../core/text/search-terms.ts'
+import { foldCase, substringTerms, trim } from '../../core/text/search-terms.ts'
 
 // SQLite LIKE in the reference uses invariant uppercase, including long s.
 const sqliteFold = (text: string): string => foldCase(text.replaceAll('ſ', 'S'))
+
+/**
+ * Tells how many of some folded terms, given as JSON, are in any of the texts. It finds what a LIKE for each term finds, but
+ * those would fold every text anew for each of them, and again to order by the count.
+ */
+function termCounter(): (terms: SQLOutputValue, ...texts: SQLOutputValue[]) => number {
+  let given: SQLOutputValue = null, terms: string[] = []
+  return (json, ...texts) => {
+    // all rows of a search come with the same
+    if (json !== given) {
+      terms = JSON.parse(String(json)) as string[]
+      given = json
+    }
+    // up to a NUL, where LIKE stops too
+    const folded = [...new Set(texts)].map((text) => sqliteFold(String(text).split('\0', 1)[0]!))
+    let count = 0
+    for (const term of terms) if (folded.some((text) => text.includes(term))) count++
+    return count
+  }
+}
 
 export type Values = Record<string, SQLInputValue | boolean | Date | undefined>
 
@@ -28,12 +47,12 @@ export interface Sql {
   reading<T>(work: () => T): T
 }
 
-/** Statements to keep prepared. Those of a substring search differ by the number of terms, so all of them would be too many. */
+/** Statements to keep prepared. Those that filter by metadata differ by the number of keys, so all of them would be too many. */
 const kept = 200
 
 export function sqlOf(database: DatabaseSync): Sql {
-  // SQLite's LIKE folds the letters of ASCII alone
-  database.function('lyntai_fold', { deterministic: true }, (text) => (text === null ? null : sqliteFold(String(text))))
+  // SQLite's own LIKE folds the letters of ASCII alone
+  database.function('lyntai_matches', { deterministic: true, varargs: true }, termCounter())
   const statements = new Map<string, StatementSync>()
 
   function prepare(sql: string): StatementSync {
@@ -96,10 +115,16 @@ export const listed = (values: Iterable<string | number>): string => JSON.string
 /** A limit that SQLite can count to. */
 export const atMost = (limit: number): number => Math.min(limit, Number.MAX_SAFE_INTEGER)
 
-/** SQL to match the terms of a query in these columns, whatever the case. */
-export function foldedClause(query: string | undefined, ...columns: string[]): LikeClause {
-  const clause = likeClause(query, columns.map((column) => `lyntai_fold(${column})`))
-  return { ...clause, parameters: Object.fromEntries(Object.entries(clause.parameters).map(([name, pattern]) => [name, sqliteFold(pattern)])) }
+/**
+ * SQL for how many terms of a query these columns contain, whatever the case, with `@terms` from `foldedTerms`. It reads the texts
+ * of a row each time it is worked out, so write it once, in a materialized subquery.
+ */
+export const matchesIn = (...columns: string[]): string => `lyntai_matches(@terms, ${columns.join(', ')})`
+
+/** What a search one by one looks for: the terms of a query, short ones too, or the whole of it where it has none. */
+export function foldedTerms(query = ''): string {
+  const terms = substringTerms(query)
+  return JSON.stringify((terms.length > 0 ? terms : [trim(query.replaceAll('\0', ' '))]).map((term) => sqliteFold(term.toWellFormed())))
 }
 
 // ——— times ———

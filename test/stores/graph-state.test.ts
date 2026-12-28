@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { GraphNodeWrite } from '../../src/core/store.ts'
-import { GraphState, isSameRecord } from '../../src/stores/graph-state.ts'
+import { GraphState, isSameRecord, newChange } from '../../src/stores/graph-state.ts'
 import type { GraphChange } from '../../src/stores/graph-state.ts'
 
 const now = () => new Date('2026-09-23T12:00:00Z')
@@ -87,4 +87,22 @@ test('an attempt that fails leaves everything as it was, and one within it only 
     assert.throws(() => graph.attempt(() => { graph.apply(graph.planRemove([a, b])); throw new Error('no') }), /no/)
   })
   assert.deepEqual([contents(graph).length, graph.notes('e', 't', '')], [2, [{ name: 'seen', value: 'two' }]])
+})
+
+test('the entry before is found across gaps in the numbers, however wide', () => {
+  const graph = new GraphState(now)
+  for (let i = 0; i < 40; i++) {
+    // numbers set aside, more of them each time, up to far more than there are entries
+    if (i % 8 === 7) graph.apply({ ...newChange(), reserved: graph.highest + 3 ** i % 100_003 })
+    apply(graph, graph.planUpsert(write(`entry ${i}`, { taskKey: i % 5 === 4 ? 'other' : 't', scope: i % 3 === 0 ? 'a' : 'b', metadata: { thread: String(i % 4) } })))
+  }
+  graph.apply(graph.planRemove([2, 3, 4, 7]))
+  const rows = [...graph.rows()].map((row) => row.record), ids = rows.map((record) => record.id)
+  for (const beforeId of [0, 1, ...ids.flatMap((id) => [id, id + 1]), graph.highest + 5, Infinity]) {
+    for (const scope of [undefined, 'a', 'b', 'none']) for (const thread of [undefined, '1', 'none']) {
+      const before = rows.filter((r) => r.id < beforeId && r.taskKey === 't' && (scope === undefined || r.scope === scope) && (thread === undefined || r.metadata?.thread === thread)).map((r) => r.id)
+      const found = graph.preceding('e', 't', { beforeId, ...(scope !== undefined && { scope }), ...(thread !== undefined && { metadataKey: 'thread', metadataValue: thread }) })
+      assert.equal(found?.id, before.length === 0 ? undefined : Math.max(...before), `${beforeId} ${scope} ${thread}`)
+    }
+  }
 })

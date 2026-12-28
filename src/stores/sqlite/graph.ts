@@ -22,7 +22,7 @@ import { isUnchanged } from '../../core/unchanged.ts'
 import type { EntryStoreAtOnce } from '../graph-state.ts'
 import { runNow } from '../../core/graph/steps.ts'
 import { identityOf } from '../identity.ts'
-import { atMost, codeOf, foldedClause, listed, shifted, timeIn, timeOf } from './sql.ts'
+import { atMost, codeOf, foldedTerms, listed, matchesIn, shifted, timeIn, timeOf } from './sql.ts'
 import type { Sql, Values } from './sql.ts'
 
 const grades: Record<Grade, number> = { associative: 1, authoritative: 2 }
@@ -292,15 +292,15 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
       return found(`SELECT n.id FROM lyntai_memory_node n WHERE ${inTask}
         ORDER BY (n.grade = @authoritative) DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, values, totals)
     }
+    const terms = foldedTerms(query)
     if (cues !== undefined) {
-      const { predicate, matchCount, parameters } = foldedClause(query, 'w.content', 'w.headline')
-      return found(`WITH best AS MATERIALIZED (SELECT ${meant} AS id, MAX(${matchCount}) AS score FROM lyntai_memory_node w WHERE ${inReach} AND ${predicate} GROUP BY 1)
+      return found(`WITH best AS MATERIALIZED (SELECT ${meant} AS id, MAX(${matchesIn('w.content', 'w.headline')}) AS score FROM lyntai_memory_node w WHERE ${inReach} GROUP BY 1 HAVING score > 0)
         SELECT n.id, b.id IS NOT NULL AS matched FROM lyntai_memory_node n LEFT JOIN best b ON b.id = n.id WHERE ${inTask} AND (n.grade = @authoritative OR b.id IS NOT NULL)
-        ORDER BY (n.grade = @authoritative) DESC, COALESCE(b.score, 0) DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, { ...values, ...parameters }, totals)
+        ORDER BY (n.grade = @authoritative) DESC, COALESCE(b.score, 0) DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, { ...values, terms }, totals)
     }
-    const { predicate, matchCount, parameters } = foldedClause(query, 'n.content', 'n.headline')
-    return found(`SELECT n.id, ${predicate} AS matched FROM lyntai_memory_node n WHERE ${inTask} AND (n.grade = @authoritative OR ${predicate})
-      ORDER BY (n.grade = @authoritative) DESC, ${matchCount} DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, { ...values, ...parameters }, totals)
+    return found(`WITH counted AS MATERIALIZED (SELECT n.id, n.grade, n.salience, n.last_recalled_position, ${matchesIn('n.content', 'n.headline')} AS score FROM lyntai_memory_node n WHERE ${inTask})
+      SELECT n.id, n.score > 0 AS matched FROM counted n WHERE n.grade = @authoritative OR n.score > 0
+      ORDER BY (n.grade = @authoritative) DESC, n.score DESC, n.salience DESC, n.last_recalled_position DESC, n.id DESC LIMIT @limit`, { ...values, terms }, totals)
   }
 
   // ——— parts of several calls. Each runs in the transaction of its caller. ———

@@ -761,13 +761,18 @@ export class GraphState {
   }
 
   preceding(engine: string, taskKey: string, { beforeId, scope, metadataKey, metadataValue }: PrecedingRequest): GraphNode | undefined {
-    let latest: Row | undefined
-    for (const row of this.#rows.values()) {
-      const { id, engine: owner, taskKey: task, scope: in_, metadata = {} } = row.record
-      if (id >= beforeId || owner !== engine || task !== taskKey || (scope !== undefined && in_ !== scope)) continue
-      if (metadataKey !== undefined && !(Object.hasOwn(metadata, metadataKey) && metadata[metadataKey] === metadataValue)) continue
-      if (!latest || id > latest.record.id) latest = row
+    const isWanted = ({ record: { engine: owner, taskKey: task, scope: in_, metadata = {} } }: Row): boolean => owner === engine && task === taskKey && (scope === undefined || in_ === scope)
+      && (metadataKey === undefined || (Object.hasOwn(metadata, metadataKey) && metadata[metadataKey] === metadataValue))
+    // every write asks for the entry before it, which is mostly the one next to it. To go through all of them each time would take
+    // four times as long for twice as many
+    let id = Math.min(Math.ceil(beforeId) - 1, this.#highest)
+    for (let steps = this.#rows.size; id > 0 && steps > 0; id--, steps--) {
+      const row = this.#rows.get(id)
+      if (row && isWanted(row)) return this.#node(row)
     }
+    // the numbers can have gaps far wider than there are entries, and then the rest is looked through
+    let latest: Row | undefined
+    if (id > 0) for (const row of this.#rows.values()) if (row.record.id <= id && isWanted(row) && !(latest && latest.record.id > row.record.id)) latest = row
     return latest && this.#node(latest)
   }
 

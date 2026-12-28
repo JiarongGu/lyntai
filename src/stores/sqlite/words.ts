@@ -9,7 +9,7 @@ import type { Log } from '../../core/models.ts'
 import type { LogEntry, WordStore } from '../../core/stores.ts'
 import { ftsQuery, isBlank } from '../../core/text/search-terms.ts'
 import type { AtOnce } from '../graph-state.ts'
-import { atMost, codeOf, foldedClause, listed, shifted, timeOf } from './sql.ts'
+import { atMost, codeOf, foldedTerms, listed, matchesIn, shifted, timeOf } from './sql.ts'
 import type { Sql, Values } from './sql.ts'
 
 export interface WordOptions {
@@ -47,8 +47,8 @@ export function sqliteWords({ all, get, run, whole }: Sql, { now, log, rules, re
         log({ level: 'warning', message: `the full-text search of task ${values.taskKey} failed; the texts are searched one by one`, error })
       }
     }
-    const { predicate, matchCount, parameters } = foldedClause(query, 'm.content')
-    return found(`SELECT ${columns} FROM lyntai_memory_entry m WHERE ${isLive} AND ${predicate} ORDER BY ${matchCount} DESC, m.created_at DESC, m.id DESC LIMIT @take`, { ...values, ...parameters })
+    return found(`WITH counted AS MATERIALIZED (SELECT m.id, ${matchesIn('m.content')} AS score FROM lyntai_memory_entry m WHERE ${isLive})
+      SELECT ${columns} FROM counted c CROSS JOIN lyntai_memory_entry m ON m.id = c.id WHERE c.score > 0 ORDER BY c.score DESC, m.created_at DESC, m.id DESC LIMIT @take`, { ...values, terms: foldedTerms(query) })
   }
 
   return {

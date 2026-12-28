@@ -7,7 +7,7 @@ import type { Metadata } from '../../core/records.ts'
 import type { CuratedEntry, CuratedFilter, CuratedStore } from '../../core/stores.ts'
 import { ftsQuery, isBlank } from '../../core/text/search-terms.ts'
 import type { AtOnce } from '../graph-state.ts'
-import { atMost, codeOf, foldedClause, listed, timeOf } from './sql.ts'
+import { atMost, codeOf, foldedTerms, listed, matchesIn, timeOf } from './sql.ts'
 import type { Sql, Values } from './sql.ts'
 
 interface EntryRow {
@@ -63,8 +63,8 @@ export function sqliteCurated({ all, get, run, whole }: Sql, { now, log }: { now
         log({ level: 'warning', message: 'the full-text search of the curated entries failed; they are searched one by one', error })
       }
     }
-    const { predicate, matchCount, parameters } = foldedClause(query, 'm.content')
-    return all<EntryRow>(`SELECT ${columns} FROM lyntai_curated_memory m WHERE ${predicate} AND ${where} ORDER BY ${matchCount} DESC, m.created_at DESC, m.id DESC LIMIT @limit`, { ...values, ...parameters }).map(entryOf)
+    return all<EntryRow>(`WITH counted AS MATERIALIZED (SELECT m.id, ${matchesIn('m.content')} AS score FROM lyntai_curated_memory m WHERE ${where})
+      SELECT ${columns} FROM counted c CROSS JOIN lyntai_curated_memory m ON m.id = c.id WHERE c.score > 0 ORDER BY c.score DESC, m.created_at DESC, m.id DESC LIMIT @limit`, { ...values, terms: foldedTerms(query) }).map(entryOf)
   }
 
   const byId = (id: number): EntryRow | undefined => get<EntryRow>(`SELECT ${columns} FROM lyntai_curated_memory m WHERE m.id = @id`, { id })

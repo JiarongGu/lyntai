@@ -12,7 +12,7 @@ import { graphMemory } from '../../src/core/graph/engine.ts'
 import type { Notice } from '../../src/core/models.ts'
 import { dsr } from '../../src/core/policies/index.ts'
 import type { GraphNodeWrite } from '../../src/core/store.ts'
-import { likeClause } from '../../src/core/text/search-terms.ts'
+import { foldCase, likeClause } from '../../src/core/text/search-terms.ts'
 import { cosine } from '../../src/core/vectors.ts'
 import { sqliteStores } from '../../src/stores/sqlite/index.ts'
 import type { SqliteOptions, SqliteStores } from '../../src/stores/sqlite/index.ts'
@@ -684,4 +684,52 @@ test('a file opened for reading alone tells the same, and is not written to', ()
   assert.throws(() => sqliteStores(newPath(), { readOnly: true }), /can't be opened|unable to open/)
   assert.throws(() => sqliteStores(`file:${path.replaceAll('\\', '/')}#1?mode=ro`), /'#' ends the path of a URI/)
   assert.throws(() => sqliteStores(newPath(), { readonly: true } as SqliteOptions), /has no option 'readonly'/)
+})
+
+// ——— searching one by one ———
+
+test('a search one by one finds what a LIKE over folded texts finds, in its order', () => {
+  // the letters of a group are the same to one of the ways to fold them, and not to all
+  const letters = [...'天气咖啡', ...'sSſ', ...'iIıİ', ...'eéÉ', ...'вВᲀ', ...'ßẞ', ...'ᾳᾼ', ...'σςΣ', ...'µμ', ...'ａＡ', ...'ⅷⅧ', ...'აᲐ', '𐐨', '𐐀', '😀', '\ud83d', ...'%_\\"，\0 ']
+  const random = randomOf(20261229), textOf = (most: number) => Array.from({ length: 1 + random(most) }, () => letters[random(letters.length)]!).join('')
+  const { graph, db } = open(undefined, { log: () => {} })
+  const texts = Array.from({ length: 250 }, () => textOf(12))
+  graph.transaction(() => { for (const content of texts) graph.upsert(write(content, { headline: random(2) ? content : textOf(6), grade: random(20) ? 'associative' : 'authoritative', signals: { salience: 1 + random(3) } })) })
+  // so that no query is answered by the index
+  db.exec('DROP TABLE lyntai_memory_node_fts')
+  const fold = (text: string) => foldCase(text.replaceAll('ſ', 'S'))
+  db.function('fold', (text) => fold(String(text)))
+  let matches = 0
+  for (let i = 0; i < 300; i++) {
+    const chars = Array.from(texts[random(texts.length)]!), at = random(chars.length), query = (random(2) ? chars.slice(at, at + 1 + random(4)).join('') : textOf(5)) + '天'.repeat(i % 2)
+    if (query.replaceAll('\0', ' ').trim() === '') continue
+    const { predicate, matchCount, parameters } = likeClause(query, ['fold(content)', 'fold(headline)'])
+    const expected = db.prepare(`SELECT id, ${predicate} AS matched FROM lyntai_memory_node WHERE grade = 2 OR ${predicate}
+      ORDER BY grade = 2 DESC, ${matchCount} DESC, salience DESC, last_recalled_position DESC, id DESC`).all(Object.fromEntries(Object.entries(parameters).map(([name, pattern]) => [name, fold(pattern)])))
+    assert.deepEqual(graph.seed('e', 't', 's', query, 1000).map(({ id, matched }) => ({ id, matched: Number(matched) })), expected.map((row) => ({ ...row })), JSON.stringify(query))
+    matches += expected.filter((row) => row.matched === 1).length
+  }
+  assert.ok(matches > 1000, String(matches))
+})
+
+test('a search one by one reads each text once, however many words it looks for', () => {
+  const database = new DatabaseSync(':memory:')
+  let read = 0
+  const define = database.function.bind(database) as (name: string, options: object, work: (...values: unknown[]) => unknown) => void
+  Object.assign(database, { function: (name: string, options: object, work: (...values: unknown[]) => unknown) => define(name, options, (...values) => { read++; return work(...values) }) })
+  const { graph, words, curated, close } = sqliteStores(database)
+  for (let i = 0; i < 9; i++) {
+    const content = `第${i}天的天气，咖啡`
+    graph.upsert(write(content))
+    graph.upsert(write(`${content}和茶`, { engine: 'cues', occurrence: `cue:${i + 1}` }))
+    words.remember('t', 's', content)
+    curated.add({ kind: 'k', content })
+  }
+  const query = '天气喔咖啡咋晴天'
+  for (const [search, texts] of [[() => graph.seed('e', 't', 's', query, 5), 9], [() => graph.seedWithCues!('e', 'cues', 't', 's', query, 5), 18], [() => words.recall('t', 's', query, 5), 9], [() => curated.search(query, { limit: 5 }), 9]] as const) {
+    read = 0
+    assert.equal(search().length, 5)
+    assert.equal(read, texts)
+  }
+  close(), database.close()
 })
