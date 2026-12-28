@@ -140,7 +140,7 @@ Five trials stored the fair in a SQLite graph, dreamt once with 60 rows and repl
 
 **These figures come from a changed copy. The package doesn't work this way.** Proposals are made from rows with dates, while a check gets the text of the sources alone, as in the .NET code. In the copy `cited` in `src/dreaming/checks.ts` returned `{ date, text }`, with the day as the proposer sees it. The instructions of the check and everything else stayed the same.
 
-The package keeps its check without dates. A dream may be vague. For an exact date read the originals, which `lookup` returns.
+The present levels `'soft'` and `'hard'` follow the .NET library and see no dates. For an exact date read the originals, which `lookup` returns.
 
 First, the texts accepted in the nights above, with either wording. Each cell shows how many were marked as intuitions. Links are never marked.
 
