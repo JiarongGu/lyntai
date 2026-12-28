@@ -9,7 +9,7 @@ test('the default is incremental with a soft check, v2 and v7 read full rows', a
   assert.equal(typeof journal.dream,'function')
   assert.equal('propose' in journal,false)
   const {recipe, check} = planOptions({})
-  assert.deepEqual(recipe,{...dreamRecipes.incremental,bothEnds:false})
+  assert.deepEqual(recipe,{...dreamRecipes.incremental,bothEnds:false,throughDreams:false,characterRuns:false})
   assert.equal(check,'soft')
   for (const preset of ['v2','v7'] as const) {
     provider.propose(lesson)
@@ -23,7 +23,7 @@ test('the default is incremental with a soft check, v2 and v7 read full rows', a
   assert.notEqual(provider.calls[0]!.system,provider.calls[1]!.system)
 })
 
-for (const recipe of [{linkedRows:true},{nearestOnly:true},{bothEnds:true},{unknown:true}]) test('refuse an invalid switch ' + JSON.stringify(recipe), async () => {
+for (const recipe of [{linkedRows:true},{nearestOnly:true},{bothEnds:true},{throughDreams:true},{unknown:true}]) test('refuse an invalid switch ' + JSON.stringify(recipe), async () => {
   const {journal,book,provider} = await fixture()
   await assert.rejects(journal.dream(book,{recipe:recipe as DreamRecipe}))
   assert.equal(provider.calls.length,0)

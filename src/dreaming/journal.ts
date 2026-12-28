@@ -6,7 +6,7 @@ import { CompositeMemory } from '../core/composite.ts'
 import type { MemoryEngine } from '../core/engine.ts'
 import { ArgumentError, InvalidDataError, UnsupportedError } from '../core/errors.ts'
 import { coreOf, GraphMemory } from '../core/graph/engine.ts'
-import { vectorCollection } from '../core/keys.ts'
+import { contentKey, vectorCollection } from '../core/keys.ts'
 import type { Awaitable, Cancel } from '../core/models.ts'
 import type { DreamAsk } from './records.ts'
 import { onlyKnown } from '../core/options.ts'
@@ -16,6 +16,7 @@ import type { CuratedEntry, CuratedStore, LogEntry, VectorStore, WordStore } fro
 import { isBlank } from '../core/text/search-terms.ts'
 import { plan } from './planner.ts'
 import { displayText, keyOf, outputsOf, planOptions, type DreamChange, type DreamGeneration, type DreamOptions, type DreamRebuild, type DreamSource } from './records.ts'
+import type { Model, Models } from './replies.ts'
 import { DreamPlan, DreamSnapshot, insidesOf } from './snapshot.ts'
 import { Fingerprints, stateFrom, stateText, type DreamScope, type DreamState } from './state.ts'
 
@@ -46,6 +47,16 @@ export interface DreamSourcePolicy {
   removeOriginal?(source: DreamSource, cancel?: Cancel): Awaitable<void>
   /** Keys of what your application relates to a source. The model is told of it, and nothing goes by it. */
   related?(source: DreamSource): Iterable<string>
+  /**
+   * A short text of a long original, for the model that proposes. Nothing for one that is to be read whole, or shortened by
+   * `jobs.shorten`. Checks, reviews, folds and evidence go by the original.
+   */
+  headline?(source: DreamSource): string | undefined
+  /**
+   * Keep what `jobs.shorten` picked from an original, to return it as its `headline` later. The journal itself remembers it only as
+   * long as it is open. It comes whether or not the dream is applied.
+   */
+  keepHeadline?(source: DreamSource, headline: string): Awaitable<void>
 }
 
 export interface DreamJournalOptions {
@@ -73,7 +84,7 @@ export interface DreamJournalOptions {
   now?: () => Date
 }
 const optionNames = ['notes', 'ask', 'clients', 'engine', 'graph', 'log', 'conversations', 'policy', 'vectors', 'now', 'selectiveInvalidation'] as const satisfies (keyof DreamJournalOptions)[]
-const policyNames = ['grade', 'isOriginalNote', 'isOriginalEvent', 'isOriginalNode', 'isOriginalLogEntry', 'removeOriginal', 'related'] as const satisfies (keyof DreamSourcePolicy)[]
+const policyNames = ['grade', 'isOriginalNote', 'isOriginalEvent', 'isOriginalNode', 'isOriginalLogEntry', 'removeOriginal', 'related', 'headline', 'keepHeadline'] as const satisfies (keyof DreamSourcePolicy)[]
 
 /** Most rules in the context. */
 const mostInContext = 3
@@ -133,6 +144,13 @@ export function dreamJournal(options: DreamJournalOptions) {
   const { notes, ask, clients = {}, engine, graph, log, conversations, policy = {}, vectors, now = () => new Date() } = options
   onlyKnown('policy', policy, policyNames)
   const underway = new Map<number, Underway>()
+  /** What was picked from long originals, by their text, so that an edit needs another one. */
+  const headlines = new Map<string, string>()
+  const headlineOf = (source: DreamSource): string | undefined => policy.headline?.(source) ?? headlines.get(contentKey(source.text))
+  async function keepHeadline(source: DreamSource, headline: string): Promise<void> {
+    headlines.set(contentKey(source.text), headline)
+    await policy.keepHeadline?.(source, headline)
+  }
 
   function underwayOf(book: number): Underway {
     const held = underway.get(book) ?? { stop: new AbortController(), count: 0, isClearing: false, drained: Promise.withResolvers<void>() }
@@ -289,7 +307,8 @@ export function dreamJournal(options: DreamJournalOptions) {
      */
     async dream(book: number, options?: DreamOptions, cancel?: Cancel): Promise<DreamPlan> {
       const resolved = options && planOptions(options), client = options?.client
-      const selected = client === undefined ? ask : Object.hasOwn(clients, client) ? clients[client] : undefined
+      const modelOf = (name = client): Model => ({ client: name, ask: name === undefined ? ask : Object.hasOwn(clients, name) ? clients[name] : undefined })
+      const { shorten, connect, check, review } = resolved?.jobs ?? {}, models: Models = { shorten: modelOf(shorten), connect: modelOf(connect), check: modelOf(check), review: modelOf(review || undefined) }
       const under = underwayOf(book)
       if (under.isClearing) throw new Error('This journal is being cleared.')
       under.count++
@@ -299,10 +318,10 @@ export function dreamJournal(options: DreamJournalOptions) {
         const { state: { selection }, fingerprints, unread, links, sources } = insidesOf(before), { graphEngine: name } = selection, store = name === undefined ? undefined : memberOf(name)?.store
         const { generation, rejected } = await plan({
           sources, fingerprints: fingerprints.all(), links: links.map(({ from, to, kind }) => ({ from: `graph/${from}`, to: `graph/${to}`, kind })), ...(before.active && { active: before.active }), unread: unread(),
-          corrected: before.intuitions.filter(({ correctedAt }) => correctedAt).flatMap(({ claim }) => [claim.text, displayText(claim)]), ...(policy.related && { related: (source) => policy.related!(source) }),
+          corrected: before.intuitions.filter(({ correctedAt }) => correctedAt).flatMap(({ claim }) => [claim.text, displayText(claim)]), ...(policy.related && { related: (source) => policy.related!(source) }), ...((policy.headline || resolved?.jobs.shorten !== undefined) && { headline: headlineOf, keepHeadline }),
           // by the index of words alone, for anything else could ask an embedder
           ...(store && { matching: async (text, limit) => (await store.seed(name!, selection.taskKey, selection.scope, text, limit, own)).filter(({ matched }) => matched === true).map(({ id }) => `graph/${id}`) }),
-        }, { ask: selected, client }, resolved, { now, cancel: own })
+        }, models, resolved, { now, cancel: own })
         return new DreamPlan(before, generation, resolved?.explainRejections ? rejected : undefined)
       } finally {
         if (--under.count === 0) {

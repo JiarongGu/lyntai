@@ -6,7 +6,8 @@ import { isBlank, trim } from '../core/text/search-terms.ts'
 import { check, reviewIntuitions, type Judging } from './checks.ts'
 import { plainOf, readAs, type Parsed } from './json.ts'
 import { displayText, distinctBy, keyOf, outputsOf, type DreamCall, type DreamChange, type DreamGeneration, type DreamSource, type PlanOptions } from './records.ts'
-import { asked, candidate, type Candidate, type Model } from './replies.ts'
+import { asked, candidate, type Candidate, type Models } from './replies.ts'
+import { shorten } from './shorten.ts'
 import { windowsOf, type Ground } from './windows.ts'
 import { compactRows, folding, linkedRows, linkUse, rebuilding, suggestion, withUse, wordings, type Asked } from './words.ts'
 
@@ -39,7 +40,7 @@ export interface Planned {
 /** Longest rule for the context. */
 const longestPromoted = 240
 
-export async function plan(ground: Ground, model: Model, options: PlanOptions | undefined, { now = () => new Date(), cancel }: { now?: () => Date; cancel?: Cancel } = {}): Promise<Planned> {
+export async function plan(ground: Ground, models: Models, options: PlanOptions | undefined, { now = () => new Date(), cancel }: { now?: () => Date; cancel?: Cancel } = {}): Promise<Planned> {
   const { sources, active } = ground, proposedAt = now(), calls: DreamCall[] = [], rejected: DreamRejection[] = [], shown = new Set<string>()
   const offered = options?.explainRejections ? new Map<DreamChange, { proposal: Parsed; rowIndex: number }>() : undefined
   let changes: DreamChange[] = []
@@ -63,11 +64,12 @@ export async function plan(ground: Ground, model: Model, options: PlanOptions | 
   let oldestNext = (bothEnds || !options) && active?.oldestNext === true
   if (options) {
     const wording = wordings[options.instructions], words = askedOf(options), room = options.room.beside(words), { maxCalls, deleteOriginals } = options
-    for await (const { sources: window, data, rebuild, newest } of windowsOf(ground, previous, options, room, cancel)) {
+    const { keepHeadline } = ground, reading: Ground = options.jobs.shorten === undefined || !keepHeadline ? ground : { ...ground, shorten: (some) => shorten(some, keepHeadline, models.shorten, options, calls, cancel) }
+    for await (const { sources: window, data, rebuild, newest } of windowsOf(reading, previous, options, room, cancel)) {
       cancel?.signal?.throwIfAborted()
       if (calls.length >= maxCalls) break
       for (const { key } of window) shown.add(key)
-      const start = calls.length, judging: Judging = { window, previous, model, options, calls, cancel, offered }
+      const start = calls.length, judging: Judging = { window, previous, sources, models, options, calls, cancel, offered }
       let malformed: Parsed[] = []
       function problem(rows: Parsed[]): string | undefined {
         if (rows.length && rows.every(row => {
@@ -79,7 +81,7 @@ export async function plan(ground: Ground, model: Model, options: PlanOptions | 
         }
         return undefined
       }
-      const { call, rows, index: at } = await asked(model, rebuild === undefined ? words : { ...words, instructions: words.instructions + rebuilding }, 'changes', data, options, calls, cancel, problem)
+      const { call, rows, index: at } = await asked(models.connect, rebuild === undefined ? words : { ...words, instructions: words.instructions + rebuilding }, 'changes', data, options, calls, cancel, problem)
       if (at !== start && malformed.length) {
         calls[start]!.rejected = malformed.length
         if (options.explainRejections) for (const [rowIndex, row] of malformed.entries()) {
@@ -123,7 +125,7 @@ export async function plan(ground: Ground, model: Model, options: PlanOptions | 
           changes.push(accepted)
         }
       }
-      if (!deleteOriginals && active && calls.length < maxCalls) {
+      if (!deleteOriginals && options.jobs.review !== false && active && calls.length < maxCalls) {
         const firstReview = calls.length
         await reviewIntuitions(changes, at, revised, active, judging)
         if (options.retryInvalid && calls.length > firstReview && calls.at(-1)!.status !== 'readable') isRead = false

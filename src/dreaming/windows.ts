@@ -2,9 +2,10 @@
 
 import type { Cancel } from '../core/models.ts'
 import { linkKinds } from '../core/policies/contracts.ts'
-import { foldCase } from '../core/text/search-terms.ts'
+import { foldCase, isBlank, substringTerms } from '../core/text/search-terms.ts'
 import { jsonText, type JsonValue } from './json.ts'
 import { displayText, keyOf, outputsOf, type DreamChange, type DreamGeneration, type DreamSource, type PlanOptions } from './records.ts'
+import { isLong, lineBytes } from './shorten.ts'
 import { rebuilding } from './words.ts'
 
 /** What a dream starts from, wherever its originals are kept. */
@@ -22,6 +23,12 @@ export interface Ground {
   corrected: readonly string[]
   /** Other sources somebody relates to one. The model is told of these links, and nothing goes by them. */
   related?(source: DreamSource): Iterable<string>
+  /** What the model that proposes is given of an original in place of its text. */
+  headline?(source: DreamSource): string | undefined
+  /** Keep a headline that was written for a source. `headline` gives it from then on. */
+  keepHeadline?(source: DreamSource, headline: string): void | Promise<void>
+  /** Have headlines written for these, as far as that can be done. */
+  shorten?(sources: readonly DreamSource[]): Promise<void>
   /** Keys of the sources that a search by words finds for a text, without a model. */
   matching?(text: string, limit: number): Promise<string[]>
 }
@@ -38,10 +45,16 @@ export interface Window {
 const wrapper = 128
 /** Read neighbours of each new source, and reopened dreams per `measuredRows`, but at least one. The first is a share of any window, and the second was measured at this size. */
 const nearestToEach = 3
+/** Of these, the ones that are shown themselves with `throughDreams`. */
+const nearestItself = 1
 const measuredRows = 200
 
-/** The words of a text, whatever their case. As in .NET, letters past U+FFFF are none. */
-const wordsOf = (text: string): Set<string> => new Set((text.match(/(?:(?![\u{10000}-\u{10FFFF}])[\p{L}\p{N}_])+/gu) ?? []).map(foldCase))
+/** The words of a text. As in .NET, letters past U+FFFF are none. */
+const spelledOf = (text: string): string[] => text.match(/(?:(?![\u{10000}-\u{10FFFF}])[\p{L}\p{N}_])+/gu) ?? []
+/** Whatever their case. */
+const wordsOf = (text: string): Set<string> => new Set(spelledOf(text).map(foldCase))
+/** With the runs of characters in them that a search looks for. */
+const runsOf = (text: string): Set<string> => new Set(spelledOf(text).flatMap((word) => [word, ...substringTerms(word)]).map(foldCase))
 const shared = (words: ReadonlySet<string>, others: ReadonlySet<string>): string[] => [...words].filter((word) => others.has(word))
 const best = <T>(all: readonly T[], score: (one: T) => number): { one: T; score: number }[] => all.map((one) => ({ one, score: score(one) })).sort((a, b) => b.score - a.score)
 
@@ -69,18 +82,27 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
   const capacity = room - (isCompact ? wrapper : 0), linked = isCompact && recipe.linkedRows ? linksOf(ground) : undefined
   if (!(capacity > 0) || limit < 2) return
 
+  /** A source as its row tells it. What takes the place of its originals has to keep each fact, so a fold reads them whole. */
+  function toldOf(source: DreamSource): DreamSource {
+    const headline = options.deleteOriginals || previous.has(source.key) ? undefined : ground.headline?.(source)
+    return isBlank(headline) ? source : { ...source, text: headline! }
+  }
+  /** What a headline was asked for. It is asked for once in a dream, and what still has none is read whole. */
+  const tried = new Set<string>()
+  const lacksHeadline = (source: DreamSource): boolean => ground.shorten !== undefined && !previous.has(source.key) && !tried.has(source.key) && isLong(source, options) && toldOf(source) === source
   const sizes = new Map<string, number>()
   function rowSize(source: DreamSource): number {
     let size = sizes.get(source.key)
     if (size === undefined) {
-      const links = linked?.get(source.key)?.size ?? 0
+      const links = linked?.get(source.key)?.size ?? 0, told = lacksHeadline(source) ? { ...source, text: ' '.repeat(lineBytes) } : toldOf(source)
       // each row it is linked to takes a number and a comma at most
-      size = isCompact ? sizeOf(jsonText(compactRow(source, limit, { kind: true, date: true }), true)) + (links > 0 ? 12 + 4 * links : 0) : sizeOf(fullRow(source, limit))
+      size = isCompact ? sizeOf(jsonText(compactRow(told, limit, { kind: true, date: true }), true)) + (links > 0 ? 12 + 4 * links : 0) : sizeOf(fullRow(told, limit))
       sizes.set(source.key, size)
     }
     return size
   }
-  function dataOf(rows: readonly DreamSource[]): string {
+  function dataOf(sources: readonly DreamSource[]): string {
+    const rows = sources.map(toldOf)
     if (!isCompact) return `[${rows.map((source, i) => fullRow(source, i + 1)).join(',')}]`
     const isOne = (values: string[]) => new Set(values).size === 1, first = rows[0]!, tells = { kind: !isOne(rows.map((s) => s.kind)), date: !isOne(rows.map(dayText)) }
     const number = new Map(rows.map((source, i) => [source.key, i + 1]))
@@ -94,10 +116,13 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
   const pageOf = (change: DreamChange): DreamSource => ({ key: keyOf(change), kind: 'dream', text: displayText(change), createdAt: change.originDate ?? active!.proposedAt, grade: 'associative' })
   // a dream whose originals are deleted takes their place among them
   const ordered = [...ground.sources.toSorted((a, b) => a.createdAt.getTime() - b.createdAt.getTime()), ...[...previous.values()].filter((dream) => dream.evidence.every((e) => e.quote === '')).map(pageOf)]
-  const pending = new Map(ordered.filter((source) => source.text.length <= capacity && source.kind.length <= capacity && rowSize(source) <= capacity).map((source) => [source.key, source]))
-  const words = new Map([...pending.values()].map((source) => [source.key, wordsOf(source.text)])), frequency = new Map<string, number>()
+  const pending = new Map(ordered.filter((source) => sizeOf(source.text) <= capacity && source.kind.length <= capacity && rowSize(source) <= capacity).map((source) => [source.key, source]))
+  const wordsIn = recipe.characterRuns ? runsOf : wordsOf, words = new Map([...pending.values()].map((source) => [source.key, wordsIn(source.text)])), frequency = new Map<string, number>()
   for (const some of words.values()) for (const word of some) frequency.set(word, (frequency.get(word) ?? 0) + 1)
-  const dreamWords = new Map([...previous.values()].map((dream) => [dream, wordsOf(dream.text)]))
+  const dreamWords = new Map([...previous.values()].map((dream) => [dream, wordsIn(dream.text)]))
+  /** With `throughDreams`, the dreams that weren't shown yet, and which of them tell of a source. */
+  const untold = recipe.throughDreams ? new Set([...previous.values()].filter((dream) => dream.evidence.some((e) => e.quote !== ''))) : undefined
+  const tellers = Map.groupBy([...untold ?? []].flatMap((dream) => dream.evidence.map(({ key }) => ({ key, dream }))), ({ key }) => key)
   const edges = Map.groupBy(ground.links.filter(({ kind }) => kind !== linkKinds.resembles).flatMap(({ from, to, kind }) => [{ from, to, kind }, { from: to, to: from, kind }]), ({ from }) => from)
 
   let windows = 0
@@ -153,9 +178,28 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
     const take = (source: DreamSource) => { if (add(source)) pending.delete(source.key) }
     add(seed), pending.delete(seed.key)
 
-    const parents: DreamSource[] = []
+    const parents: DreamSource[] = [], told = new Set<string>()
+    /** Show a dream without its originals. */
+    const tell = (dream: DreamChange): boolean => {
+      const page = pageOf(dream)
+      if (!add(page)) return false
+      untold!.delete(dream)
+      parents.push(page)
+      for (const { key } of dream.evidence) told.add(key)
+      return true
+    }
+    /** Whether a dream in the window tells of a read original, or can be shown in its place. */
+    const isTold = (source: DreamSource): boolean => {
+      if (told.has(source.key)) return true
+      const [teller] = best((tellers.get(source.key) ?? []).map(({ dream }) => dream).filter((dream) => untold!.has(dream)), (dream) => shared(dreamWords.get(dream)!, words.get(source.key)!).length)
+      return teller !== undefined && tell(teller.one)
+    }
     const dreams = best([...previous.values()].filter((dream) => dream.evidence.some((e) => e.quote !== '')), (dream) => shared(dreamWords.get(dream)!, seedWords).length)
     for (const { one: dream } of isClose ? dreams.filter(({ score }) => score > 0).slice(0, reopened) : dreams) {
+      if (untold) {
+        if (untold.has(dream)) tell(dream)
+        continue
+      }
       // it comes back with all it rests on, or not at all
       const inWindow = new Set([...window].map((source) => source.key)), support = [...new Set(dream.evidence.filter((e) => e.quote !== '').map((e) => e.key))].filter((key) => !inWindow.has(key))
       if (support.some((key) => !pending.has(key))) continue
@@ -169,7 +213,7 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
     if (isClose) {
       for (let anchor = seed, near = nearSeed; ; near = await nearTo(anchor)) {
         const neighbours = best([...pending.values()].filter((source) => !isUnread(source)), closeness(anchor, near)).filter(({ score }) => score > 0).slice(0, nearestToEach)
-        for (const { one } of neighbours) take(one)
+        for (const [i, { one }] of neighbours.entries()) if (!untold || i < nearestItself || !isTold(one)) take(one)
         const rest = [...pending.values()].filter(isUnread)
         // by closeness what waited for long would crowd out what just happened
         const next = newest ? rest.at(-1) : best(rest, affinity)[0]?.one
@@ -183,8 +227,17 @@ export async function* windowsOf(ground: Ground, previous: ReadonlyMap<string, D
         take(one)
       }
     }
+    const lacking = [...window].filter(lacksHeadline)
+    if (lacking.length > 0) {
+      await ground.shorten!(lacking)
+      cancel?.signal?.throwIfAborted()
+      for (const { key } of lacking) tried.add(key), sizes.delete(key)
+      // what stayed long can be too much now, and then the last ones wait for another dream
+      let size = 0
+      for (const source of window) if ((size += rowSize(source) + 1) > capacity + 1) size -= rowSize(source) + 1, window.delete(source)
+    }
     if (![...window].some((source) => source.text !== seed.text)) continue
-    const sources = [...ordered.filter((source) => window.has(source)), ...parents]
+    const sources = [...ordered.filter((source) => window.has(source)), ...parents.filter((page) => window.has(page))]
     windows++
     yield { sources, data: dataOf(sources), newest }
     if (turns) newest = !newest
