@@ -1,0 +1,415 @@
+// What a graph engine asks of whoever keeps its data. Only the first part is required: an engine finds out by looking whether
+// a store has the rest, and refuses what would be lost without it.
+
+import { ArgumentError } from './errors.ts'
+import type { Awaitable } from './models.ts'
+import type { Grade, Metadata, OperationKind, OperationOutcome, Signals, Validity } from './records.ts'
+
+/** How far the memory has moved on by each measure since an entry or a link was last used. */
+export interface AgeSample {
+  /** Writes. */
+  ordinal: number
+  /** Characters written. */
+  volume: number
+  elapsedDays: number
+}
+
+export interface GraphNode {
+  id: number
+  engine: string
+  taskKey: string
+  scope: string
+  headline: string
+  content: string
+  grade: Grade
+  createdAt: Date
+  recallCount: number
+  /** 0 for one whose stability was never set. */
+  stability: number
+  /** From 1 to 10. */
+  difficulty: number
+  /** Age by the position the engine moved on with each write. */
+  age: number
+  ages: AgeSample
+  /** Match signal, from 0 to 1. Only on what `seed` returns. */
+  relevance: number
+  /** Whether the query matched. False for an authoritative entry that `seed` returns in any case, absent where nothing was asked. */
+  matched?: boolean
+  /** Number of links that help keep it. */
+  degree: number
+  metadata?: Metadata
+  /** Combined weight of these links, and the age of the latest. */
+  strength: number
+  strengthAge: number
+  strengthAges: AgeSample
+  signals: Signals
+  /** Which policies computed its stability and its signals. See `packProvenance`. */
+  provenanceRetrievability: number
+  provenanceSalience: number
+  validFrom?: Date
+  validTo?: Date
+  supersededBy?: number
+  supersededAt?: Date
+  endedReason?: string
+  recheck?: string
+  confirmedAt?: Date
+  occurrence?: string
+  /** Moves on whenever a field of the entry changes, and not when it is used. */
+  revision?: number
+}
+
+export const validityOf = ({ engine, validFrom, validTo, supersededAt, supersededBy, endedReason }: GraphNode): Validity | undefined =>
+  !validFrom && !validTo && !supersededAt && supersededBy === undefined && endedReason === undefined ? undefined : {
+    ...(validFrom && { from: validFrom }), ...(validTo && { to: validTo }), ...(supersededAt && { supersededAt }),
+    ...(supersededBy !== undefined && { supersededBy: { engine, id: String(supersededBy) } }), ...(endedReason !== undefined && { endedReason }),
+  }
+
+export interface GraphEdgeWrite {
+  from: number
+  to: number
+  /** Defaults to `''`, an untyped link. */
+  kind?: string
+  /** Defaults to 1. */
+  weight?: number
+  /** Write the reverse link too. Defaults to false. */
+  symmetric?: boolean
+  /** Whether the link helps keep its entries. Defaults to true. `null` keeps what a stored link has. */
+  connects?: boolean | null
+  /** Add to the weight of a stored link. Defaults to true. */
+  accumulate?: boolean
+  /** What somebody says of the link. Leave out to keep what is stored. */
+  note?: string
+  /** State of the target as the link was written. Leave out to keep what is stored. */
+  seen?: string
+  /** True for a link that nobody stated. False makes it stated. Leave out to keep what is stored. */
+  derived?: boolean
+}
+
+export interface GraphNodeWrite {
+  engine: string
+  taskKey: string
+  scope: string
+  headline: string
+  content: string
+  grade: Grade
+  initialStability: number
+  /** How far this write moves the engine's position. */
+  advance: number
+  metadata?: Metadata
+  signals?: Signals
+  provenanceRetrievability?: number
+  provenanceSalience?: number
+  /** Whether a stored entry takes the grade. Defaults to true. */
+  gradeStated?: boolean
+  /** Whether a stored entry takes the headline. Defaults to true. */
+  headlineStated?: boolean
+  validFrom?: Date
+  validTo?: Date
+  /** Start for an entry that has none. */
+  validFromIfUnset?: Date
+  recheck?: string
+  occurrence?: string
+  /** Use the metadata for a new entry only. */
+  keepStoredMetadata?: boolean
+}
+
+export interface GraphTouch {
+  id: number
+  stability: number
+  provenanceRetrievability?: number
+  /** Defaults to 5. */
+  difficulty?: number
+}
+
+export interface GraphNeighbour {
+  node: GraphNode
+  from: number
+  kind: string
+  weight: number
+  age: number
+  ages: AgeSample
+  note?: string
+}
+
+/** One use of an entry, for fitting a retention curve. */
+export interface ReviewWrite {
+  nodeId: number
+  /** The same for all that one read used. */
+  batchId: string
+  preAge: number
+  preStability: number
+  preDifficulty: number
+  preStrength: number
+  preStrengthAge: number
+  reviewGrade?: number
+  postStability: number
+  postDifficulty: number
+  provenanceRetrievability?: number
+  /** What a judge said of it. Absent if none answered. */
+  verified?: boolean
+}
+
+export interface Review extends ReviewWrite {
+  id: number
+  engine: string
+  createdAt: Date
+  provenanceRetrievability: number
+}
+
+export interface GraphWriteBack {
+  touches: readonly GraphTouch[]
+  edges: readonly GraphEdgeWrite[]
+  reviews: readonly ReviewWrite[]
+  reviewLogCap: number
+}
+
+export interface NeighbourRequest {
+  ids: readonly number[]
+  limitPerKind: number
+  includedKinds?: readonly string[]
+  excludedKinds?: readonly string[]
+  /** Most neighbors of all kinds together. */
+  maxNeighbours?: number
+}
+
+export interface PrecedingRequest {
+  beforeId: number
+  scope?: string
+  /** Only entries with this metadata value. State both or neither. */
+  metadataKey?: string
+  metadataValue?: string
+}
+
+export function checkPreceding({ metadataKey, metadataValue }: PrecedingRequest): void {
+  if ((metadataKey === undefined) !== (metadataValue === undefined)) throw new ArgumentError(`A preceding request names a metadata ${metadataKey === undefined ? 'value without a key' : 'key without a value'}; state both, or neither.`)
+}
+
+export interface GraphSupersession {
+  superseded: number
+  /** Leave out to record when it ended without naming what took its place. */
+  by?: number
+  at: Date
+}
+
+export interface GraphEnd {
+  id: number
+  reason: string
+  at: Date
+  by?: number
+  expectedRevision?: number
+}
+export interface GraphEndResult {
+  /** `refused` if another entry had already taken its place. */
+  outcome: 'ended' | 'already-ended' | 'changed' | 'refused' | 'missing'
+  revision?: number
+}
+
+export interface GraphConfirm {
+  id: number
+  at: Date
+  expectedRevision?: number
+}
+export interface GraphConfirmResult {
+  outcome: 'stamped' | 'unchanged' | 'changed' | 'ended' | 'missing'
+  revision?: number
+}
+
+export interface OperationKey {
+  key: string
+  taskKey: string
+  kind: OperationKind
+  /** Tells whether a repeated call says the same. */
+  fingerprint: string
+  at: Date
+  expiresAt: Date
+}
+
+export interface GraphReceipt extends OperationKey {
+  nodeId: number
+  revision: number
+  outcome: OperationOutcome
+}
+
+export interface Keyed<T> {
+  value: T
+  /** The key had already answered, and nothing was written. */
+  replayed: boolean
+  /** Absent if the call wrote nothing. */
+  receipt?: GraphReceipt
+}
+
+export interface GraphPredecessor {
+  id: number
+  expectedRevision?: number
+}
+export interface GraphPredecessorResult {
+  id: number
+  standing: 'ended' | 'unmoved' | 'changed' | 'refused' | 'missing'
+  revision?: number
+}
+export interface GraphSupersedeResult {
+  applied: boolean
+  successorId?: number
+  successorRevision?: number
+  predecessors: GraphPredecessorResult[]
+  replayed: boolean
+  receipt?: GraphReceipt
+}
+
+export interface TypedLink {
+  from: number
+  to: number
+  kind: string
+}
+
+export interface GraphLink extends TypedLink {
+  weight: number
+  age: number
+  ages: AgeSample
+  connects: boolean
+  note?: string
+  seen?: string
+  derived?: boolean
+}
+
+export interface GraphExport {
+  nodes: GraphNode[]
+  links: GraphLink[]
+  subjects: Map<number, string[]>
+}
+
+export interface GraphNodeImport {
+  scope: string
+  headline: string
+  content: string
+  grade: Grade
+  createdAt: Date
+  recallCount: number
+  stability: number
+  difficulty: number
+  signals: Signals
+  provenanceRetrievability: number
+  provenanceSalience: number
+  metadata?: Metadata
+  subjects: readonly string[]
+  age: number
+  ages: AgeSample
+  validFrom?: Date
+  validTo?: Date
+  supersededAt?: Date
+  endedReason?: string
+  recheck?: string
+  confirmedAt?: Date
+  occurrence?: string
+}
+
+/** Exact filters for `list`. All that are given have to match. */
+export interface Which {
+  ids?: readonly number[]
+  scope?: string
+  content?: string
+  occurrence?: string
+  /** Every key with its value, or with any value for `true`. */
+  metadata?: Readonly<Record<string, string | true>>
+  /** Only entries with a `recheck`. */
+  rechecked?: boolean
+}
+
+/** Fields that `restate` can change. Leave out to keep one, `null` clears it. */
+export interface Restated {
+  headline?: string
+  grade?: Grade
+  metadata?: Metadata | null
+  occurrence?: string
+  signals?: Signals
+  provenanceSalience?: number
+}
+
+/**
+ * Keeps the data of graph engines. A method can answer at once or with a promise. Every method is one step: either all of it is
+ * written or nothing.
+ */
+export interface GraphStore {
+  /** Insert an entry or refresh the one with the same task, scope, content and occurrence. Moves the engine's position. */
+  upsert(write: GraphNodeWrite): Awaitable<number>
+  /** Find by words, best first, with authoritative entries in any case. Without a query, the most recently used. */
+  seed(engine: string, taskKey: string, scope: string | undefined, query: string | undefined, limit: number): Awaitable<GraphNode[]>
+  /** Strongest first. */
+  neighbours(engine: string, taskKey: string, request: NeighbourRequest): Awaitable<GraphNeighbour[]>
+  get(engine: string, id: number): Awaitable<GraphNode | undefined>
+  preceding(engine: string, taskKey: string, request: PrecedingRequest): Awaitable<GraphNode | undefined>
+  removeEdges(engine: string, taskKey: string, scope: string | undefined, kinds: readonly string[]): Awaitable<number>
+  /** Refresh entries that haven't ended. */
+  touch(engine: string, touches: readonly GraphTouch[]): Awaitable<void>
+  linkMany(engine: string, edges: readonly GraphEdgeWrite[]): Awaitable<void>
+  writeBack(engine: string, work: GraphWriteBack): Awaitable<void>
+  /** Delete entries past this age in units of their stability, or created more than `olderThan` milliseconds ago. `unset` is the stability of one that has none. */
+  prune(engine: string, taskKey: string, scope: string | undefined, maxAgeOverStability: number | undefined, olderThan: number | undefined, unset?: number): Awaitable<number>
+  delete(engine: string, ids: readonly number[]): Awaitable<number>
+  forget(engine: string, taskKey: string, scope: string | undefined): Awaitable<void>
+  recordReviews(engine: string, reviews: readonly ReviewWrite[], cap: number): Awaitable<void>
+  reviews(engine: string): Awaitable<Review[]>
+  /** Replace the subjects of an entry. */
+  recordSubjects(engine: string, nodeId: number, subjects: readonly string[]): Awaitable<void>
+  /** Latest first. */
+  nodesBySubject(engine: string, taskKey: string, scope: string | undefined, subject: string, limit: number): Awaitable<number[]>
+  /** Most used first. */
+  knownSubjects(engine: string, taskKey: string, scope: string | undefined, limit: number): Awaitable<string[]>
+
+  count?(engine: string, taskKey: string, scope: string | undefined): Awaitable<GraphCountsKept>
+  /** Holds valid time. Returns how many it ended. */
+  supersede?(engine: string, supersessions: readonly GraphSupersession[]): Awaitable<number>
+  end?(engine: string, end: GraphEnd): Awaitable<GraphEndResult>
+  confirm?(engine: string, confirm: GraphConfirm): Awaitable<GraphConfirmResult>
+  /** Current entries with a `recheck` that weren't confirmed since, never confirmed ones first. */
+  due?(engine: string, taskKey: string, scope: string | undefined, notConfirmedSince: Date, now: Date, limit: number): Awaitable<GraphNode[]>
+  linksAmong?(engine: string, taskKey: string, ids: readonly number[], kinds: readonly string[]): Awaitable<TypedLink[]>
+  receipt?(engine: string, taskKey: string, key: string, now: Date): Awaitable<GraphReceipt | undefined>
+  upsertKeyed?(write: GraphNodeWrite, key: OperationKey): Awaitable<Keyed<number>>
+  linkKeyed?(engine: string, from: number, to: number, kind: string, weight: number, key: OperationKey): Awaitable<Keyed<boolean>>
+  confirmKeyed?(engine: string, confirm: GraphConfirm, key: OperationKey): Awaitable<Keyed<GraphConfirmResult>>
+  endKeyed?(engine: string, end: GraphEnd, key: OperationKey): Awaitable<Keyed<GraphEndResult>>
+  /** Store the successor and end the predecessors, or write nothing at all. */
+  supersedeWith?(successor: GraphNodeWrite, predecessors: readonly GraphPredecessor[], reason: string | undefined, at: Date, key: OperationKey | undefined): Awaitable<GraphSupersedeResult>
+  /** Holds occurrences. */
+  find?(engine: string, taskKey: string, scope: string, content: string, occurrence: string | undefined): Awaitable<GraphNode | undefined>
+  /** Delete those that are as they were judged, and return their IDs. */
+  deleteIfUnchanged?(engine: string, judged: readonly GraphNode[]): Awaitable<number[]>
+  exportTask?(engine: string, taskKey: string, scope: string | undefined): Awaitable<GraphExport>
+  /** Insert entries as they were. One that is there already stays as it is. */
+  importNodes?(engine: string, taskKey: string, nodes: readonly GraphNodeImport[]): Awaitable<{ id: number; inserted: boolean }[]>
+  importLinks?(engine: string, links: readonly GraphLink[]): Awaitable<number>
+  close?(): Awaitable<void>
+}
+
+export type GraphCountsKept = { entries: number; authoritative: number; links: number; subjects: number }
+
+type Needed = 'supersede' | 'end' | 'confirm' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
+
+/**
+ * What `openMemory` asks beyond that, and no engine does: to read entries by what is noted of them, and to put right what was
+ * written. All stores of this package that keep their data in this process or in a file have it.
+ */
+export interface EntryStore extends Omit<GraphStore, Needed>, Required<Pick<GraphStore, Needed>> {
+  /** In the order they were first written. */
+  list(engine: string, taskKey: string, which: Which): Awaitable<GraphNode[]>
+  /** Links from or to these entries, in the order of their IDs. */
+  edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<GraphLink[]>
+  /** Those whose place was taken by one of these. */
+  replacedBy(engine: string, ids: readonly number[]): Awaitable<GraphNode[]>
+  restate(engine: string, id: number, fields: Restated): Awaitable<void>
+  unlink(engine: string, links: readonly TypedLink[]): Awaitable<void>
+  /** Clear the end of an entry and what took its place. */
+  reopen(engine: string, id: number): Awaitable<void>
+  subjectsOf(engine: string, nodeId: number): Awaitable<string[]>
+  /** The highest ID ever given, after setting aside all up to `least`. */
+  numbered(least?: number): Awaitable<number>
+  /** Texts kept for a task by name. `undefined` deletes one. */
+  note(engine: string, taskKey: string, name: string, value: string | undefined): Awaitable<void>
+  notes(engine: string, taskKey: string, prefix: string): Awaitable<{ name: string; value: string }[]>
+  /**
+   * Write all that `work` does, or nothing if it throws. Only a store that answers at once has it, and only over such a store
+   * can a memory make several changes as one.
+   */
+  transaction?<T>(work: () => T): T
+}

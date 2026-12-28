@@ -7,7 +7,13 @@
     "type": "git",
     "url": "git+https://github.com/JiarongGu/lyntai.git"
   },
-  "keywords": ["memory", "agent", "sqlite", "recall", "electron"],
+  "keywords": [
+    "memory",
+    "agent",
+    "sqlite",
+    "recall",
+    "electron"
+  ],
   "type": "module",
   "sideEffects": false,
   "engines": {
@@ -52,13 +58,18 @@
     }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "docs"],
+  "files": [
+    "dist",
+    "docs"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "tsc && node --test \"test/*.test.ts\"",
     "prepare": "npm run build"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "@electric-sql/pglite-pgvector": "^0.2.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
   }
