@@ -63,13 +63,80 @@ Across 65 runs, Haiku returned invalid JSON for 6 of 126 proposals and unusable 
 
 Several things changed together, including retrieval and duplicate handling. The counts cannot isolate the effect of the wording or retry. One intervening run with the same wording still had nine texts with passage numbers. At low effort Haiku stated gaps in two of 36 texts. A plan to pay became a completed payment and passed review. These trials give no answer accuracy score for the current package.
 
+## Nights with the opt-in options
+
+On December 29, 2026, Claude Haiku 5.5, Sonnet 5.6 and Opus 5.6 ran the code of commit `7d7de71`. The Claude Code 2.1.355 command line answered at medium effort, and each model checked its own proposals. The schema was in the system message. The client added roughly 600 input tokens of its own per call and ignored `temperature` and `maxTokens`. All other settings were the defaults.
+
+There were two invented chats in English and Chinese. The theatre chat in `scripts/night.ts` has 12 messages and one night. The book fair in `scripts/nights.ts` has 36 messages over three days, with one applied dream per day. Later days settle what earlier ones left open. Claude Opus 5.6 wrote the fair and compared all 1,014 accepted entries with the messages. The entries were listed by the messages they cite, without model or setting. Numbers and headings can still give the setting away, and the reader had seen the first 12 theatre nights with their labels. **The reader was not independent and the chats are short.**
+
+### The standalone wording
+
+Each cell shows `'current'` → `'standalone'`. Runs with and without `retryInvalid` are pooled, since a retry leaves the first request unchanged. Both sides had the same number of runs.
+
+| Theatre, one night | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 |
+| --- | ---: | ---: | ---: |
+| Nights per side | 20 | 10 | 10 |
+| Texts accepted | 80 → 76 | 24 → 30 | 19 → 30 |
+| Links accepted | 51 → 52 | 25 → 21 | 41 → 38 |
+| Entries stating a gap | 47 → 7 | 12 → 0 | 18 → 0 |
+| Entries with passage numbers | 58 → 5 | 0 → 0 | 0 → 0 |
+| Entries that contradict the chat | 0 → 6 | 0 → 0 | 0 → 0 |
+| Texts marked as intuitions | 24 → 7 | 5 → 27 | 13 → 25 |
+
+| Book fair, three nights | Haiku 5.5 | Sonnet 5.6 | Opus 5.6 |
+| --- | ---: | ---: | ---: |
+| Runs per side | 2 | 4 | 4 |
+| Texts accepted | 33 → 44 | 63 → 61 | 42 → 57 |
+| Links accepted | 24 → 27 | 32 → 31 | 60 → 53 |
+| Entries stating a gap | 15 → 3 | 32 → 0 | 42 → 0 |
+| Gaps another message fills | 6 → 0 | 21 → 0 | 25 → 0 |
+| Entries with passage numbers | 15 → 0 | 0 → 0 | 0 → 0 |
+| Entries that contradict the chat | 3 → 5 | 0 → 0 | 0 → 0 |
+| Texts marked as intuitions | 12 → 0 | 35 → 58 | 28 → 54 |
+
+- **The wording did what it asks.** Without it, a text could say that no repayment was recorded while another message reported the repayment.
+- **Haiku made more mistakes with it**, 11 in 199 entries against 3 in 188. The sample cannot rule out chance. The wording makes Haiku write Chinese for Chinese records, where it otherwise wrote English. Three mistakes turned “I only have the van that afternoon” into having nothing but the van. Others merged two blue cases or told a planned snack as ordered. Haiku's check accepted all 14.
+- **Dates turn texts into intuitions.** With the wording Sonnet and Opus usually write when something was said. A check sees the text of the messages without their dates, so it cannot support that. Of 172 dated texts by these two models 164 were marked, and none of 6 undated ones. In four extra theatre nights with the date at the start of each message, none of 14 texts was marked.
+- **Outcomes can miss the text they belong to.** On the third night of the fair, a text by Sonnet or Opus told that the torn tent was mended in 8 of 8 runs without the wording and in 2 of 8 with it. An earlier dream had filled the default window of 12 rows, and the news came in the next window. With `windowSize: 60` a text told it in all 8 further runs, four per side. They averaged 18,576 input tokens and 6 calls per run instead of 29,184 and 13. Their entries were counted and not compared with the chat.
+
+### Token use
+
+The wording adds 134 input tokens per proposal. Averages per run at list prices, input / output:
+
+| Run | `'current'` | `'standalone'` |
+| --- | ---: | ---: |
+| Theatre, Haiku 5.5 | 5,862 / 10,697, $0.006 | 5,416 / 8,761, $0.005 |
+| Theatre, Sonnet 5.6 | 4,716 / 2,870, $0.038 | 4,772 / 3,140, $0.040 |
+| Theatre, Opus 5.6 | 4,894 / 2,344, $0.067 | 5,182 / 2,603, $0.073 |
+| Fair, Haiku 5.5 | 32,621 / 49,935, $0.029 | 33,474 / 47,550, $0.028 |
+| Fair, Sonnet 5.6 | 27,674 / 14,173, $0.199 | 28,866 / 13,890, $0.196 |
+| Fair, Opus 5.6 | 30,819 / 10,572, $0.339 | 29,375 / 10,780, $0.336 |
+
+Output includes reasoning. Haiku exceeded the default `maxTokens` of 1,536 in 133 of 140 calls, with up to 8,947 tokens. Sonnet did in 41 of 142 calls and Opus in 14 of 145. With the client's own limit set to 1,536, all four Haiku nights failed at the first proposal. A failed call gets no retry.
+
+### The second attempt
+
+Of the first attempts at a proposal, 1 of 66 by Haiku was unreadable and 0 of 139 by the others. With `retryInvalid`, 9 of 32 checks by Haiku had an unusable row and none of 75 by the others. Without it, one Sonnet check in 36 came back as prose. That lost two texts and left nine messages for the next night.
+
+- Of the 9 second attempts 8 were usable. Four of them saved 10 texts.
+- **The other five were about links only and saved nothing**, because a link stays without a verdict. One of these failed twice. It left nine messages unread that would have counted as read without the option.
+- An attempt cost about 2,770 input and 2,520 output tokens on average, roughly half a theatre night for Haiku in input and a quarter in output.
+- The two unreadable replies from runs without the option were replayed with it, three times each. All six second attempts were usable.
+- Haiku often gives one support array per sentence. The library separates sentences only at a space or line break, so a Chinese text without spaces counts as one. One theatre night without the option lost four of its five texts this way.
+
+### An edit under selective invalidation
+
+Five trials stored the fair in a SQLite graph, dreamt once with 60 rows and replaced one message, “the bakery now delivers at nine”, with a correction. Sonnet and Opus ran twice and Haiku once. With `selectiveInvalidation` 9 to 20 dreams stayed instead of none. In all five, a text went on saying nine o'clock, without the citation. The next dream didn't change it. In the three trials that logged the request, it wasn't shown to the model. `lookup` returned the corrected message, while `wander` put the old text above it.
+
 ## Compare one night
 
-No live model has been run on these new options in this port. From the source checkout run `node scripts/night.ts` with `NIGHT_URL` set to a full Chat Completions endpoint, `NIGHT_MODEL` to the model ID and optionally `NIGHT_KEY` to its bearer token. Alternatively pass a local module path as the first argument. It must export an `ask` function of type `DreamAsk`. The built-in client sends the schema in the system message. Use the same adapter and model on both sides.
+From the source checkout run `node scripts/night.ts` with `NIGHT_URL` set to a full Chat Completions endpoint, `NIGHT_MODEL` to the model ID and optionally `NIGHT_KEY` to its bearer token. Alternatively pass a local module path as the first argument. It must export an `ask` function of type `DreamAsk`. The built-in client sends the schema in the system message. Use the same adapter and model on both sides.
 
 The script dreams over 12 invented theatre messages in English and Chinese in two fresh journals. It runs the default wording without retries, then `standalone` with `retryInvalid`. Both collect rejection details. Set `NIGHT_MATRIX=1` for two more runs with each option alone. Each run allows up to eight calls of 1,536 output tokens each. Repeat for a small model and record the model, effort, run count, token usage and mistakes.
 
-The JSON output includes replies, accepted changes, links, rejected rows, deferred work, attempts by phase and token totals when reported. Missing totals are `null`. A readable retry counts as recovered even if the check refuses the claim. Compare the flagged gaps and passage numbers with the actual texts and messages by hand. The patterns can miss paraphrases or count real hall numbers. Look for swapped speakers and plans stated as facts too. Treat model output and any saved report as untrusted.
+The JSON output includes replies, accepted changes, links, rejected rows, deferred work, attempts by phase and token totals when reported. Missing totals are `null`. A readable retry counts as recovered even if the check refuses the claim. Compare the flagged gaps and passage numbers with the actual texts and messages by hand. The patterns can miss paraphrases or count real hall numbers. The one for passage numbers also counts dates in brackets such as `(2026-07-09)`. Look for swapped speakers and plans stated as facts too. Treat model output and any saved report as untrusted.
+
+For three nights in a row run `node scripts/nights.ts` with the path of such a module and, if wanted, the dream options as JSON. It prints the changes, rejections and calls of each night and the entries that stand at the end.
 
 ## Default behavior with the options off
 

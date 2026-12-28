@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { night } from '../../scripts/night.ts'
+import { days, nights } from '../../scripts/nights.ts'
 import { fileCurated, memoryCurated, sqliteStores, type CuratedStore } from '../../src/index.ts'
 import { postgresStores } from '../../src/postgres.ts'
 import { dreamJournal, keyOf, outputsOf } from '../../src/dreaming/index.ts'
@@ -32,6 +33,17 @@ test('night comparison distinguishes an unreadable check from a refusal', async 
     assert.equal(report.rejectedByCheck, 0)
     assert.equal(report.unverified, Number(!enabled))
   }
+})
+
+test('three nights read each day once and keep what they apply', async () => {
+  const seen: string[] = []
+  const report = await nights(async prompt => {
+    seen.push(prompt.user)
+    return JSON.stringify({ changes: seen.length === 1 ? [topic('Tent and table')] : [] })
+  }, { windowSize: 60, check: false, instructions: 'standalone' })
+  assert.deepEqual(report.nights.map(n => [n.day, n.changes.length, n.calls.length, n.deferred.length]), [[1, 1, 1, 0], [2, 0, 1, 0], [3, 0, 1, 0]])
+  assert.equal(report.standing.length, days.flatMap(([, lines]) => lines).length + 1)
+  for (const [i, [, [first]]] of days.entries()) assert.equal(seen.findIndex(user => user.includes(JSON.stringify(first))), i)
 })
 
 test('a malformed proposal and an unreadable review each get just one correction', async () => {

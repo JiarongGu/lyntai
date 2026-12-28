@@ -36,13 +36,13 @@ An `operationKey` identifies a retry of the same graph operation. `receipt(taskK
 
 ## Read predecessors
 
-Use `graphMemory(name, store, { includePredecessors: true })` to get `item.earlier` on graph `recall` and `expand` pages and in their engine tools. Each immediate predecessor still in the same task has a `reference`, `headline` and, when recorded, the replacement time `at`, `reason` and `revision`. An item with content includes predecessor content too. An item without predecessors omits the field. The default leaves these details on the retired entries.
+Use `graphMemory(name, store, { includePredecessors: true })` to get `item.earlier` on graph `recall` and `expand` pages and in their engine tools. Each immediate predecessor still in the same task has a `reference`, `headline` and, when recorded, the replacement time `at`, `reason` and `revision`. An item with content includes predecessor content too. An item without predecessors omits the field. Expand an earlier `reference` to go back another step. A reader from `viewOf` doesn't add the field. The default leaves these details on the retired entries.
 
 This costs one reverse lookup per nonempty page. The extra history is outside the page budget and can reveal old wording. Enable it only for readers allowed to see history. It does not affect ranking or learning. Custom stores need `replacedBy`.
 
 ## Commit a batch
 
-Call `graphBatch(memory, taskKey, changes, { signal })` on a graph for one task. Supply only changes approved by the host. Each step sees the ones before it. A refusal, stale revision, bad reference, operation key conflict or cancellation before commit rejects the promise and rolls back the group, including receipts.
+Call `graphBatch(memory, taskKey, changes, { signal })` on a graph for one task. Supply only changes approved by the host. Each step sees the ones before it. A refusal, stale revision, bad reference, operation key conflict or cancellation before commit rejects the promise and rolls back the group, including receipts. A refused revision or standing is reported as `Batch change 1 refused`, counting from zero. Other errors describe the fault without its place in the list.
 
 ```js
 import assert from 'node:assert/strict'
@@ -68,4 +68,4 @@ Use `remember` with `write`, `supersede` as above, `end` with `entry` and `endin
 
 The returned array has one `BatchResult` per step, with its `reference` (the starting point for an edge), and `revision` and `receipt` when available at that step. Operation keys apply to individual steps. Replaying the entire list can fail on a step without a key. Put keys on the operation itself, including the outer `supersede` change.
 
-The batch holds the writer for the group and buffers work until commit. Keep lists short. It writes graph data and explicit associations only. It skips model enrichment, embeddings and automatic linking. Run `reindex` or `relink` separately if needed. In-memory, folder, SQLite and PostgreSQL graphs support batches. A custom store must implement `atomic`. A PostgreSQL serialization conflict can require a fresh read and retry.
+The batch holds the writer for the group and buffers work until commit. Keep lists short. It writes graph data and explicit associations only. It skips model enrichment, embeddings and automatic linking. Run `reindex` or `relink(taskKey)` separately if needed. With the default links `relink` works on the whole task and refuses a `scope`. In-memory, folder, SQLite and PostgreSQL graphs support batches. A custom store must implement `atomic`. A PostgreSQL serialization conflict can require a fresh read and retry.
