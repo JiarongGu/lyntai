@@ -1,3 +1,4 @@
+import { rescope } from '../../core/stores.ts'
 import { metadataFromJson, metadataToJson, scrub, scrubMetadata, scrubQuery } from '../../core/keys.ts'
 import type { Log } from '../../core/models.ts'
 import type { Metadata } from '../../core/records.ts'
@@ -19,7 +20,6 @@ const entryOf = (row: Row): CuratedEntry => present({
 })
 
 /** The task or scope after an update: `''` clears it. */
-const rescoped = (stated: string | undefined, held: string | undefined): string | undefined => (stated === undefined ? held : stated === '' ? undefined : stated)
 
 /** Pairs of metadata have rows of their own, by which they are searched. */
 async function writeMetadata(sql: Sql, id: number, metadata: Metadata | undefined): Promise<void> {
@@ -64,7 +64,7 @@ export function postgresCurated(db: Database, now: () => Date, log: Log): Postgr
       if (!row) return 'not-found'
       const held = entryOf(row)
       if (expectedRevision !== undefined && expectedRevision !== held.revision) return 'stale'
-      const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescoped(scrub(change.taskKey), held.taskKey), scope: rescoped(scrub(change.scope), held.scope) }
+      const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescope(scrub(change.taskKey), held.taskKey), scope: rescope(scrub(change.scope), held.scope) }
 
       // entries that said the same from the start can still be changed
       if (says.kind !== held.kind || says.content !== held.content || says.taskKey !== held.taskKey || says.scope !== held.scope) {

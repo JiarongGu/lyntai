@@ -1,5 +1,6 @@
 // Texts by task and scope in SQLite, found by their words. A recall that fails is told of and returns nothing.
 
+import { capEvictSql } from '../cap.ts'
 import { evicted } from '../../core/eviction.ts'
 import type { EvictionRules } from '../../core/eviction.ts'
 import { scrub, scrubQuery } from '../../core/keys.ts'
@@ -28,19 +29,6 @@ interface EntryRow {
 
 const columns = 'm.id, m.task_key AS taskKey, m.scope, m.content, m.created_at AS createdAt'
 const isLive = 'm.task_key = @taskKey AND (@scope IS NULL OR m.scope = @scope) AND (m.expires_at IS NULL OR m.expires_at > @now)'
-
-/**
- * Delete what a scope has over its cap in one statement, so that no other write comes in between: what has expired first, then the
- * oldest or the one not read for longest. The text just written never goes.
- */
-export function capSql(mode: EvictionRules['mode'], keepsWritten = true): string {
-  const used = mode === 'least-used' ? 'COALESCE(last_accessed_at, created_at)' : 'created_at'
-  const worst = (tier: number, which: string): string => `SELECT id, tier, used FROM (SELECT id, ${tier} AS tier, ${used} AS used FROM lyntai_memory_entry
-    WHERE task_key = @taskKey AND scope = @scope AND ${which}${keepsWritten ? ' AND id <> @writtenId' : ''} ORDER BY used, id LIMIT (SELECT n FROM excess))`
-  return `WITH excess AS (SELECT CASE WHEN COUNT(*) > @cap THEN COUNT(*) - @cap ELSE 0 END AS n FROM lyntai_memory_entry WHERE task_key = @taskKey AND scope = @scope)
-    DELETE FROM lyntai_memory_entry WHERE id IN (SELECT id FROM (${worst(0, 'expires_at IS NOT NULL AND expires_at <= @now')} UNION ALL ${worst(1, '(expires_at IS NULL OR expires_at > @now)')})
-      ORDER BY tier, used, id LIMIT (SELECT n FROM excess))`
-}
 
 export function sqliteWords({ all, get, run, whole }: Sql, { now, log, rules, recallLimit }: WordOptions): Omit<AtOnce<WordStore>, 'close'> {
   const found = (statement: string, values: Values): LogEntry[] => all<EntryRow>(statement, values).map((row) => ({ ...row, createdAt: timeOf(row.createdAt) }))
@@ -74,7 +62,7 @@ export function sqliteWords({ all, get, run, whole }: Sql, { now, log, rules, re
           LENGTH(content) AS length FROM lyntai_memory_entry WHERE task_key = @taskKey AND scope = @scope`, { taskKey, scope })
         const ids = evicted(rules, rows.map(({ id, createdAt, lastAccessedAt, expiresAt, length }) => ({ id, createdAt: timeOf(createdAt), lastAccessedAt: timeOf(lastAccessedAt), ...(expiresAt !== null && { expiresAt: timeOf(expiresAt) }), length })), at, writtenId)
         if (ids.length > 0) run('DELETE FROM lyntai_memory_entry WHERE id IN (SELECT value FROM json_each(@ids))', { ids: listed(ids) })
-      } else if (rules.maxEntriesPerScope < Infinity) run(capSql(rules.mode), { taskKey, scope, cap: Math.floor(rules.maxEntriesPerScope), now: at, writtenId })
+      } else if (rules.maxEntriesPerScope < Infinity) run(capEvictSql(rules.mode, true), { taskKey, scope, cap: Math.floor(rules.maxEntriesPerScope), now: at, writtenId })
     }),
 
     recall(task, inScope, asked, limit = recallLimit) {

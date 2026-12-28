@@ -1,6 +1,7 @@
 // Stores that keep everything in this process: for tests, and for what needn't outlive it. What texts and rules mean is decided here
 // for the stores in files too, which write a planned change down before they apply it.
 
+import { rescope } from '../core/stores.ts'
 import { ArgumentError } from '../core/errors.ts'
 import { evicted, evictionOf } from '../core/eviction.ts'
 import type { EvictionRow, EvictionRules } from '../core/eviction.ts'
@@ -171,7 +172,7 @@ export class CuratedCatalog {
     const held = this.#entries.get(id)
     if (!held) return { outcome: 'not-found' }
     if (expectedRevision !== undefined && expectedRevision !== held.revision) return { outcome: 'stale' }
-    const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescoped(scrub(change.taskKey), held.taskKey), scope: rescoped(scrub(change.scope), held.scope) }
+    const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescope(scrub(change.taskKey), held.taskKey), scope: rescope(scrub(change.scope), held.scope) }
     // entries that said the same from the start can still be changed
     const moves = says.kind !== held.kind || says.content !== held.content || says.taskKey !== held.taskKey || says.scope !== held.scope
     if (moves && this.#sameAs(says, id)) return { outcome: 'refused' }
@@ -213,7 +214,6 @@ export class CuratedCatalog {
 }
 
 /** The task or scope after an update: `''` clears it. */
-const rescoped = (stated: string | undefined, held: string | undefined): string | undefined => (stated === undefined ? held : stated === '' ? undefined : stated)
 
 const byKind = (a: CuratedEntry, b: CuratedEntry): number => compareUtf8(a.kind, b.kind) || a.createdAt.getTime() - b.createdAt.getTime() || a.id - b.id
 

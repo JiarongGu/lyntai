@@ -126,3 +126,7 @@ export interface Eviction {
   /** Unset by default. */
   maxCharsPerScope?: number
 }
+
+/** A missing change keeps the current task or scope. An empty string clears it. */
+export const rescope = (change?: string | null, current?: string | null): string | undefined =>
+  change == null ? current ?? undefined : change || undefined

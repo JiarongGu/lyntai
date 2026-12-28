@@ -2,6 +2,7 @@
 
 import { ArgumentError } from './errors.ts'
 import { onlyKnown, ranges, requireNumber } from './options.ts'
+import type { Awaitable, Cancel } from './models.ts'
 import type { Eviction } from './stores.ts'
 
 /** An `Eviction` with its defaults filled in. A bound that isn't there is `Infinity`. */
@@ -57,4 +58,16 @@ export function survivors({ maxEntriesPerScope, maxCharsPerScope, mode, hasSizeB
 export function evicted(rules: EvictionRules, rows: readonly EvictionRow[], now: Date, writtenId?: number): number[] {
   const kept = survivors(rules, rows, now, writtenId)
   return rows.filter((row) => !kept.has(row.id)).map((row) => row.id)
+}
+
+/** Fetch one scope only when it has a size bound. Delete only if at least one row fell outside it. */
+export async function applyEviction(
+  rules: EvictionRules, now: Date,
+  fetchScoped: (cancel?: Cancel) => Awaitable<readonly EvictionRow[]>,
+  deleteByIds: (ids: number[], cancel?: Cancel) => Awaitable<void>,
+  writtenId?: number, cancel?: Cancel,
+): Promise<void> {
+  if (!rules.hasSizeBound) return
+  const ids = evicted(rules, await fetchScoped(cancel), now, writtenId)
+  if (ids.length > 0) await deleteByIds(ids, cancel)
 }

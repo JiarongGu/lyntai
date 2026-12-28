@@ -17,7 +17,7 @@ import { cosine } from '../../src/core/vectors.ts'
 import { sqliteStores } from '../../src/stores/sqlite/index.ts'
 import type { SqliteOptions, SqliteStores } from '../../src/stores/sqlite/index.ts'
 import { sqlOf, timeText } from '../../src/stores/sqlite/sql.ts'
-import { capSql } from '../../src/stores/sqlite/words.ts'
+import { capEvictSql } from '../../src/stores/cap.ts'
 import { curatedStoreContract } from './curated-contract.ts'
 import { graphStoreContract } from './graph-contract.ts'
 import { vectorStoreContract } from './vector-contract.ts'
@@ -385,7 +385,7 @@ test('the statement for the cap keeps exactly what the shared rule keeps', () =>
     const ids = insert(task, 's', seeds)
     insert(task, 'other', seeds)
     insert(`${task}x`, 's', seeds)
-    run(capSql(mode, false), { taskKey: task, scope: 's', cap, now })
+    run(capEvictSql(mode), { taskKey: task, scope: 's', cap, now })
     const expected = survivors(evictionOf({ maxEntriesPerScope: cap, mode }), ids.map((id, i) => ({ id, createdAt: seeds[i]!.createdAt, lastAccessedAt: seeds[i]!.lastAccessedAt ?? seeds[i]!.createdAt, expiresAt: seeds[i]!.expiresAt, length: 1 })), now)
     assert.deepEqual(idsOf(task, 's'), [...expected].sort((a, b) => a - b), `round ${round}: ${mode}, cap ${cap}, ${seeds.length} rows`)
     assert.deepEqual([idsOf(task, 'other').length, idsOf(`${task}x`, 's').length], [seeds.length, seeds.length])
@@ -402,7 +402,7 @@ for (const mode of ['oldest', 'least-used'] as const) {
       run("INSERT INTO lyntai_memory_entry (task_key, scope, content, created_at, last_accessed_at, expires_at) VALUES ('under', 's', @content, @createdAt, @lastAccessedAt, @expiresAt)", { content: `fact ${i}`, createdAt, lastAccessedAt, expiresAt })
     }
     for (const cap of [4, 3, 2 ** 31 - 1]) {
-      run(capSql(mode, false), { taskKey: 'under', scope: 's', cap, now })
+      run(capEvictSql(mode), { taskKey: 'under', scope: 's', cap, now })
       assert.equal(all('SELECT id FROM lyntai_memory_entry').length, 3, String(cap))
     }
   })
@@ -413,7 +413,7 @@ test('a scope far over its cap is cut to it by one statement', () => {
   const { run, all } = sqlOf(db)
   const now = new Date(Date.UTC(2026, 6, 17, 12))
   for (let i = 0; i < 20; i++) run("INSERT INTO lyntai_memory_entry (task_key, scope, content, created_at) VALUES ('over', 's', @content, @at)", { content: `fact ${i}`, at: new Date(now.getTime() - i * 60_000) })
-  run(capSql('oldest', false), { taskKey: 'over', scope: 's', cap: 5, now })
+  run(capEvictSql('oldest'), { taskKey: 'over', scope: 's', cap: 5, now })
   assert.deepEqual(all<{ id: number }>('SELECT id FROM lyntai_memory_entry ORDER BY id').map((row) => row.id), [1, 2, 3, 4, 5])
 })
 

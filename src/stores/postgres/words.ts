@@ -1,5 +1,5 @@
 import { evicted, evictionOf } from '../../core/eviction.ts'
-import type { EvictionRules } from '../../core/eviction.ts'
+import { capEvictSql } from '../cap.ts'
 import { scrub, scrubQuery } from '../../core/keys.ts'
 import type { Log } from '../../core/models.ts'
 import type { Eviction, LogEntry, WordStore } from '../../core/stores.ts'
@@ -18,35 +18,12 @@ const entryOf = (row: Row): LogEntry => ({ id: Number(row.id), taskKey: row.task
 /** What a recall without a limit returns at most. */
 const recallLimit = 20
 
-/**
- * Deletes what is beyond the cap in one statement: what expired first, then the oldest or the one not used for longest. That is the
- * start of the reverse order, so a scope within its cap reads nothing here. The text that was just written never goes.
- */
-function deleteBeyondCap(mode: EvictionRules['mode']): string {
-  const used = mode === 'least-used' ? 'COALESCE(last_accessed_at, created_at)' : 'created_at'
-  const inScope = 'task_key = @taskKey AND scope = @scope'
-  return `WITH excess AS (
-      SELECT CASE WHEN COUNT(*) > @cap THEN COUNT(*) - @cap ELSE 0 END AS n FROM lyntai_memory_entry WHERE ${inScope})
-    DELETE FROM lyntai_memory_entry WHERE id IN (
-      SELECT id FROM (
-        SELECT id, tier, rec FROM (
-          SELECT id, 0 AS tier, ${used} AS rec FROM lyntai_memory_entry
-          WHERE ${inScope} AND expires_at IS NOT NULL AND expires_at <= @now AND id <> @writtenId
-          ORDER BY rec, id LIMIT (SELECT n FROM excess)) AS expired
-        UNION ALL
-        SELECT id, tier, rec FROM (
-          SELECT id, 1 AS tier, ${used} AS rec FROM lyntai_memory_entry
-          WHERE ${inScope} AND (expires_at IS NULL OR expires_at > @now) AND id <> @writtenId
-          ORDER BY rec, id LIMIT (SELECT n FROM excess)) AS live) AS worst
-      ORDER BY tier, rec, id LIMIT (SELECT n FROM excess))`
-}
-
 export function postgresWords(db: Database, eviction: Eviction | undefined, now: () => Date, log: Log): PostgresWords {
   const rules = evictionOf(eviction)
 
   async function evict(taskKey: string, scope: string, writtenId: number, at: Date): Promise<void> {
     if (rules.maxCharsPerScope === Infinity) {
-      if (rules.hasSizeBound) await db.run(deleteBeyondCap(rules.mode), { taskKey, scope, cap: rules.maxEntriesPerScope, now: at, writtenId })
+      if (rules.hasSizeBound) await db.run(capEvictSql(rules.mode, true), { taskKey, scope, cap: rules.maxEntriesPerScope, now: at, writtenId })
       return
     }
     const rows = (await db.all(`SELECT id, ${milliseconds('created_at')} AS created_at, ${milliseconds('COALESCE(last_accessed_at, created_at)')} AS last_accessed_at, ${milliseconds('expires_at')} AS expires_at, LENGTH(content) AS length

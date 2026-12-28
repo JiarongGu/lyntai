@@ -1,5 +1,6 @@
 // Rules and facts that somebody wrote down, in SQLite. The metadata is one JSON text, and beside it a row for each pair to filter by.
 
+import { rescope } from '../../core/stores.ts'
 import { metadataFromJson, metadataToJson, scrub, scrubMetadata, scrubQuery } from '../../core/keys.ts'
 import type { Log } from '../../core/models.ts'
 import type { Metadata } from '../../core/records.ts'
@@ -30,7 +31,6 @@ function entryOf({ createdAt, updatedAt, enabled, taskKey, scope, metadata, ...r
 }
 
 /** The task or scope after an update: `''` clears it. */
-const rescoped = (stated: string | undefined, held: string | null): string | null => (stated === undefined ? held : stated === '' ? null : stated)
 
 /** Whether another entry says the same. `IS` finds one without a task too, where `=` wouldn't. */
 const isSame = 'kind = @kind AND content = @content AND task IS @taskKey AND scope IS @scope'
@@ -85,7 +85,7 @@ export function sqliteCurated({ all, get, run, whole }: Sql, { now, log }: { now
       const held = byId(id)
       if (!held) return 'not-found'
       if (expectedRevision !== undefined && expectedRevision !== held.revision) return 'stale'
-      const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescoped(scrub(change.taskKey), held.taskKey), scope: rescoped(scrub(change.scope), held.scope) }
+      const says = { kind: scrub(change.kind) ?? held.kind, content: scrub(change.content) ?? held.content, taskKey: rescope(scrub(change.taskKey), held.taskKey) ?? null, scope: rescope(scrub(change.scope), held.scope) ?? null }
       // only where it would say something else now: two that said the same from the start can still be changed
       const moves = says.kind !== held.kind || says.content !== held.content || says.taskKey !== held.taskKey || says.scope !== held.scope
       if (moves && get(`SELECT id FROM lyntai_curated_memory WHERE id <> @id AND ${isSame} LIMIT 1`, { id, ...says })) return 'refused'
