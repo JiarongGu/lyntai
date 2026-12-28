@@ -5,7 +5,7 @@ import { ArgumentError, KeyConflictError, UnsupportedError } from '../errors.ts'
 import { bagText, fingerprint, occurrenceProblem } from '../keys.ts'
 import type { Cancel } from '../models.ts'
 import { noAnnotation, type Annotation, type LinkingReader, type VectorMatch } from '../policies/contracts.ts'
-import { packProvenance } from '../provenance.ts'
+import { packProvenance, type Provenance } from '../provenance.ts'
 import { admits, hasEndedBy, limits, ranOf, type Grade, type MemoryRef, type MemoryWrite, type MemoryWriteResult, type OperationKind, type Receipt, type Signals, type Supersession, type SupersessionResult } from '../records.ts'
 import { validityOf, type GraphEdgeWrite, type GraphNode, type GraphNodeWrite, type GraphPredecessorResult, type GraphReceipt, type GraphStore, type OperationKey } from '../store.ts'
 import { deriveHeadline } from '../text/headline.ts'
@@ -216,12 +216,12 @@ async function annotated(core: GraphCore, write: MemoryWrite, cancel?: Cancel): 
 }
 
 /** What is out of the ordinary in a write, by what is nearest to it, and which policies said so. */
-export function signalsOf(core: GraphCore, write: MemoryWrite, near: readonly VectorMatch[] = []): { signals: Signals; provenance: number } {
+export function signalsOf(core: GraphCore, write: MemoryWrite, near: readonly VectorMatch[] = []): { signals: Signals; provenance: Provenance } {
   const context = {
     engine: core.name, novelty: near.length > 0 ? Math.min(Math.max(1 - near[0]!.score, 0), 1) : 0, comparableCount: near.length,
     similarCount: near.filter((match) => match.score >= core.options.similarCountFloor).length,
   }
-  const results: Signals[] = [], contributions: number[] = []
+  const results: Signals[] = [], contributions: Provenance[] = []
   for (const policy of core.salience) {
     let signals: Signals = {}
     try { signals = policy.signals(write, context) } catch (error) { core.goOn('a salience policy failed; storing without signals from it', error) }

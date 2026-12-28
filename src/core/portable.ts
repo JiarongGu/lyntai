@@ -1,6 +1,7 @@
 // A memory as text, one JSON object per line. Lyntai for .NET reads and writes the same lines, so they are written here as its
 // JSON writer does, byte for byte.
 
+import { reviveBits, type Provenance } from './provenance.ts'
 import { InvalidDataError } from './errors.ts'
 import { compareOrdinal, jsonNumber, jsonString, occurrenceProblem } from './keys.ts'
 import type { Cancel } from './models.ts'
@@ -14,8 +15,8 @@ export const portableRecord = { curated: 'curated', graph: 'graph', link: 'link'
 // ——— writing ———
 
 /** A number that is counted rather than measured. It is never written with an exponent. */
-export interface Whole { whole: number }
-export const whole = (value: number): Whole => ({ whole: value })
+export interface Whole { whole: Provenance }
+export const whole = (value: Provenance): Whole => ({ whole: value })
 export type PortableValue = string | number | boolean | Date | Whole | readonly string[] | PortableFields | null | undefined
 /** In the order they are written. Fields that are undefined are left out. */
 export type PortableFields = ReadonlyMap<string, PortableValue>
@@ -73,7 +74,7 @@ export async function readPortable(source: string | Iterable<string> | AsyncIter
     number++
     if (!text.trim()) continue
     let body: unknown
-    try { body = JSON.parse(text) } catch (error) { throw refuseLine(number, 'is not JSON', error) }
+    try { body = JSON.parse(text, reviveBits) } catch (error) { throw refuseLine(number, 'is not JSON', error) }
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw refuseLine(number, 'is not a JSON object')
     const fields = body as Record<string, unknown>, version = field(fields, 'v'), record = stringIn(fields, 'record'), isGraph = record === portableRecord.graph
     if (!Number.isInteger(version)) throw refuseLine(number, 'carries no format version ("v")')
@@ -230,7 +231,10 @@ export function readGraphLines(lines: readonly PortableLine[], engine: string, s
     const recallCount = Math.min(wholeIn(line, 'recallCount', true), mostRecalls), createdAt = timeIn(line.body.createdAt)
     const inScope = scope ?? required(line, 'scope', true), headline = required(line, 'headline', true), content = required(line, 'content')
     if (!createdAt) throw refuse('carries no "createdAt" time')
-    const wholeOr0 = (name: string) => (Object.hasOwn(line.body, name) ? wholeIn(line, name) : 0)
+    const wholeOr0 = (name: string) => {
+      const bits = field(line.body, name)
+      return typeof bits === 'bigint' ? bits : bits === undefined ? 0 : wholeIn(line, name)
+    }
     const state = { stability: numberIn(line, 'stability', true), difficulty: numberIn(line, 'difficulty'), signals: signalsIn(line), provenanceRetrievability: wholeOr0('provenanceRetrievability'), provenanceSalience: wholeOr0('provenanceSalience') }
     const metadata = mapIn(line, 'metadata'), subjects = subjectsIn(line), ages = agesIn(line)
     const stated = {

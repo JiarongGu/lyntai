@@ -40,7 +40,7 @@ export interface PostgresClient {
 export type Promised<S> = { [K in keyof S]-?: NonNullable<S[K]> extends (...args: infer A) => infer R ? (...args: A) => Promise<Awaited<R>> : never }
 
 export type Row = Record<string, unknown>
-export type Values = Record<string, string | number | boolean | Date | readonly number[] | readonly string[] | null | undefined>
+export type Values = Record<string, string | number | bigint | boolean | Date | readonly number[] | readonly string[] | null | undefined>
 
 /** Runs statements with named parameters such as `@engine`. */
 export interface Sql {
@@ -85,6 +85,7 @@ function bind(sql: string, values: Values): [string, PostgresValue[]] {
 
 function valueOf(value: Values[string]): PostgresValue {
   if (value === undefined || value === null) return null
+  if (typeof value === 'bigint') return value.toString()
   if (value instanceof Date) return timeText(value)
   if (typeof value === 'object') return `{${value.map((each) => (typeof each === 'number' ? String(each) : `"${each.replace(/["\\]/g, '\\$&')}"`)).join(',')}}`
   return value

@@ -1,6 +1,7 @@
 // What a graph engine asks of whoever keeps its data. Only the first part is required: an engine finds out by looking whether
 // a store has the rest, and refuses what would be lost without it.
 
+import type { Provenance } from './provenance.ts'
 import { ArgumentError } from './errors.ts'
 import type { Awaitable, Cancel } from './models.ts'
 import type { Grade, Metadata, OperationKind, OperationOutcome, Signals, Validity } from './records.ts'
@@ -44,8 +45,8 @@ export interface GraphNode {
   strengthAges: AgeSample
   signals: Signals
   /** Which policies computed its stability and its signals. See `packProvenance`. */
-  provenanceRetrievability: number
-  provenanceSalience: number
+  provenanceRetrievability: Provenance
+  provenanceSalience: Provenance
   validFrom?: Date
   validTo?: Date
   supersededBy?: number
@@ -97,8 +98,8 @@ export interface GraphNodeWrite {
   advance: number
   metadata?: Metadata
   signals?: Signals
-  provenanceRetrievability?: number
-  provenanceSalience?: number
+  provenanceRetrievability?: Provenance
+  provenanceSalience?: Provenance
   /** Whether a stored entry takes the grade. Defaults to true. */
   gradeStated?: boolean
   /** Whether a stored entry takes the headline. Defaults to true. */
@@ -116,7 +117,7 @@ export interface GraphNodeWrite {
 export interface GraphTouch {
   id: number
   stability: number
-  provenanceRetrievability?: number
+  provenanceRetrievability?: Provenance
   /** Defaults to 5. */
   difficulty?: number
 }
@@ -144,7 +145,7 @@ export interface ReviewWrite {
   reviewGrade?: number
   postStability: number
   postDifficulty: number
-  provenanceRetrievability?: number
+  provenanceRetrievability?: Provenance
   /** What a judge said of it. Absent if none answered. */
   verified?: boolean
 }
@@ -153,7 +154,7 @@ export interface Review extends ReviewWrite {
   id: number
   engine: string
   createdAt: Date
-  provenanceRetrievability: number
+  provenanceRetrievability: Provenance
 }
 
 export interface GraphWriteBack {
@@ -288,8 +289,8 @@ export interface GraphNodeImport {
   stability: number
   difficulty: number
   signals: Signals
-  provenanceRetrievability: number
-  provenanceSalience: number
+  provenanceRetrievability: Provenance
+  provenanceSalience: Provenance
   metadata?: Metadata
   subjects: readonly string[]
   age: number
@@ -322,7 +323,7 @@ export interface Restated {
   metadata?: Metadata | null
   occurrence?: string
   signals?: Signals
-  provenanceSalience?: number
+  provenanceSalience?: Provenance
   /** Why it ended, for one that has ended. `null` leaves it ended without a reason. */
   endedReason?: string | null
 }

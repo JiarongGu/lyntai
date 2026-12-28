@@ -762,3 +762,14 @@ graphTest('an engine that is asked for only after its folder was read keeps what
 
   assert.ok(readFileSync(journal, 'utf8').startsWith('a person\'s note\n'))
 })
+
+test('a journal keeps all 63 policy bits across a restart', t => {
+  const folder = new Graphs(t), store = folder.open()
+  const bits = (1n << 62n) + 1n
+  const id = store.upsert(write('a high bit', { provenanceSalience: bits, provenanceRetrievability: bits + 2n }))
+  store.recordReviews('e', [{ ...review(id), provenanceRetrievability: bits + 4n }], 20)
+  const reopened = folder.again()
+  assert.equal(get(reopened, id).provenanceSalience, bits)
+  assert.equal(get(reopened, id).provenanceRetrievability, bits + 2n)
+  assert.equal(reopened.reviews('e')[0]!.provenanceRetrievability, bits + 4n)
+})

@@ -141,7 +141,7 @@ export function salienceContract(name: string, make: () => Salience, ceiling = 4
     })
     test('its provenance is exactly one bit', () => {
       const { provenance } = salience
-      assert.ok(Number.isSafeInteger(provenance) && provenance > 0 && 2 ** Math.round(Math.log2(provenance)) === provenance, `it declares ${provenance}`)
+      assert.ok(provenance > 0 && provenance < (1n << 63n) && /^10*$/.test(provenance.toString(2)), `it declares ${provenance}`)
     })
     test('it is a pure function of the write and the context', () => {
       for (const { context, signals } of all) assert.ok(isSameSignals(salience.signals(write, context), signals))

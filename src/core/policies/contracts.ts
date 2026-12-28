@@ -1,5 +1,6 @@
 // The parts of a graph engine that can be exchanged. Each is a plain object or a function, so a part of your own needs no class.
 
+import type { Provenance } from '../provenance.ts'
 import type { Cancel } from '../models.ts'
 import type { Grade, Learning, MemoryQuery, MemoryWrite, SeedRank, Signals } from '../records.ts'
 import type { AgeSample, GraphNeighbour, GraphNode, GraphStore, NeighbourRequest, PrecedingRequest } from '../store.ts'
@@ -23,8 +24,8 @@ export interface DecayState {
 export interface Forgetting {
   /** Stability of a new entry. */
   readonly initialStability: number
-  /** One bit that tells which curve computed a stability. Bits 0 to 31 are the package's, 32 to 52 yours. */
-  readonly provenance: number
+  /** One bit that tells which curve computed a stability. Bits 0 to 31 are the package's, 32 to 62 yours. */
+  readonly provenance: Provenance
   /** Current retention, from 0 to 1. */
   retrievability(state: DecayState): number
   /** The state after a use. */
@@ -80,7 +81,7 @@ export interface SalienceContext {
 }
 export interface Salience {
   /** One bit, as for `Forgetting`. */
-  readonly provenance: number
+  readonly provenance: Provenance
   /** Numbers to keep with the entry. `{}` for nothing. */
   signals(write: MemoryWrite, context: SalienceContext): Signals
 }

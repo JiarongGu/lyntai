@@ -1,5 +1,6 @@
 // The graph in SQLite, on the tables of the .NET library and with the same statements, so that both find the same in the same order.
 
+import { readBits } from '../../core/provenance.ts'
 import { anchorPosition, anchorTime, anchorWhole } from '../../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError, KeyConflictError } from '../../core/errors.ts'
 import { finiteDifficulty, finiteStability, finiteWeight, minimumStability, touchedStability, unsetStability } from '../../core/finite.ts'
@@ -48,8 +49,8 @@ interface NodeRow {
   ordinalAge: number
   volumeAge: number
   encodingAt: string
-  provenanceRetrievability: number
-  provenanceSalience: number
+  provenanceRetrievability: string
+  provenanceSalience: string
   validFrom: string | null
   validTo: string | null
   supersededBy: number | null
@@ -80,7 +81,7 @@ const links = 'FROM lyntai_memory_edge e WHERE e.from_id = n.id AND e.connects =
 const nodeColumns = `n.id, n.engine, n.task_key AS taskKey, n.scope, n.headline, n.content, n.grade, n.created_at AS createdAt, n.recall_count AS recallCount,
   CAST(n.stability AS REAL) AS stability, n.metadata, n.signals, CAST(n.difficulty AS REAL) AS difficulty,
   CAST(@position - n.last_recalled_position AS REAL) AS age, CAST(@ordinal - n.encoding_ordinal AS REAL) AS ordinalAge, CAST(@chars - n.encoding_chars AS REAL) AS volumeAge, n.encoding_at AS encodingAt,
-  n.provenance_retrievability AS provenanceRetrievability, n.provenance_salience AS provenanceSalience, n.valid_from AS validFrom, n.valid_to AS validTo, n.superseded_by AS supersededBy, n.superseded_at AS supersededAt,
+  CAST(n.provenance_retrievability AS TEXT) AS provenanceRetrievability, CAST(n.provenance_salience AS TEXT) AS provenanceSalience, n.valid_from AS validFrom, n.valid_to AS validTo, n.superseded_by AS supersededBy, n.superseded_at AS supersededAt,
   n.ended_reason AS endedReason, n.revision, n.recheck, n.confirmed_at AS confirmedAt, n.occurrence,
   (SELECT COUNT(*) ${links}) AS degree,
   (SELECT CAST(COALESCE(SUM(e.weight), 0) AS REAL) ${links}) AS strength,
@@ -96,7 +97,7 @@ function nodeOf(row: NodeRow, { encodedAt }: Totals): GraphNode {
     id: row.id, engine: row.engine, taskKey: row.taskKey, scope: row.scope, headline: row.headline, content: row.content, grade: row.grade === grades.authoritative ? 'authoritative' : 'associative',
     createdAt: timeOf(row.createdAt), recallCount: row.recallCount, stability: row.stability, difficulty: row.difficulty, age: row.age, ages: { ordinal: row.ordinalAge, volume: row.volumeAge, elapsedDays: daysBetween(encodedAt, row.encodingAt) },
     relevance: 0, degree: row.degree, strength: row.strength, strengthAge: row.strengthAge, strengthAges: { ordinal: row.strengthOrdinalAge, volume: row.strengthVolumeAge, elapsedDays: daysBetween(encodedAt, row.strengthenedAt) },
-    signals: signalsFromJson(row.signals), provenanceRetrievability: row.provenanceRetrievability, provenanceSalience: row.provenanceSalience, revision: row.revision,
+    signals: signalsFromJson(row.signals), provenanceRetrievability: readBits(row.provenanceRetrievability), provenanceSalience: readBits(row.provenanceSalience), revision: row.revision,
   }
   const metadata = metadataFromJson(row.metadata)
   if (metadata) node.metadata = metadata
@@ -537,8 +538,8 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
         AND a.engine = @engine AND a.task_key = @taskKey AND b.engine = @engine AND b.task_key = @taskKey ORDER BY 1, 2, 3`, { engine, taskKey, ids: listed(ids), kinds: listed(among) }).map((row) => ({ ...row }))),
     reviews: (engine) => all<ReviewRow>(`SELECT id, engine, node_id AS nodeId, batch_id AS batchId, created_at AS createdAt, CAST(pre_age AS REAL) AS preAge, CAST(pre_stability AS REAL) AS preStability, CAST(pre_difficulty AS REAL) AS preDifficulty,
         CAST(pre_strength AS REAL) AS preStrength, CAST(pre_strength_age AS REAL) AS preStrengthAge, CAST(grade AS REAL) AS reviewGrade, CAST(post_stability AS REAL) AS postStability, CAST(post_difficulty AS REAL) AS postDifficulty,
-        provenance_retrievability AS provenanceRetrievability, verified FROM lyntai_memory_review WHERE engine = @engine ORDER BY id`, { engine })
-      .map(({ createdAt, reviewGrade, verified, ...row }) => ({ ...row, createdAt: timeOf(createdAt), ...(reviewGrade !== null && { reviewGrade }), ...(verified !== null && { verified: verified !== 0 }) })),
+        CAST(provenance_retrievability AS TEXT) AS provenanceRetrievability, verified FROM lyntai_memory_review WHERE engine = @engine ORDER BY id`, { engine })
+      .map(({ createdAt, reviewGrade, verified, ...row }) => ({ ...row, provenanceRetrievability: readBits(row.provenanceRetrievability), createdAt: timeOf(createdAt), ...(reviewGrade !== null && { reviewGrade }), ...(verified !== null && { verified: verified !== 0 }) })),
     nodesBySubject: (engine, taskKey, scope, subject, limit) => (!isUsableSubject(subject) || !(limit > 0) ? [] : all<{ id: number }>(`SELECT s.node_id AS id FROM lyntai_memory_subject s JOIN lyntai_memory_node n ON n.id = s.node_id
       WHERE s.engine = @engine AND s.subject = @subject AND s.task_key = @taskKey AND (@scope IS NULL OR s.scope = @scope) ORDER BY s.node_id DESC LIMIT @limit`, { engine, taskKey, scope, subject: normalizeSubject(subject), limit: atMost(limit) }).map((row) => row.id)),
     // the most used first: a name that several entries share already is the one worth using again
@@ -717,7 +718,7 @@ interface ReviewRow {
   reviewGrade: number | null
   postStability: number
   postDifficulty: number
-  provenanceRetrievability: number
+  provenanceRetrievability: string
   verified: number | null
 }
 

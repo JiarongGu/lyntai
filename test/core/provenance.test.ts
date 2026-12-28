@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ArgumentError } from '../../src/core/errors.ts'
 import { dsr, structuralSalience } from '../../src/core/policies/index.ts'
-import { checkProvenance, fitsProvenance, packProvenance } from '../../src/core/provenance.ts'
+import { checkProvenance, fitsProvenance, packProvenance, unpackProvenance } from '../../src/core/provenance.ts'
 
 /** The bit of a curve that is gone, which entries can still carry. */
 const retired = 1
@@ -29,12 +29,15 @@ test('packing combines the bits of all', () => {
 })
 
 test('packing never makes a negative number, or one that is not exact', () => {
-  assert.equal(packProvenance([-(2 ** 63), -1, 2 ** 62, 2 ** 63]), Number.MAX_SAFE_INTEGER)
-  assert.equal(packProvenance([2 ** 53, 2 ** 63]), 0)
+  assert.equal(packProvenance([-(2 ** 63), -1, 2 ** 62, 2 ** 63]), (1n << 63n) - 1n)
+  assert.equal(packProvenance([2 ** 53, 2 ** 63]), 1n << 53n)
+  assert.equal(unpackProvenance(-1n), (1n << 63n) - 1n)
+  assert.equal(packProvenance([1, 1n << 62n]), (1n << 62n) + 1n)
+  assert.ok(fitsProvenance((1n << 62n) + 1n, 1n << 62n))
   assert.equal(fitsProvenance(-1, Number.MAX_SAFE_INTEGER), true)
 })
 
-const isSingleBit = (value: number): boolean => Number.isInteger(value) && value > 0 && value.toString(2).replaceAll('0', '') === '1'
+const isSingleBit = (value: number | bigint): boolean => (typeof value === 'bigint' || Number.isInteger(value)) && value > 0 && value.toString(2).replaceAll('0', '') === '1'
 
 test('the curve of this package declares exactly one bit', () => assert.ok(isSingleBit(dsr().provenance)))
 
@@ -63,10 +66,9 @@ test('several bits in one are refused', () => {
   for (const bad of [-1, 0.5, 2 ** 40 + 1]) refused([bad], () => 'somePolicy', /single bit/)
 })
 
-test('a bit past 52 is refused', () => {
+test('a bit past 62 is refused', () => {
   refused([2 ** 63], () => 'somePolicy', /somePolicy/, /63/)
-  refused([2 ** 53], () => 'somePolicy', /53/)
-  checkProvenance([2 ** 52], () => 'somePolicy')
+  checkProvenance([2 ** 52, 2 ** 53, 1n << 62n], () => 'somePolicy')
 })
 
 test('a policy of an application that takes a bit in use is refused', () => refused([retired, retired], (i) => (i === 0 ? 'halfLife' : 'someConsumerPolicy'), /halfLife/, /someConsumerPolicy/))

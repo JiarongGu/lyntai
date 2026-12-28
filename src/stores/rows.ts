@@ -1,4 +1,5 @@
 // Map the shared SQL aliases to lower camel case and materialize timestamps as Dates in the driver.
+import type { Provenance } from '../core/provenance.ts'
 import { metadataFromJson } from '../core/keys.ts'
 import { signalsFromJson } from '../core/signals.ts'
 import type { GraphLink, GraphNode, Review } from '../core/store.ts'
@@ -27,8 +28,8 @@ export interface MemoryNodeRow {
   ordinalAge: number
   volumeAge: number
   encodingAt: Date
-  provenanceRetrievability: number
-  provenanceSalience: number
+  provenanceRetrievability: Provenance
+  provenanceSalience: Provenance
   validFrom?: Date | null
   validTo?: Date | null
   supersededBy?: number | null
@@ -84,7 +85,7 @@ export interface MemoryReviewRow {
   reviewGrade?: number | null
   postStability: number
   postDifficulty: number
-  provenanceRetrievability: number
+  provenanceRetrievability: Provenance
 }
 
 export interface EndStateRow {

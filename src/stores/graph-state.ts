@@ -1,6 +1,7 @@
 // The graph that both stores of this process hold, so that they can't differ. A change is planned first, which alters nothing, and
 // then applied: the store in memory applies it at once, and the one in files writes it down in between.
 
+import type { Provenance } from '../core/provenance.ts'
 import { anchorPosition, anchorTime, anchorWhole } from '../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError, KeyConflictError } from '../core/errors.ts'
 import { finiteDifficulty, finiteStability, finiteWeight, minimumStability, touchedStability, unsetStability } from '../core/finite.ts'
@@ -60,8 +61,8 @@ export interface EntryState extends Totals {
   stability: number
   difficulty: number
   signals: Signals
-  provenanceRetrievability: number
-  provenanceSalience: number
+  provenanceRetrievability: Provenance
+  provenanceSalience: Provenance
 }
 
 export interface Row {

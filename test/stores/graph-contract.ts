@@ -427,6 +427,18 @@ fact('provenance round trips', async ({ store, key }) => {
   assert.equal(node.provenanceSalience, 0x1)
 })
 
+fact('a policy in bit 62 can share an integer with a low bit through writes and reviews', async ({ store, key }) => {
+  const high = 1n << 62n
+  const id = await store.upsert(write(key, key, 'a high bit', { provenanceRetrievability: high, provenanceSalience: high + 1n, signals: { salience: 1 } }))
+  const node = await held(store, key, id)
+  assert.equal(node.provenanceSalience, high + 1n)
+  assert.equal(node.provenanceRetrievability, high)
+  await store.touch(key, [{ id, stability: 5, provenanceRetrievability: high + 3n }])
+  assert.equal((await held(store, key, id)).provenanceRetrievability, high + 3n)
+  await store.recordReviews(key, [review(id, { provenanceRetrievability: high + 7n })], 10)
+  assert.equal(only(await store.reviews(key)).provenanceRetrievability, high + 7n)
+})
+
 fact('an entry with no provenance reads back as none', async ({ store, key }) => {
   await store.upsert(write('e', key, 'no provenance here'))
   const node = only(await store.seed('e', key, 's', undefined, 10))

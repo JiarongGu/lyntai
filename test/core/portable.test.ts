@@ -30,6 +30,15 @@ const nodesIn = async (text: string): Promise<CarriedNode[]> => readGraphLines(a
 
 // ——— lines ———
 
+test('policy bits up to 62 travel as integer tokens and round trip without rounding', async () => {
+  const bits = (1n << 62n) + 1n
+  const text = textOf([nodeOf(1, { provenanceRetrievability: bits, provenanceSalience: bits + 2n })])
+  assert.match(text, /"provenanceRetrievability":4611686018427387905/)
+  const { node } = (await nodesIn(text))[0]!
+  assert.equal(node.provenanceRetrievability, bits)
+  assert.equal(node.provenanceSalience, bits + 2n)
+})
+
 test('half a surrogate pair is written as the replacement character in every text', async () => {
   const text = textOf([nodeOf(1, { content: 'a\ud800', scope: 's\udc00', headline: 'h\ud800x', metadata: { 'k\ud800': 'v\udfff' } })], [], new Map([[1, ['sub\ud800']]]))
   const [{ node }, ...others] = await nodesIn(text) as [CarriedNode, ...CarriedNode[]]

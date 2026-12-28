@@ -43,7 +43,11 @@ const kinds: OperationKind[] = ['remember', 'relate', 'confirm', 'end', 'superse
 const outcomes: OperationOutcome[] = ['created', 'refreshed', 'applied']
 
 // .NET doesn't read a line with half of a surrogate pair
-const encode = (fields: Record<string, unknown>): string => JSON.stringify(fields, (_, value: unknown) => (typeof value === 'string' ? value.toWellFormed() : value))
+const encode = (fields: unknown): string => JSON.stringify(fields, (_, value: unknown) => {
+  // Node 24 can emit the original integer token without a round trip through a double.
+  if (typeof value === 'bigint') return (JSON as JSON & { rawJSON(text: string): unknown }).rawJSON(value.toString())
+  return typeof value === 'string' ? value.toWellFormed() : value
+})
 const number = (value: number): number | string => (Number.isFinite(value) ? value : String(value))
 const marks = ({ position, ordinal, chars, at }: Totals): Record<string, unknown> => ({ position: number(position), ordinal, chars, at: timeText(at) })
 const signalsOf = (signals: Signals): Record<string, unknown> | null => {
@@ -88,7 +92,7 @@ export function parseLine(value: unknown): GraphLine {
   const has = (name: string): boolean => Object.hasOwn(o, name)
   // by the first of these that it has: a line of one kind can have a field that is named like another
   if (has('lyntai')) return { is: 'header', version: whole(o, 'lyntai'), ...(typeof o.engine === 'string' && { engine: o.engine }), highest: has('ids') ? whole(o, 'ids') : 0 }
-  if (has('commit')) return { is: 'commit', lines: list(o, 'commit').map((inner) => ({ line: parseLine(inner), text: JSON.stringify(inner) })) }
+  if (has('commit')) return { is: 'commit', lines: list(o, 'commit').map((inner) => ({ line: parseLine(inner), text: encode(inner) })) }
   if (has('ended')) {
     const reason = orNull(o, 'reason', string)
     const by = orNull(o, 'by', whole)
@@ -118,7 +122,7 @@ export function parseLine(value: unknown): GraphLine {
       review: {
         id: whole(o, 'review'), engine: string(o, 'engine'), nodeId: whole(o, 'node'), batchId: string(o, 'batch'), createdAt: new Date(time(o, 'at')), preAge: double(o, 'preAge'), preStability: finiteStability(double(o, 'preStability')),
         preDifficulty: finiteDifficulty(double(o, 'preDifficulty')), preStrength: double(o, 'preStrength'), preStrengthAge: double(o, 'preStrengthAge'), postStability: finiteStability(double(o, 'postStability')),
-        postDifficulty: finiteDifficulty(double(o, 'postDifficulty')), provenanceRetrievability: whole(o, 'retrievability'), ...(grade !== undefined && { reviewGrade: grade }), ...(verified !== undefined && { verified }),
+        postDifficulty: finiteDifficulty(double(o, 'postDifficulty')), provenanceRetrievability: bits(o, 'retrievability'), ...(grade !== undefined && { reviewGrade: grade }), ...(verified !== undefined && { verified }),
       },
     }
   }
@@ -129,7 +133,7 @@ export function parseLine(value: unknown): GraphLine {
       is: 'node', id: whole(o, 'node'),
       state: {
         recallCount: whole(o, 'recalls'), stability: finiteStability(double(o, 'stability')), difficulty: finiteDifficulty(double(o, 'difficulty')), ...marksOf(o), signals: ownSignals(Object.fromEntries(Object.keys(signals).map((name) => [name, double(signals, name)]))),
-        provenanceRetrievability: whole(provenance, 'retrievability'), provenanceSalience: whole(provenance, 'salience'),
+        provenanceRetrievability: bits(provenance, 'retrievability'), provenanceSalience: bits(provenance, 'salience'),
       },
     }
   }
@@ -150,6 +154,7 @@ function field<T>(what: string, is: (value: unknown) => value is T): (o: Fields,
 }
 const string = field('a string', (value) => typeof value === 'string')
 const boolean = field('true or false', (value) => typeof value === 'boolean')
+const bits = field('an integer', (value): value is number | bigint => typeof value === 'bigint' || Number.isSafeInteger(value))
 const whole = field('an integer', (value): value is number => Number.isInteger(value))
 const list = field('a list', (value): value is unknown[] => Array.isArray(value))
 const strings = field('a list of strings', (value): value is string[] => Array.isArray(value) && value.every((text) => typeof text === 'string'))

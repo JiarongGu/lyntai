@@ -1,6 +1,7 @@
 // A file of lines that is only ever appended to, and written anew now and then with what still counts. What can't be read is never
 // written over: a torn end is put into a file beside it before it is cut, and a journal with an unreadable line isn't rewritten.
 
+import { reviveBits } from '../../core/provenance.ts'
 import { readFileSync, statSync } from 'node:fs'
 import { InvalidDataError } from '../../core/errors.ts'
 import { journalVersion, lineOf, parseLine } from './lines.ts'
@@ -10,7 +11,7 @@ import { deleteTemporary, isFile, isRefusal } from './root.ts'
 import type { FileRoot } from './root.ts'
 
 const newline = 0x0a
-const parseText = (text: string): GraphLine => parseLine(parseJson(text.replace(/\r+$/, '')))
+const parseText = (text: string): GraphLine => parseLine(parseJson(text.replace(/\r+$/, ''), reviveBits))
 const parseBytes = (bytes: Uint8Array): GraphLine => parseText(decode(bytes, true))
 const isReadable = (bytes: Uint8Array): boolean => {
   try { parseBytes(bytes); return true } catch (error) { if (error instanceof Unreadable) return false; throw error }

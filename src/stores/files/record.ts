@@ -38,8 +38,8 @@ export const decode = (bytes: Uint8Array, keepsMark = false): string => {
   try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: keepsMark }).decode(bytes) } catch (cause) { throw new Unreadable('it is not valid UTF-8', { cause }) }
 }
 
-export function parseJson(text: string): unknown {
-  try { return JSON.parse(text) } catch (cause) { throw new Unreadable('it is not valid JSON', { cause }) }
+export function parseJson(text: string, revive?: (key: string, value: unknown) => unknown): unknown {
+  try { return JSON.parse(text, revive) } catch (cause) { throw new Unreadable('it is not valid JSON', { cause }) }
 }
 
 /** Throws `Unreadable` for what is no record, and `InvalidDataError` for one of a newer version. */

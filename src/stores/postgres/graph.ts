@@ -1,3 +1,4 @@
+import { readBits } from '../../core/provenance.ts'
 import { anchorPosition, anchorTime, anchorWhole } from '../../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError } from '../../core/errors.ts'
 import { finiteDifficulty, finiteStability, finiteWeight, touchedStability, unsetStability } from '../../core/finite.ts'
@@ -421,7 +422,7 @@ function nodeOf(row: Row, { encodedAt }: Totals): GraphNode {
     age: Number(row.age), ages: { ordinal: Number(row.ordinal_age), volume: Number(row.volume_age), elapsedDays: daysBetween(timeOf(row.encoding_at), encodedAt) }, relevance: 0,
     degree: Number(row.degree), metadata: metadataFromJson(row.metadata as string | null), strength: Number(row.strength), strengthAge: Number(row.strength_age),
     strengthAges: { ordinal: Number(row.strength_ordinal_age), volume: Number(row.strength_volume_age), elapsedDays: linkedAt ? daysBetween(linkedAt, encodedAt) : 0 },
-    signals: signalsFromJson(row.signals as string | null), provenanceRetrievability: Number(row.provenance_retrievability), provenanceSalience: Number(row.provenance_salience),
+    signals: signalsFromJson(row.signals as string | null), provenanceRetrievability: readBits(String(row.provenance_retrievability)), provenanceSalience: readBits(String(row.provenance_salience)),
     validFrom: timeOrNone(row.valid_from), validTo: timeOrNone(row.valid_to), supersededBy: numberOrNone(row.superseded_by), supersededAt: timeOrNone(row.superseded_at), endedReason: textOrNone(row.ended_reason),
     recheck: textOrNone(row.recheck), confirmedAt: timeOrNone(row.confirmed_at), occurrence: textOrNone(row.occurrence), revision: Number(row.revision),
   })
@@ -436,5 +437,5 @@ const linkOf = (row: Row, { encodedAt }: Totals): GraphLink => present<GraphLink
 const reviewOf = (row: Row): Review => present<Review>({
   id: Number(row.id), engine: row.engine as string, nodeId: Number(row.node_id), batchId: row.batch_id as string, createdAt: timeOf(row.created_at), preAge: Number(row.pre_age), preStability: Number(row.pre_stability),
   preDifficulty: Number(row.pre_difficulty), preStrength: Number(row.pre_strength), preStrengthAge: Number(row.pre_strength_age), reviewGrade: numberOrNone(row.grade), postStability: Number(row.post_stability),
-  postDifficulty: Number(row.post_difficulty), provenanceRetrievability: Number(row.provenance_retrievability), verified: row.verified === null ? undefined : Number(row.verified) === 1,
+  postDifficulty: Number(row.post_difficulty), provenanceRetrievability: readBits(String(row.provenance_retrievability)), verified: row.verified === null ? undefined : Number(row.verified) === 1,
 })
