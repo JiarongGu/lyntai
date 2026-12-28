@@ -1,4 +1,5 @@
 export { dreamJournal } from './journal.ts'
+export type { DreamRejection } from './planner.ts'
 export type { DreamJournal, DreamJournalOptions, DreamMessage, DreamSourcePolicy } from './journal.ts'
 export { dreamPresets, dreamRecipes, displayText, keyOf, outputsOf, tiersOf } from './records.ts'
 export type { DreamAsk, DreamCall, DreamChange, DreamCheck, DreamEvidence, DreamFeedback, DreamGeneration, DreamOptions, DreamPreset, DreamRebuild, DreamRecipe, DreamSource, DreamUsage } from './records.ts'

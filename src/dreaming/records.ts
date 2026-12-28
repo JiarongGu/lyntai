@@ -227,10 +227,14 @@ export interface DreamOptions {
   check?: DreamCheck
   /** Defaults to `'current'`. */
   instructions?: DreamWording
+  /** Ask once more for an unreadable answer, within the same budgets. */
+  retryInvalid?: boolean
+  /** Return the individual rejected proposals on the plan. */
+  explainRejections?: boolean
   /** Delete what was summarized once the dream is applied. That can't be undone. Needs a check. Defaults to false. */
   deleteOriginals?: boolean
 }
-const optionNames = ['client', 'preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals'] as const satisfies (keyof DreamOptions)[]
+const optionNames = ['client', 'preset', 'windowSize', 'maxTokens', 'maxPromptBytes', 'maxCalls', 'recipe', 'check', 'instructions', 'deleteOriginals', 'retryInvalid', 'explainRejections'] as const satisfies (keyof DreamOptions)[]
 
 /** What of a prompt is counted, and how much there is room for. */
 export interface Room {
@@ -267,5 +271,9 @@ export function planOptions(given: DreamOptions): PlanOptions {
   if (check !== 'hard' && check !== 'soft' && check !== false) throw new ArgumentError(`check is 'hard', 'soft' or false, and not '${String(check)}'`)
   if (!Object.hasOwn(wordings, instructions)) throw new ArgumentError(`There are no instructions '${instructions}'. There are ${Object.keys(wordings).join(', ')}.`)
   if (deleteOriginals && !check) throw new ArgumentError('What takes the place of originals that are deleted has to be checked.')
-  return { windowSize, maxTokens, maxCalls, check, instructions, deleteOriginals, recipe, room: withinBytes(maxPromptBytes) }
+  const { retryInvalid = false, explainRejections = false } = given
+  for (const [name, value] of Object.entries({ retryInvalid, explainRejections })) {
+    if (typeof value !== 'boolean') throw new ArgumentError(`dream.${name} must be a boolean.`)
+  }
+  return { windowSize, maxTokens, maxCalls, check, instructions, deleteOriginals, retryInvalid, explainRejections, recipe, room: withinBytes(maxPromptBytes) }
 }

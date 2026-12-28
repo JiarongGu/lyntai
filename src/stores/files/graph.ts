@@ -3,9 +3,10 @@
 //
 // The line in the journal is what counts as done. Files that it can't rebuild, of new and restated entries, are written before it,
 // and are taken back if it can't be written. Those that it can, of ended entries, are written after it, and again on the next start
-// if that failed. A crash between the file of a restated entry and the line leaves the entry restated and nothing else changed. The
-// file of a new entry without a line is skipped with a warning.
+// if that failed. Explicit graph batches also save the old wording of restatements until the journal has the new ordinal.
+// Other writes can leave an entry restated after a crash. A new entry without a line is skipped with a warning.
 
+import { readFileSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import { compareOrdinal } from '../../core/keys.ts'
 import type { GraphReceipt, Review, TypedLink } from '../../core/store.ts'
@@ -14,12 +15,13 @@ import type { Edge, EntryRecord, EntryState, EntryStoreAtOnce, GraphChange, Rout
 import { Journal } from './journal.ts'
 import { lineOf } from './lines.ts'
 import type { Confirmed, Ended, GraphLine, Said } from './lines.ts'
-import { nameOf, recordText, timeText, Unreadable } from './record.ts'
+import { nameOf, parseRecord, recordText, timeText, Unreadable } from './record.ts'
 import type { RecordFields } from './record.ts'
-import { deleteFile, foldersIn, idFile, isRefusal, numberedIds } from './root.ts'
+import { deleteFile, deleteTemporary, foldersIn, idFile, isFile, isRefusal, numberedIds } from './root.ts'
 import type { FileRoot } from './root.ts'
 
 const stateFolder = 'state'
+const pendingBatch = (folder: string) => join(folder, stateFolder, 'batch-undo.json')
 
 interface EngineFiles {
   folder: string
@@ -93,7 +95,7 @@ export class FileGraph {
   readonly #unreadable = new Set<number>()
   /** Entries whose file is behind the journal. */
   readonly #stale = new Set<number>()
-  #graph?: GraphState
+  #graph?: GraphState | undefined
   #held?: Held | undefined
 
   /** `floor` is how many lines a journal has at least before it is written anew. */
@@ -108,7 +110,7 @@ export class FileGraph {
     return entryStore({
       graph: () => this.#graph ??= this.#load(),
       commit: (change, engine, route) => this.#commit(change, engine, route),
-      transaction: (work) => this.#transaction(work),
+      transaction: (work, batch) => this.#transaction(work, batch),
       close: () => this.#root.close(),
     })
   }
@@ -213,6 +215,25 @@ export class FileGraph {
           if (held) held.push(entry)
           else entries.set(entry.record.id, [entry])
         }
+      }
+      // Each refresh advances the engine's ordinal. Its totals are in the very same commit as all the other changes.
+      const pending = pendingBatch(folder)
+      deleteTemporary(pending)
+      if (isFile(pending)) {
+        const undo = JSON.parse(readFileSync(pending, 'utf8')) as { engine: string; ordinal: number; records: string[] }
+        if (undo.engine !== files.engine || !Number.isSafeInteger(undo.ordinal) || !Array.isArray(undo.records)) throw new Error('Invalid graph batch recovery data.')
+        if ((change.totals.get(undo.engine)?.ordinal ?? 0) < undo.ordinal) {
+          for (const text of undo.records) {
+            const { fields, body } = parseRecord(text), original = entryOfFile(fields, body)
+            // Only restore a file we actually read from this engine. Never take a path from the undo data.
+            const entry = entries.get(original.id)?.filter(copy => copy.files === files).sort((a, b) => compareOrdinal(a.file, b.file)).at(-1)
+            if (!entry || original.engine !== undo.engine || entry.record.engine !== undo.engine || original.taskKey !== entry.record.taskKey)
+              throw new Error('Missing or mismatched graph entry during batch recovery.')
+            this.#root.write(entry.file, text)
+            entry.record = original
+          }
+        }
+        deleteFile(pending)
       }
     }
 
@@ -496,7 +517,7 @@ export class FileGraph {
   // ——— several changes as one ———
 
   /** The graph takes each change at once, and the disk all of them at the end. */
-  #transaction<T>(work: () => T): T {
+  #transaction<T>(work: () => T, batch = false): T {
     const graph = this.#graph ??= this.#load()
     const outer = this.#held
     if (outer) {
@@ -510,14 +531,18 @@ export class FileGraph {
       }
     }
     const held: Held = this.#held = { lines: new Map(), before: new Map(), reviews: [], reserved: 0 }
+    let pending: string | undefined
     let result: T
     try {
       result = graph.attempt(() => {
         const made = work()
+        if (batch) pending = this.#saveRestatements(graph, held)
         this.#writeHeld(graph, held)
         return made
       })
     } catch (error) {
+      // Recheck the files against the journal before accepting more work, even if taking a file back failed.
+      if (pending) this.#graph = undefined
       if (held.landed) {
         // An ID may be that of a file that couldn't be taken back. What landed in a journal is removed by writing it anew.
         for (const [id, before] of held.before) if (!before) graph.reserve(id)
@@ -528,10 +553,32 @@ export class FileGraph {
       this.#held = undefined
     }
     // the lines are there, so nothing after them can undo it
+    if (pending) {
+      try { deleteFile(pending) } catch (error) {
+        this.#graph = undefined
+        this.#root.log({ level: 'warning', message: 'Could not remove graph batch recovery data. Retrying on load.', error })
+      }
+    }
     this.#catchUp(graph)
     this.#rewriteGrown(graph, held.lines.keys())
     this.#writeHeldReviews(graph, held)
     return result
+  }
+
+  #saveRestatements(graph: GraphState, held: Held): string | undefined {
+    const records: string[] = []
+    let engine: string | undefined
+    for (const [id, before] of held.before) {
+      if (!before) continue
+      const after = graph.row(id)
+      if (!after || isSameRecord(before.record, after.record) || isCaughtUpByLines(before.record, after.record)) continue
+      engine = before.record.engine
+      records.push(textOfEntry(before.record))
+    }
+    if (engine === undefined) return
+    const path = pendingBatch(this.#filesOf(engine).folder)
+    this.#root.write(path, JSON.stringify({ engine, ordinal: graph.totals(engine).ordinal, records }))
+    return path
   }
 
   #hold(graph: GraphState, change: GraphChange, engine: string): void {

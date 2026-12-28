@@ -7,6 +7,7 @@ import type { Grade, Relation } from '../core/records.ts'
 import type { GraphLink, GraphStore } from '../core/store.ts'
 import { isBlank } from '../core/text/search-terms.ts'
 import { verdictOn } from './checks.ts'
+import type { DreamRejection } from './planner.ts'
 import { buildGraph, type DreamGraph, type DreamReading } from './graph.ts'
 import { displayText, keyOf, outputsOf, type DreamChange, type DreamFeedback, type DreamGeneration, type DreamSource } from './records.ts'
 import { Fingerprints, type DreamScope, type DreamState } from './state.ts'
@@ -35,6 +36,7 @@ export interface IntuitionScore {
 }
 
 interface Read {
+  selectiveInvalidation?: boolean
   book: number
   state: DreamState
   sources: readonly DreamSource[]
@@ -75,7 +77,9 @@ export class DreamSnapshot {
     this.revision = state.revision
     this.selection = state.selection
     this.sources = sources
-    this.history = state.history.filter((generation) => holds(generation, sources, fingerprints))
+    this.history = read.selectiveInvalidation
+      ? state.history.map(generation => surviving(generation, sources, fingerprints))
+      : state.history.filter((generation) => holds(generation, sources, fingerprints))
     this.headId = state.history.at(-1)?.id
     this.stale = this.headId !== this.history.at(-1)?.id
     this.active = this.stale ? undefined : this.history.at(-1)
@@ -153,27 +157,56 @@ function holds(generation: DreamGeneration, sources: readonly DreamSource[], fin
   return !sources.some(({ key, text }) => made.has(text) && !isAsRead(key))
 }
 
+/** Project each generation without rewriting the evidence kept for history and undo. Evidence already includes ancestors' originals. */
+function surviving(generation: DreamGeneration, sources: readonly DreamSource[], fingerprints: Fingerprints): DreamGeneration {
+  const unchanged = (key: string) => fingerprints.has(key) && fingerprints.of(key) === generation.inputs[key]
+  const collisions = new Set(sources.filter(source => !unchanged(source.key)).map(source => source.text))
+  const removed = new Set<string>()
+  function keep(change: DreamChange): DreamChange[] {
+    const evidence = change.evidence.filter(e => e.quote === '' || unchanged(e.key))
+    // A link needs both endpoints. Automatic feedback cites the new witness last.
+    const lostWitness = change.feedback && change.callIndex !== undefined && evidence.at(-1) !== change.evidence.at(-1)
+    if (!evidence.length || lostWitness || (change.kind === 'link' && evidence.length !== change.evidence.length)
+      || (change.kind !== 'link' && (collisions.has(change.text) || collisions.has(displayText(change))))) {
+      removed.add(keyOf(change))
+      return []
+    }
+    return [{ ...change, evidence }]
+  }
+  const retained = generation.retained.flatMap(keep), changes = generation.changes.flatMap(keep)
+  function detach(change: DreamChange): DreamChange {
+    const parents = change.parents.filter(key => !removed.has(key))
+    return { ...change, parents, parentDates: Object.fromEntries(Object.entries(change.parentDates).filter(([key]) => !removed.has(key))) }
+  }
+  const rebuilds = generation.rebuilds.map(row => ({ ...row, sources: row.sources.filter(unchanged) })).filter(row => row.sources.length)
+  return { ...generation, retained: retained.map(detach), changes: changes.map(detach), rebuilds }
+}
+
 /** What a dream proposes, to be looked through and applied by the journal it came from. */
 export class DreamPlan {
   readonly before: DreamSnapshot
   readonly after: DreamGeneration
 
-  constructor(before: DreamSnapshot, after: DreamGeneration) {
+  /** Only on request, never written into the journal. */
+  declare readonly rejected?: readonly DreamRejection[]
+
+  constructor(before: DreamSnapshot, after: DreamGeneration, rejected?: readonly DreamRejection[]) {
     this.before = before
     this.after = after
+    if (rejected) this.rejected = rejected
   }
 
   /** Say of a proposed link that its first original disputes or amends the second. Both stay current. */
   withRelation(index: number, relation: Relation): DreamPlan {
     const { changes } = this.after, change = changes[index]
     if (change?.kind !== 'link' || (relation !== 'disputes' && relation !== 'amends')) throw new ArgumentError('Expected a direct link and a known relation.')
-    return new DreamPlan(this.before, { ...this.after, changes: changes.with(index, { ...change, relation }) })
+    return new DreamPlan(this.before, { ...this.after, changes: changes.with(index, { ...change, relation }) }, this.rejected)
   }
 
   /** Approve some of the changes by their index, and take short general rules among them into the context. */
   select(approve: Iterable<number>, promote: Iterable<number> = []): DreamPlan {
     const { changes } = this.after, keep = new Set(approve), accept = new Set(promote)
     if (![...keep].every((i) => Object.hasOwn(changes, i)) || ![...accept].every((i) => keep.has(i) && changes[i]!.promote)) throw new ArgumentError('Invalid dream selection.')
-    return new DreamPlan(this.before, { ...this.after, changes: changes.map((change, i) => ({ ...change, accepted: accept.has(i) })).filter((_, i) => keep.has(i)) })
+    return new DreamPlan(this.before, { ...this.after, changes: changes.map((change, i) => ({ ...change, accepted: accept.has(i) })).filter((_, i) => keep.has(i)) }, this.rejected)
   }
 }

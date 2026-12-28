@@ -3,13 +3,15 @@ import { instantOf } from './core/time.ts'
 
 import { randomUUID } from 'node:crypto'
 import { renderMemory } from './core/composition.ts'
+import { refText } from './core/engine-tools.ts'
 import type { MemoryEngine } from './core/engine.ts'
 import { ArgumentError, UnsupportedError } from './core/errors.ts'
 import { roundTrip } from './core/gate.ts'
 import { Lock } from './core/graph/core.ts'
+import type { BatchChange, BatchWrite } from './core/graph/batch.ts'
 import { run, wait, type Steps } from './core/graph/steps.ts'
 import type { Awaitable, Cancel } from './core/models.ts'
-import { ranges, requireCount, requireNumber } from './core/options.ts'
+import { onlyKnown, ranges, requireCount, requireNumber } from './core/options.ts'
 import { refKey, type MemoryItem as EngineItem, type MemoryWrite as EngineWrite } from './core/records.ts'
 import { isBlank, trim } from './core/text/search-terms.ts'
 import type { Tool } from './types.ts'
@@ -83,9 +85,14 @@ export function readMatter(item: EngineItem): OpenMatter | undefined {
 }
 
 /** Matters for a prompt, one line each under a heading. `''` for none. */
-export const renderMatters = (matters: readonly OpenMatter[], told = heading): string =>
+export function renderMatters(matters: readonly OpenMatter[], options: string | { heading?: string; references?: boolean } = heading): string {
+  const settings = typeof options === 'string' ? { heading: options } : options
+  onlyKnown('renderMatters', settings, ['heading', 'references'] satisfies (keyof typeof settings)[])
+  const { heading: told = heading, references = false } = settings
+  if (typeof references !== 'boolean') throw new ArgumentError('references must be a boolean.')
   // in one section whatever the grade: a matter is something to ask about, and not an exact fact
-  renderMemory('', matters.map(({ item, text }): EngineItem => ({ ...item, headline: text, grade: 'associative' })), { associativeHeading: told }).text
+  return renderMemory('', matters.map(({ item, text }): EngineItem => ({ ...item, headline: references ? `[${refText(item.reference)}] ${text}` : text, grade: 'associative' })), { associativeHeading: told }).text
+}
 
 type Able = MemoryEngine & Required<Pick<MemoryEngine, 'due' | 'confirm' | 'end' | 'expand' | 'find' | 'viewOf' | 'supersede'>>
 const isAble = (engine: MemoryEngine): engine is Able =>
@@ -203,6 +210,33 @@ export function matterBook(engine: MemoryEngine, { now = () => new Date() }: { n
 }
 
 export type MatterBook = ReturnType<typeof matterBook>
+
+function reviewed({ item }: OpenMatter) {
+  if (!item.revision || !openingIn(item.recheck)) throw new ArgumentError('Expected an open matter with its revision.')
+  return { entry: item.reference, expectedRevision: item.revision }
+}
+
+/** Explicit matter operations for graphBatch. A new opening gets its own occurrence unless the caller identifies one. */
+export const matterChanges = {
+  open(write: BatchWrite, from?: Date): BatchChange {
+    return { kind: 'remember', requireCurrent: true, write: { ...write, occurrence: occurrenceOf(write.occurrence), recheck: markOf(from) } }
+  },
+  raised(matter: OpenMatter, at?: Date): BatchChange {
+    const { entry, expectedRevision } = reviewed(matter)
+    return { kind: 'confirm', entry, confirmation: { expectedRevision, outcome: 'held', at } }
+  },
+  settle(matter: OpenMatter, { operationKey, ...outcome }: Omit<BatchWrite, 'disputes' | 'amends'>, reason = 'settled'): BatchChange {
+    const old = reviewed(matter)
+    return { kind: 'supersede', predecessors: [old], reason, operationKey, successor: {
+      ...outcome, occurrence: outcome.occurrence ?? randomUUID().replaceAll('-', ''),
+      links: [...outcome.links ?? [], { to: old.entry, kind: 'settles', symmetric: true }],
+    } }
+  },
+  drop(matter: OpenMatter, reason: string): BatchChange {
+    const { entry, expectedRevision } = reviewed(matter)
+    return { kind: 'end', entry, ending: { expectedRevision, reason } }
+  },
+}
 
 const refused = JSON.stringify({ error: '\'matter\' is a text and \'from\' an ISO 8601 date such as 2026-03-06; nothing was written' })
 

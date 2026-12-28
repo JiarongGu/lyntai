@@ -323,6 +323,10 @@ export interface Restated {
  * written or nothing.
  */
 export interface GraphStore {
+  /** Execute graph steps on the same connection, rolling back on any throw. */
+  atomic?(work: (within: GraphStore) => Generator<unknown, void, unknown>, cancel?: Cancel): Awaitable<void>
+  /** Immediate predecessors of these entries, in ID order. */
+  replacedBy?(engine: string, ids: readonly number[], cancel?: Cancel): Awaitable<GraphNode[]>
   /** Insert an entry or refresh the one with the same task, scope, content and occurrence. Moves the engine's position. */
   upsert(write: GraphNodeWrite, cancel?: Cancel): Awaitable<number>
   /** Find by words, best first, with authoritative entries in any case. Without a query, the most recently used. */
@@ -379,7 +383,7 @@ export interface GraphStore {
 
 export type GraphCountsKept = { entries: number; authoritative: number; links: number; subjects: number }
 
-type Needed = 'supersede' | 'end' | 'confirm' | 'due' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
+type Needed = 'atomic' | 'replacedBy' | 'supersede' | 'end' | 'confirm' | 'due' | 'supersedeWith' | 'find' | 'exportTask' | 'importNodes' | 'importLinks'
 
 // Previous Node files may have additional link columns. Only maintenance code reads them.
 interface LegacyColumns { note?: string; seen?: string; derived?: boolean }
@@ -398,8 +402,6 @@ export interface EntryStore extends Omit<GraphStore, Needed | 'link'>, Required<
   list(engine: string, taskKey: string, which: Which): Awaitable<GraphNode[]>
   /** Links from or to these entries, in the order of their IDs. */
   edges(engine: string, ids: readonly number[], kinds?: readonly string[]): Awaitable<StoredLink[]>
-  /** Those whose place was taken by one of these. */
-  replacedBy(engine: string, ids: readonly number[]): Awaitable<GraphNode[]>
   restate(engine: string, id: number, fields: Restated): Awaitable<void>
   unlink(engine: string, links: readonly TypedLink[]): Awaitable<void>
   /** Clear the end of an entry and what took its place. */
@@ -419,8 +421,7 @@ export interface EntryStore extends Omit<GraphStore, Needed | 'link'>, Required<
   /** Drop what an index still holds of the words of deleted entries. */
   tidy?(): Awaitable<void>
   /**
-   * Write all that `work` does, or nothing if it throws. Only a store that answers at once has it, and only over such a store
-   * can a memory make several changes as one.
+   * Synchronous transaction for local maintenance. Engine batches use `atomic`.
    */
   transaction?<T>(work: () => T): T
 }
@@ -431,6 +432,7 @@ export type Calls<T> = {
 }
 
 export const graphCalls = {
+  atomic: 2, replacedBy: 3,
   upsert: 2, seed: 6, neighbours: 4, get: 3, preceding: 4, removeEdges: 5,
   touch: 3, link: 7, linkMany: 3, writeBack: 3, prune: 7, delete: 3,
   forget: 4, recordReviews: 4, reviews: 2, recordSubjects: 4, nodesBySubject: 6, knownSubjects: 5,

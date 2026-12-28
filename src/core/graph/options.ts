@@ -7,6 +7,8 @@ import type { VectorStore } from '../stores.ts'
 
 /** Numbers and switches of a graph engine. */
 export interface GraphOptions {
+  /** Add immediate predecessor headlines, replacement times and reasons to graph reads. */
+  includePredecessors?: boolean
   /** Use only this provider for writes, queries and reindexing. A blank or absent ID allows fallback in order. */
   vectorProviderId?: string
   /** How far a recall follows links, and the most an expansion can. Defaults to 2. 0 turns it off. */
@@ -106,6 +108,7 @@ type Unset = 'expandCharBudget' | 'maxContentChars' | 'authoritativeReserve' | '
 export type ResolvedOptions = Required<Omit<GraphOptions, Unset>> & Pick<GraphOptions, Unset>
 
 const optionNames: Record<keyof GraphOptions, true> = {
+  includePredecessors: true,
   vectorProviderId: true,
   hops: true, expandCharBudget: true, minRetrievability: true, headlineChars: true, maxContentChars: true, coRecallCap: true, authoritativeReserve: true, annotationContext: true, annotationKnownSubjects: true,
   skipAnnotationWithoutVector: true, candidateMultiplier: true, widenedCandidateLimit: true, defaultLimit: true, similarityK: true, minSimilarity: true, similarCountFloor: true, edgeHalfLife: true, expansionRetrievabilityFloor: true,
@@ -124,10 +127,12 @@ export function resolveOptions(given: GraphOptions = {}): ResolvedOptions {
   // an option that is there and undefined is one that isn't there
   const o = Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as GraphOptions
   const options: ResolvedOptions = {
+    includePredecessors: false,
     hops: 2, minRetrievability: 0.05, headlineChars: 120, coRecallCap: 5, annotationContext: 8, annotationKnownSubjects: 24, skipAnnotationWithoutVector: false, candidateMultiplier: 4, widenedCandidateLimit: 1000,
     defaultLimit: 10, similarityK: 5, minSimilarity: 0.6, similarCountFloor: 0.6, edgeHalfLife: 100, expansionRetrievabilityFloor: 0, logReviews: true, reinforcement: { ageReset: true, stabilityGrowth: true },
     reinforceOn: { recall: true, expand: true }, verificationFilters: false, verdictCombination: 'partition', reviewLogCap: 10_000, reindexBatchSize: 32, receiptRetention: 30 * 86_400_000, ...o,
   }
+  if (typeof options.includePredecessors !== 'boolean') throw new ArgumentRangeError('includePredecessors must be a boolean.')
   const count = (name: keyof ResolvedOptions, least: number, why: string) => { if (options[name] !== undefined) requireCount(options[name] as number, least, owner, name, why) }
   const number = (name: keyof ResolvedOptions, range: Parameters<typeof requireNumber>[1], why: string) => void requireNumber(options[name] as number, range, owner, name, why)
   for (const name of ['hops', 'coRecallCap', 'authoritativeReserve', 'annotationContext', 'annotationKnownSubjects', 'widenedCandidateLimit', 'similarityK', 'recallReinforceCap', 'reviewLogCap'] as const) count(name, 0, zeroIsOff)

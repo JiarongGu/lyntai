@@ -12,6 +12,7 @@ import type {
 import type { GraphStore } from '../store.ts'
 import { refuseView } from '../view.ts'
 import * as changing from './changing.ts'
+import { batch, type BatchChange, type BatchResult } from './batch.ts'
 import { bounded, GraphCore, grades } from './core.ts'
 import * as keeping from './keeping.ts'
 import type { GraphOptions, GraphParts } from './options.ts'
@@ -26,6 +27,11 @@ const cores = new WeakMap<GraphMemory, GraphCore>()
 /** The parts of an engine, for what stands on it within this package. */
 export const coreOf = (memory: GraphMemory): GraphCore => cores.get(memory)!
 
+/** Commit explicit changes to one graph and task. No model, vector index or automatic linking calls. */
+export function graphBatch(memory: GraphMemory, taskKey: string, changes: readonly BatchChange[], cancel?: Cancel): Promise<BatchResult[]> {
+  return batch(coreOf(memory), taskKey, changes, cancel)
+}
+
 /** Keep entries in a graph store. Every option and part has a default. */
 export const graphMemory = (name: string, store: GraphStore, options?: GraphOptions, parts?: GraphParts): GraphMemory => new GraphMemory(name, store, options, parts)
 
@@ -37,6 +43,7 @@ export class GraphMemory implements MemoryEngine {
   constructor(name: string, store: GraphStore, options?: GraphOptions, parts?: GraphParts) {
     this.name = name
     this.#core = new GraphCore(name, store, options, parts)
+    if (this.#core.options.includePredecessors && !store.replacedBy) throw new UnsupportedError('includePredecessors requires a graph store with replacedBy.')
     cores.set(this, this.#core)
   }
 
@@ -67,11 +74,13 @@ export class GraphMemory implements MemoryEngine {
   }
 
   async recall(query: MemoryQuery, cancel?: Cancel): Promise<MemoryRecall> {
-    return (await reading.recall(this.#core.forCall(cancel), query, {}, cancel)).recall
+    const core = this.#core.forCall(cancel), read = await reading.recall(core, query, {}, cancel)
+    return core.options.includePredecessors ? reading.withPredecessors(core, read, cancel) : read.recall
   }
 
   async expand(expansion: Expansion, cancel?: Cancel): Promise<MemoryRecall> {
-    return (await reading.expand(this.#core.forCall(cancel), expansion, {}, cancel)).recall
+    const core = this.#core.forCall(cancel), read = await reading.expand(core, expansion, {}, cancel)
+    return core.options.includePredecessors ? reading.withPredecessors(core, read, cancel) : read.recall
   }
 
   async findUpdates(write: MemoryWrite, limit = 10, cancel?: Cancel): Promise<UpdateCandidate[]> {

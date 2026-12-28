@@ -20,6 +20,7 @@ import { ftsQuery, isBlank } from '../../core/text/search-terms.ts'
 import { canonicalSubjects, isUsableSubject, normalizeSubject } from '../../core/text/subject.ts'
 import { isUnchanged } from '../../core/unchanged.ts'
 import type { EntryStoreAtOnce } from '../graph-state.ts'
+import { runNow } from '../../core/graph/steps.ts'
 import { identityOf } from '../identity.ts'
 import { atMost, codeOf, foldedClause, listed, shifted, timeIn, timeOf } from './sql.ts'
 import type { Sql, Values } from './sql.ts'
@@ -703,6 +704,11 @@ export function sqliteGraph(sql: Sql, { now, log }: GraphOptions): Omit<EntrySto
     tidy: () => void run("INSERT INTO lyntai_memory_node_fts(lyntai_memory_node_fts) VALUES ('optimize')"),
 
     transaction: (work) => whole(work),
+    atomic: (work, cancel) => whole(() => {
+      cancel?.signal?.throwIfAborted()
+      runNow(work(sqliteGraph(sql, { now, log })))
+      cancel?.signal?.throwIfAborted()
+    }),
   }
 }
 

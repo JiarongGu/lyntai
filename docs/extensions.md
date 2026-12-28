@@ -22,6 +22,12 @@ assert.deepEqual(await book.toRaise({ ...place, quiet: 0, limit: 2 }), [])
 
 `readMatter` interprets an item. `renderMatters` prepares prompt text. `openMatterTool` exposes opening a matter to a caller. A reminder uses confirmation and settlement uses supersession. The default settlement reason is `'settled'`.
 
+For a prompt with identifiers, use `renderMatters(list, { references: true })` or `book.render(list, { heading: 'Pending', references: true })`. Each line starts with a reference such as `[notes::12]`. This distinguishes even identical requests. The default and the string heading argument still show just the words. References use some of the 4,000 character allowance and can increase input tokens. Match a returned reference against the matters you showed, obtain approval and use the revision you read.
+
+To include a matter in a [graph batch](writing.md#commit-a-batch), import `matterChanges` from `lyntai/matters`. Its functions return changes without writing. Use `open(write, from?)`, `raised(matter, at?)`, `settle(matter, outcome, reason?)` or `drop(matter, reason)`. Supply the task once to the batch. Raising, settlement and dropping require the matter with its revision. The batch opener assigns a fresh occurrence unless you give one. It skips the book's search for a similar open matter. Keep the change for a retry or supply the same occurrence explicitly. A closed occurrence cannot be reopened this way.
+
+An `operationKey` on the settlement outcome belongs to the replacement as a whole. A settlement also creates a new occurrence by default. For an exact retry, reuse the same change including that occurrence.
+
 ## Read feelings in order
 
 Install `feelingLenses` on the graph. Use `keep` with a thread, a date with a time zone and a source. Metadata uses `thread`, `moment.at`, `moment.source` and the optional `moment.felt`. Set `threadKey` when your thread links use a different key. Use `about` for a topic or `from` for a reference.

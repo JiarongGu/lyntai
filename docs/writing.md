@@ -33,3 +33,39 @@ assert.deepEqual(page.items.map(i => i.content), ['Key in the greenhouse'])
 An `operationKey` identifies a retry of the same graph operation. `receipt(taskKey, key)` returns the stored result when available. Reusing a key for an incompatible operation can raise `KeyConflictError`. Receipts default to 30 days. Occurrences and operation keys each allow 200 characters. A recheck allows 2,000.
 
 `forget(taskKey, scope?)` removes data. Omitting the scope selects the whole task. Export first if you need a copy. See [stores and transfer](files.md).
+
+## Read predecessors
+
+Use `graphMemory(name, store, { includePredecessors: true })` to get `item.earlier` on graph `recall` and `expand` pages and in their engine tools. Each immediate predecessor still in the same task has a `reference`, `headline` and, when recorded, the replacement time `at`, `reason` and `revision`. An item with content includes predecessor content too. An item without predecessors omits the field. The default leaves these details on the retired entries.
+
+This costs one reverse lookup per nonempty page. The extra history is outside the page budget and can reveal old wording. Enable it only for readers allowed to see history. It does not affect ranking or learning. Custom stores need `replacedBy`.
+
+## Commit a batch
+
+Call `graphBatch(memory, taskKey, changes, { signal })` on a graph for one task. Supply only changes approved by the host. Each step sees the ones before it. A refusal, stale revision, bad reference, operation key conflict or cancellation before commit rejects the promise and rolls back the group, including receipts.
+
+```js
+import assert from 'node:assert/strict'
+import { graphBatch, graphMemory, memoryGraph } from 'lyntai'
+import { matterChanges } from 'lyntai/matters'
+
+const memory = graphMemory('notes', memoryGraph(), { includePredecessors: true })
+const scope = 'rehearsal'
+const old = await memory.remember({ taskKey: 'play', scope, content: 'Hall 3' })
+const seen = await memory.find('play', scope, 'Hall 3')
+const [move] = await graphBatch(memory, 'play', [
+  { kind: 'supersede', successor: { scope, content: 'Hall 2' },
+    predecessors: [{ entry: old.reference, expectedRevision: seen.revision }],
+    reason: 'Hall 3 has a leak' },
+  matterChanges.open({ scope, content: 'Tell the cast' }),
+  { kind: 'link', from: { result: 1 }, to: { result: 0 }, how: { kind: 'about' } },
+])
+const page = await memory.expand({ taskKey: 'play', reference: move.reference, hops: 0, chosen: false })
+assert.equal(page.items[0].earlier[0].reason, 'Hall 3 has a leak')
+```
+
+Use `remember` with `write`, `supersede` as above, `end` with `entry` and `ending`, or `confirm` with `entry` and `confirmation`. Supply `expectedRevision` for every predecessor, ending and confirmation. Use `link` with optional `how` or `relate` with `relation`. Their `from` and `to` accept references or zero-based indices of earlier results as shown above. See also [matter changes](extensions.md#return-to-open-matters).
+
+The returned array has one `BatchResult` per step, with its `reference` (the starting point for an edge), and `revision` and `receipt` when available at that step. Operation keys apply to individual steps. Replaying the entire list can fail on a step without a key. Put keys on the operation itself, including the outer `supersede` change.
+
+The batch holds the writer for the group and buffers work until commit. Keep lists short. It writes graph data and explicit associations only. It skips model enrichment, embeddings and automatic linking. Run `reindex` or `relink` separately if needed. In-memory, folder, SQLite and PostgreSQL graphs support batches. A custom store must implement `atomic`. A PostgreSQL serialization conflict can require a fresh read and retry.

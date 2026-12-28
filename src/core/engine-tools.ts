@@ -137,6 +137,7 @@ function itemTold(item: MemoryItem, show: readonly string[], cosine: number | un
     links: degree, retrievability: rounded(retrievability),
     ...(validity?.from && { validFrom: timeText(validity.from) }), ...(validity?.to && { validTo: timeText(validity.to) }), ...(validity?.supersededAt && { supersededAt: timeText(validity.supersededAt) }),
     ...(validity?.supersededBy && { supersededBy: refText(validity.supersededBy) }), endedReason: validity?.endedReason,
+    ...(item.earlier && { earlier: item.earlier.map(({ reference, headline, content, at, reason, revision }) => ({ ref: refText(reference), headline, content, at: at && timeText(at), reason, revision })) }),
     ...(relations.length > 0 && { relations: relations.map(({ relation, other, assertedByThis }) => ({ relation, other: refText(other), assertedByThis })) }),
     revision, ...(reach && { reach: { steps: reach.steps, from: refText(reach.from), via: reach.kind === '' ? 'untyped' : reach.kind } }),
     ...(cosine !== undefined && { cosine: rounded(cosine) }),

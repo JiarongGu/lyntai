@@ -356,7 +356,7 @@ function statedBy(core: GraphCore, write: MemoryWrite, declared: readonly Declar
   ]
 }
 
-function* keyedRemember(core: GraphCore, write: MemoryWrite, declared: readonly Declared[]): Steps<{ key: OperationKey; held?: Stored } | undefined> {
+export function* keyedRemember(core: GraphCore, write: MemoryWrite, declared: readonly Declared[]): Steps<{ key: OperationKey; held?: Stored } | undefined> {
   const { operationKey, supersedes, disputes, amends } = write
   if (operationKey === undefined) return undefined
   if (supersedes?.length || disputes?.length || amends?.length) throw new ArgumentError('A keyed write states no supersession or relation: each is its own call with its own receipt — `supersede` and `relate`. Nothing was written.')
@@ -462,12 +462,17 @@ export function readerOf({ name, store, vectors }: GraphCore, { taskKey, scope }
 // ——— taking the place of others as they were read ———
 
 export async function supersede(core: GraphCore, supersession: Supersession, cancel?: Cancel): Promise<SupersessionResult> {
+  return run(supersedeSteps(core, supersession, false, cancel))
+}
+
+/** In a batch, write declared links in the transaction and never call external models or indexes. */
+export function* supersedeSteps(core: GraphCore, supersession: Supersession, inBatch: boolean, cancel?: Cancel): Steps<SupersessionResult> {
   const { successor: write, predecessors: named, operationKey } = supersession, { name } = core, reason = trim(supersession.reason ?? ''), atomic = atomicIn(core)
   if (!atomic) throw new UnsupportedError(`Memory engine '${name}' cannot apply a supersession as one change: its store has no \`supersedeWith\`, and storing the successor then ending the predecessors would leave a window in which both are current. Nothing was written.`)
   if (!reason) throw new ArgumentError('A supersession states why: the reason is required.')
   if (named.length === 0) throw new ArgumentError('A supersession names at least one predecessor.')
   if (write.supersedes || write.disputes || write.amends || write.operationKey !== undefined) throw new ArgumentError('The successor states no supersession, relation or key of its own: the predecessors and the key belong to the supersession. Nothing was written.')
-  const declared = await run(resolveDeclared(core, write)), expected = new Map<number, number>()
+  const declared = yield* resolveDeclared(core, write), expected = new Map<number, number>()
   for (const { entry, expectedRevision } of named) {
     const revision = idIn(expectedRevision), id = idIn(entry.id)
     if (revision === undefined) throw new ArgumentError('The expected revision is not one this engine issued.')
@@ -483,22 +488,22 @@ export async function supersede(core: GraphCore, supersession: Supersession, can
   let key: OperationKey | undefined
   if (operationKey !== undefined) {
     const between = [reason, ids.map((id) => `${id}@${expected.get(id)}`).join(',')]
-    const call = keyOf(core, operationKey, write.taskKey, 'supersede', fingerprint('supersede', ...statedBy(core, write, declared, between))), held = await run(heldFor(core, call))
+    const call = keyOf(core, operationKey, write.taskKey, 'supersede', fingerprint('supersede', ...statedBy(core, write, declared, between))), held = yield* heldFor(core, call)
     key = call.key
     if (held) {
-      await run(writeMissingDeclared(core, held.nodeId, write.taskKey, declared))
-      return replayedSupersession(core, held, ids)
+      yield* writeMissingDeclared(core, held.nodeId, write.taskKey, declared)
+      return yield* replayedSupersession(core, held, ids)
     }
   }
-  await run(resolvePredecessors(core, { ...write, supersedes: named.map(({ entry }) => entry) }))
+  yield* resolvePredecessors(core, { ...write, supersedes: named.map(({ entry }) => entry) })
   const standing: SupersessionResult['predecessors'] = []
   for (const id of ids) {
-    const current = await core.store.get(name, id), revision = current && revisionOf(current)
+    const current = yield* wait(core.store.get(name, id)), revision = current && revisionOf(current)
     standing.push({ entry: core.refOf(id), outcome: current && (current.revision !== expected.get(id) || current.endedReason !== undefined) ? 'changed' : 'unmoved', ...(revision !== undefined && { revision }) })
   }
   if (standing.some(({ outcome }) => outcome === 'changed')) return { applied: false, predecessors: standing, ran: [] }
-  const start = write.validFrom ?? core.now(), looked = await look(core, write, cancel)
-  const applied = await atomic.supersedeWith(nodeOf(core, write, start, looked), ids.map((id) => ({ id, expectedRevision: expected.get(id)! })), reason, start, key)
+  const start = write.validFrom ?? core.now(), looked = inBatch ? unlooked : yield* wait(look(core, write, cancel))
+  const applied = yield* wait(atomic.supersedeWith(nodeOf(core, write, start, looked), ids.map((id) => ({ id, expectedRevision: expected.get(id)! })), reason, start, key))
   const predecessors = applied.predecessors.map(({ id, standing: outcome, revision }) => ({ entry: core.refOf(id), outcome, ...(revision !== undefined && { revision: String(revision) }) }))
   if (!applied.applied) return { applied: false, predecessors, ran: [] }
   const id = applied.successorId!
@@ -507,17 +512,21 @@ export async function supersede(core: GraphCore, supersession: Supersession, can
     ...(applied.receipt && { receipt: receiptOf(core, applied.receipt, applied.replayed) }),
   }
   if (applied.replayed) {
-    await run(writeMissingDeclared(core, id, write.taskKey, declared))
+    yield* writeMissingDeclared(core, id, write.taskKey, declared)
     return result
   }
-  const { isIndexed, isRecorded } = await settle(core, id, write, looked, declared, cancel)
+  if (inBatch) {
+    yield* writeDeclared(core, id, declared)
+    return { ...result, ran: ['graph'] }
+  }
+  const { isIndexed, isRecorded } = yield* wait(settle(core, id, write, looked, declared, cancel))
   return { ...result, ran: ranOf('graph', isIndexed && 'similarity', looked.isAnnotated && isRecorded && 'annotation') }
 }
 
-async function replayedSupersession(core: GraphCore, held: GraphReceipt, ids: readonly number[]): Promise<SupersessionResult> {
+function* replayedSupersession(core: GraphCore, held: GraphReceipt, ids: readonly number[]): Steps<SupersessionResult> {
   const predecessors: SupersessionResult['predecessors'] = []
   for (const id of ids) {
-    const now = await core.store.get(core.name, id), revision = now && revisionOf(now)
+    const now = yield* wait(core.store.get(core.name, id)), revision = now && revisionOf(now)
     predecessors.push({ entry: core.refOf(id), outcome: !now ? 'missing' : now.supersededBy === held.nodeId ? 'ended' : 'changed', ...(revision !== undefined && { revision }) })
   }
   return { applied: true, successor: core.refOf(held.nodeId), revision: String(held.revision), predecessors, ran: [], receipt: receiptOf(core, held, true) }

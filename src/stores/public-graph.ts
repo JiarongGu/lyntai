@@ -5,6 +5,7 @@ import type { AtOnce } from './graph-state.ts'
 import type { Promised } from './postgres/client.ts'
 
 const methods = {
+  atomic: true, replacedBy: true,
   upsert: true, seed: true, neighbours: true, get: true, preceding: true, removeEdges: true, touch: true, link: true, linkMany: true, writeBack: true,
   prune: true, delete: true, forget: true, recordReviews: true, reviews: true, recordSubjects: true, nodesBySubject: true, knownSubjects: true,
   count: true, supersede: true, end: true, confirm: true, due: true, linksAmong: true, receipt: true, upsertKeyed: true, linkKeyed: true,
@@ -34,6 +35,7 @@ function exported(task: GraphExport): GraphExport {
 /** Built-in adapters return plain objects whose functions close over the store. */
 export function asGraph<T extends GraphStore>(store: T): PublicGraph<T> {
   const graph: GraphStore = Object.fromEntries(Object.entries(store).filter(([method]) => Object.hasOwn(methods, method))) as GraphStore
+  if (store.atomic) graph.atomic = (work, cancel) => store.atomic!(within => work(asGraph(within)), cancel)
   graph.link = (engine, from, to, kind, weight, symmetric, cancel) => store.linkMany(engine, [{ from, to, kind, weight, symmetric }], cancel)
   graph.linkMany = (engine, edges) => {
     checked(edges)

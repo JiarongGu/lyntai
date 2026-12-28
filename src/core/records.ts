@@ -153,7 +153,18 @@ export interface ItemRelation {
   assertedByThis: boolean
 }
 
+export interface EarlierEntry {
+  reference: MemoryRef
+  headline: string
+  content?: string
+  at?: Date
+  reason?: string
+  revision?: string
+}
+
 export interface MemoryItem {
+  /** Immediate predecessors when the graph was opened with includePredecessors. */
+  earlier?: EarlierEntry[]
   reference: MemoryRef
   headline: string
   /** Full text for `detail: 'full'`, authoritative items and the entry opened by `expand`. */

@@ -153,7 +153,7 @@ Omit the target on silence, partial support or uncertainty. When nothing resolve
  * Whose words propose, and audit under `check: 'hard'`. `'current'` is what the .NET library says now. `'v7'` and `'v2'` are the
  * words of its commits 9e0f2c3c and 679c1423, with which these recipes were measured. A soft check has one wording only.
  */
-export type DreamWording = 'current' | 'v2' | 'v7'
+export type DreamWording = 'current' | 'v2' | 'v7' | 'standalone'
 
 export interface Wording {
   propose: Asked
@@ -164,8 +164,16 @@ export interface Wording {
 
 const usual = changesSchema('"kind","text","evidence"')
 const seventhCheck: Asked = { instructions: hardCheck('', ''), schema: checksSchema(['wrongSpeaker']) }
+const currentCheck = { instructions: hardCheck('"misattributed":false,', misattribution), schema: checksSchema(['wrongSpeaker', 'misattributed']) }
+const standalone = `${current}
+
+Each text is read later by somebody who sees neither these records nor their numbers, and beside others that are not shown here. Write whole
+sentences in the language of the records cited, and begin with who said or did what, never with a heading such as "Tom's week." Never write a
+passage number in text, neither (3) nor record 3. Never write that something is not said, not stated, not named or not confirmed: another record
+may say it. Leave it out.`
 export const wordings: Readonly<Record<DreamWording, Wording>> = {
-  current: { propose: { instructions: current, schema: usual }, hardCheck: { instructions: hardCheck('"misattributed":false,', misattribution), schema: checksSchema(['wrongSpeaker', 'misattributed']) } },
+  current: { propose: { instructions: current, schema: usual }, hardCheck: currentCheck },
+  standalone: { propose: { instructions: standalone, schema: usual }, hardCheck: currentCheck },
   v7: { propose: { instructions: seventh, schema: usual }, hardCheck: seventhCheck },
   // it had no check of its own, and where one was tried on it, that was the one of v7
   v2: { propose: { instructions: second, schema: changesSchema('"kind","text","reason","evidence"') }, hardCheck: seventhCheck, asksReason: true },

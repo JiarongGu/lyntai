@@ -11,7 +11,7 @@ import { matchedIn, validityOf, type GraphEdgeWrite, type GraphNeighbour, type G
 import { cutToBudget } from '../text/budget.ts'
 import { matcherOf } from '../text/matcher.ts'
 import { applyVerdict, askVerdict } from '../verdicts.ts'
-import { bounded, contentOf, idIn, statesEnd, type GraphCore, type LensedRead } from './core.ts'
+import { bounded, contentOf, idIn, present, revisionOf, statesEnd, type GraphCore, type LensedRead } from './core.ts'
 import { isThisWrite } from './writing.ts'
 
 /**
@@ -123,6 +123,22 @@ export async function recall(core: GraphCore, query: MemoryQuery, { learns = tru
   }
   if (explain) result.candidates = [...explained(core, { candidates, ranked, order: [...placed, ...order.slice(page)], placed, kept, items: result.items, shown, verdict }), ...outside]
   return { recall: result, nodes, gathered: all }
+}
+
+/** One reverse lookup for the delivered page. Earlier entries take no part in ranking or learning. */
+export async function withPredecessors(core: GraphCore, { recall, nodes }: Read, cancel?: Cancel): Promise<MemoryRecall> {
+  if (!nodes.length) return recall
+  const targets = new Map(nodes.map(node => [node.id, node.taskKey]))
+  const earlier = await core.store.replacedBy!(core.name, [...targets.keys()], cancel)
+  cancel?.signal?.throwIfAborted()
+  const bySuccessor = Map.groupBy(earlier.filter(node => node.engine === core.name && targets.get(node.supersededBy!) === node.taskKey), node => node.supersededBy)
+  return { ...recall, items: recall.items.map(item => {
+    const before = bySuccessor.get(Number(item.reference.id))
+    return before ? { ...item, earlier: before.map(node => present({
+      reference: core.refOf(node.id), headline: node.headline, content: item.content === undefined ? undefined : node.content,
+      at: node.supersededAt, reason: node.endedReason, revision: revisionOf(node),
+    })) } : item
+  }) }
 }
 
 const idOf = ({ candidate }: Ranked): number => candidate.node.id

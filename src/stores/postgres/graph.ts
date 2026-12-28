@@ -1,4 +1,5 @@
 import { readBits } from '../../core/provenance.ts'
+import { run } from '../../core/graph/steps.ts'
 import { anchorPosition, anchorTime, anchorWhole } from '../../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError } from '../../core/errors.ts'
 import { finiteDifficulty, finiteStability, finiteWeight, touchedStability, unsetStability } from '../../core/finite.ts'
@@ -123,6 +124,13 @@ export function postgresGraph(db: Database, now: () => Date): PostgresGraph {
   }
 
   return {
+    atomic: (work, cancel) => db.transaction(async within => {
+      cancel?.signal?.throwIfAborted()
+      // Nested store calls join this transaction. A lost race must abort the whole batch.
+      const joined = { ...within, rollback: async (): Promise<void> => { throw new Error('Concurrent graph change. Retry the batch.') } }
+      await run(work(postgresGraph({ ...joined, transaction: step => step(joined) }, now)))
+      cancel?.signal?.throwIfAborted()
+    }, 'BEGIN ISOLATION LEVEL SERIALIZABLE'),
     upsert: async (write) => (await db.transaction((within) => upsertIn(within, write))).id,
 
     async seed(engine, taskKey, scope, query, limit, cancel) {

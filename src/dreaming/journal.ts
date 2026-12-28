@@ -49,6 +49,8 @@ export interface DreamSourcePolicy {
 }
 
 export interface DreamJournalOptions {
+  /** Keep outputs with surviving evidence after an edit. Defaults to invalidating the whole generation. */
+  selectiveInvalidation?: boolean
   /** Keeps the journals, each in a disabled entry of kind `dream.journal`, and the notes to dream over. */
   notes: CuratedStore
   ask?: DreamAsk
@@ -67,7 +69,7 @@ export interface DreamJournalOptions {
   /** Defaults to the time of the system. */
   now?: () => Date
 }
-const optionNames = ['notes', 'ask', 'clients', 'engine', 'graph', 'log', 'conversations', 'policy', 'vectors', 'now'] as const satisfies (keyof DreamJournalOptions)[]
+const optionNames = ['notes', 'ask', 'clients', 'engine', 'graph', 'log', 'conversations', 'policy', 'vectors', 'now', 'selectiveInvalidation'] as const satisfies (keyof DreamJournalOptions)[]
 const policyNames = ['grade', 'isOriginalNote', 'isOriginalEvent', 'isOriginalNode', 'isOriginalLogEntry', 'removeOriginal', 'related'] as const satisfies (keyof DreamSourcePolicy)[]
 
 /** Most rules in the context. */
@@ -123,6 +125,8 @@ export type DreamJournal = ReturnType<typeof dreamJournal>
  */
 export function dreamJournal(options: DreamJournalOptions) {
   onlyKnown('dreamJournal', options, optionNames)
+  const { selectiveInvalidation = false } = options
+  if (typeof selectiveInvalidation !== 'boolean') throw new ArgumentError('selectiveInvalidation must be a boolean.')
   const { notes, ask, clients = {}, engine, graph, log, conversations, policy = {}, vectors, now = () => new Date() } = options
   onlyKnown('policy', policy, policyNames)
   const underway = new Map<number, Underway>()
@@ -208,7 +212,7 @@ export function dreamJournal(options: DreamJournalOptions) {
     cancel?.signal?.throwIfAborted()
     const state = await load(book, cancel)
     if (state.pending) throw new Error(`Resume deletion of generation ${state.history.at(-1)?.id} first.`)
-    return new DreamSnapshot({ book, state, now, ...await sourcesOf(state.selection, cancel) })
+    return new DreamSnapshot({ book, state, now, selectiveInvalidation, ...await sourcesOf(state.selection, cancel) })
   }
 
   /** Write the next state, unless somebody else has written since this one was read. */
@@ -290,13 +294,13 @@ export function dreamJournal(options: DreamJournalOptions) {
         const own: Cancel = { signal: cancel?.signal ? AbortSignal.any([cancel.signal, under.stop.signal]) : under.stop.signal }, before = await read(book, own)
         if (before.stale) throw new Error('Undo or clear the stale generation before dreaming again.')
         const { state: { selection }, fingerprints, unread, links, sources } = insidesOf(before), { graphEngine: name } = selection, store = name === undefined ? undefined : memberOf(name)?.store
-        const { generation } = await plan({
+        const { generation, rejected } = await plan({
           sources, fingerprints: fingerprints.all(), links: links.map(({ from, to, kind }) => ({ from: `graph/${from}`, to: `graph/${to}`, kind })), ...(before.active && { active: before.active }), unread: unread(),
           corrected: before.intuitions.filter(({ correctedAt }) => correctedAt).flatMap(({ claim }) => [claim.text, displayText(claim)]), ...(policy.related && { related: (source) => policy.related!(source) }),
           // by the index of words alone, for anything else could ask an embedder
           ...(store && { matching: async (text, limit) => (await store.seed(name!, selection.taskKey, selection.scope, text, limit, own)).filter(({ matched }) => matched === true).map(({ id }) => `graph/${id}`) }),
         }, { ask: selected, client }, resolved, { now, cancel: own })
-        return new DreamPlan(before, generation)
+        return new DreamPlan(before, generation, resolved?.explainRejections ? rejected : undefined)
       } finally {
         if (--under.count === 0) {
           under.drained.resolve()
@@ -330,7 +334,8 @@ export function dreamJournal(options: DreamJournalOptions) {
       const rules = new Set(outputsOf(active).filter(({ promote }) => promote).map(keyOf))
       if (keep.size > mostInContext || ![...keep].every((key) => rules.has(key))) throw new ArgumentError(`Select up to ${mostInContext} proposed rules.`)
       const { state } = insidesOf(current), choose = (change: DreamChange): DreamChange => ({ ...change, accepted: keep.has(keyOf(change)) })
-      return select(book, state, [...state.history.slice(0, -1), { ...active, changes: active.changes.map(choose), retained: active.retained.map(choose) }], cancel)
+      const original = state.history.at(-1)!
+      return select(book, state, [...state.history.slice(0, -1), { ...original, changes: original.changes.map(choose), retained: original.retained.map(choose) }], cancel)
     },
 
     resumeDeletion,
@@ -339,7 +344,8 @@ export function dreamJournal(options: DreamJournalOptions) {
     async undo(book: number, generation: string, revision: number, cancel?: Cancel): Promise<boolean> {
       const current = await read(book, cancel), { history, stale, active, headId } = current
       if (current.revision !== revision || headId !== generation || history.length === 0 || active?.deleteOriginals) return false
-      return select(book, insidesOf(current).state, stale ? history : history.slice(0, -1), cancel)
+      const { state } = insidesOf(current)
+      return select(book, state, selectiveInvalidation ? state.history.slice(0, -1) : stale ? history : history.slice(0, -1), cancel)
     },
 
     /** Stop what is being dreamt here for this journal, wait for it, and erase the history. Other processes have to stop theirs first. */

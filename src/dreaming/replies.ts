@@ -22,8 +22,25 @@ export const verdict = objectOf<{ id: number; support: (number[] | null)[] | nul
 export type Verdict = ReturnType<typeof verdict>
 export const review = objectOf<{ target: number; source: number; outcome: string | null }>({ target: whole, source: whole, outcome: text })
 
-/** The list named `field` in the reply, unread, or an empty one if there is none. */
-export async function asked(model: Model, isChecking: boolean, { instructions, schema }: Asked, field: string, data: string, { maxTokens }: Pick<PlanOptions, 'maxTokens'>, cancel?: Cancel): Promise<{ call: DreamCall; rows: Parsed[] }> {
+/** Charge both attempts. Only describe errors we recognized, never interpolate a reply into instructions. */
+export async function asked(model: Model, words: Asked, field: 'changes' | 'checks' | 'reviews', data: string, options: PlanOptions, calls: DreamCall[], cancel?: Cancel, problem?: (rows: Parsed[]) => string | undefined) {
+  let prompt = words
+  for (let attempt = 0; ; attempt++) {
+    cancel?.signal?.throwIfAborted()
+    const { call, rows, hint } = await once(model, field !== 'changes', prompt, field, data, options, cancel)
+    const index = calls.push(call) - 1
+    if (!options.retryInvalid || call.status === 'failed') return { call, rows, index }
+    const issue = call.status === 'invalid-response' ? call.issue : problem?.(rows)
+    if (!issue) return { call, rows, index }
+    call.status = 'invalid-response'
+    call.issue = issue
+    const correction = hint ?? issue
+    prompt = { ...words, instructions: words.instructions + `\nThe previous response was invalid. ${correction} Return only the corrected JSON object with a "${field}" array.` }
+    if (attempt || calls.length >= options.maxCalls || options.room.sizeOf(data) > options.room.beside(prompt) + 2) return { call, rows, index }
+  }
+}
+
+async function once(model: Model, isChecking: boolean, { instructions, schema }: Asked, field: string, data: string, { maxTokens }: Pick<PlanOptions, 'maxTokens'>, cancel?: Cancel): Promise<{ call: DreamCall; rows: Parsed[]; hint?: string }> {
   const { ask, client = 'ask' } = model
   let attempt: Pick<DreamCall, 'provider' | 'model' | 'usage'> = {}
   const said = (status: DreamCall['status'], rows: Parsed[] = [], issue?: string) => ({ call: { client, ...attempt, status, ...(issue !== undefined && { issue }), rejected: 0, checking: isChecking }, rows })
@@ -49,6 +66,9 @@ export async function asked(model: Model, isChecking: boolean, { instructions, s
     return first && more.length === 0 && first[0] === field && Array.isArray(first[1]) ? said('readable', first[1], attempt.provider ? undefined : 'No provider attempt observed (possibly cached).') : said('invalid-response', [], `Expected a ${field} array.`)
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
-    return said('invalid-response', [], error.name)
+    const position = /at position (\d+)/.exec(error.message)?.[1]
+    const hint = error.message.startsWith('JSON is nested') ? 'JSON nesting exceeds 64 levels.'
+      : `Invalid JSON${position ? ' at position ' + position : ''}. Check quotes, commas and closing brackets.`
+    return { ...said('invalid-response', [], error.name), hint }
   }
 }

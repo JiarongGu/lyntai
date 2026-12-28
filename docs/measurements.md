@@ -1,6 +1,6 @@
 # Memory measurements
 
-These results come from Lyntai for .NET's `docs/memory-measurements.md`. They describe the measured .NET implementation and its prompts. The Node tests use fixed replies to check parsing and behavior. They give no estimate of answer quality or model cost. The historical comparison graded notes as `associative`. To reproduce that choice supply `policy: { grade: () => 'associative' }`. A private fixed prompt prefix from that run is unavailable. The current v7 implementation follows the current .NET handling of unread sources. The historical run recorded them differently in five of 40 comparisons. The reported 96.4% used the raw ranking. The current dream `lookup` shows originals and can produce a different page.
+The first three sections come from Lyntai for .NET's `docs/memory-measurements.md`. They describe the measured .NET implementation and its prompts. The Node tests use fixed replies to check parsing and behavior. They give no estimate of answer quality or model cost. The historical comparison graded notes as `associative`. To reproduce that choice supply `policy: { grade: () => 'associative' }`. A private fixed prompt prefix from that run is unavailable. The current v7 implementation follows the current .NET handling of unread sources. The historical run recorded them differently in five of 40 comparisons. The reported 96.4% used the raw ranking. The current dream `lookup` shows originals and can produce a different page.
 
 ## Second and seventh recipes
 
@@ -22,6 +22,43 @@ The .NET replay at `a22eef10` started with 1,091 passages and added 218, 218, 21
 ## Retrieval
 
 On 1,536 paired questions across ten LoCoMo conversations, the .NET retrieval experiment measured an evidence hit rate of 64.3% for the default graph, 64.5% for vector search and 70.3% with semantic seeding. It used `all-MiniLM-L6-v2` in process. No generation tokens were required. Hub correction changed the semantic result to 70.6%, losing nine hits and gaining thirteen. The reported paired test gave p = 0.523. The result supplied no reason to enable it by default.
+
+## Nights with the earlier Node implementation
+
+Commit `1ef85b2` recorded these December 2026 trials in “Nights with this package”. They used an earlier Node implementation at medium effort. Each cell compares version 0.2.0 with 0.3.0. Each model ran the bilingual bakery chat twice per round (57 messages, four writers, five days) and the Chinese family chat once (26 messages, three writers, three days). Claude Opus 5.6 wrote the chats, changed the implementation and judged the output. The reader was not independent.
+
+| Total per round | Claude Opus 5.6 | Claude Sonnet 5.6 | Claude Haiku 5.5 |
+| --- | ---: | ---: | ---: |
+| Entries and links that passed, bakery | 79 → 84 | 61 → 64 | 104 → 102 |
+| Entries and links that passed, family | 11 → 20 | 7 → 15 | 13 → 19 |
+| Texts stating gaps, bakery | 28 → 0 | 13 → 0 | 12 → 0 |
+| Texts containing passage numbers, bakery | 0 → 0 | 0 → 0 | 28 → 0 |
+| Entries refused by checks, both chats | 0 → 0 | 0 → 0 | 3 → 2 |
+
+Across 65 runs, Haiku returned invalid JSON for 6 of 126 proposals and unusable checks for 15 of 404 entries. The other models combined had 0 of 168 and 0 of 860 respectively. Input includes about 900 extra tokens per call from the command-line client. The ranges below cover the ten bakery nights per pairing in the last round.
+
+| Proposal and check models | Input tokens per night | Output tokens per night |
+| --- | ---: | ---: |
+| Opus 5.6 | 5,446–11,918 | 2,070–3,717 |
+| Sonnet 5.6 | 4,841–15,763 | 1,644–5,194 |
+| Haiku 5.5 | 5,382–14,083 | 5,111–30,347 |
+| Haiku 5.5 with Sonnet 5.6 checking | 5,407–15,082 | 4,631–23,266 |
+
+Several things changed together, including retrieval and duplicate handling. The counts cannot isolate the effect of the wording or retry. One intervening run with the same wording still had nine texts with passage numbers. At low effort Haiku stated gaps in two of 36 texts. A plan to pay became a completed payment and passed review. These trials give no answer accuracy score for the current package.
+
+## Compare one night
+
+No live model has been run on these new options in this port. From the source checkout run `node scripts/night.ts` with `NIGHT_URL` set to a full Chat Completions endpoint, `NIGHT_MODEL` to the model ID and optionally `NIGHT_KEY` to its bearer token. Alternatively pass a local module path as the first argument. It must export an `ask` function of type `DreamAsk`. The built-in client sends the schema in the system message. Use the same adapter and model on both sides.
+
+The script dreams over 12 invented theatre messages in English and Chinese in two fresh journals. It runs the default wording without retries, then `standalone` with `retryInvalid`. Both collect rejection details. Set `NIGHT_MATRIX=1` for two more runs with each option alone. Each run allows up to eight calls of 1,536 output tokens each. Repeat for a small model and record the model, effort, run count, token usage and mistakes.
+
+The JSON output includes replies, accepted changes, links, rejected rows, deferred work, attempts by phase and token totals when reported. Missing totals are `null`. A readable retry counts as recovered even if the check refuses the claim. Compare the flagged gaps and passage numbers with the actual texts and messages by hand. The patterns can miss paraphrases or count real hall numbers. Look for swapped speakers and plans stated as facts too. Treat model output and any saved report as untrusted.
+
+## Default behavior with the options off
+
+The comparison against the .NET library used the same inputs as the Node baseline at `718fae0`. The 14 groups of engine and tool checks contained 9,077 cases and 206,058 operations. All Node results matched that baseline. The comparison with .NET still reported 4,456 differences, including 3,800 inspection results, and another 13,516 differences in JSON presentation or messages. These are counts on deliberately varied test cases, including refusals.
+
+The dream replay compared 2,170 steps and 1,298 prompts in 80 scenarios with fixed answers. All steps matched under the reference comparison, which counts differences in error names separately. All 335 raw recall comparisons matched. On pages with dreams, 100 results involving `lookup` still differed as described in [migration](migration.md#differences-from-lyntai-for-net). The Node replay, including reads, matched the baseline after normalizing generated IDs. All 240 sample runs for matters, feelings and companions passed the separate comparison.
 
 ## Earlier port comparisons
 

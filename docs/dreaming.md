@@ -66,6 +66,22 @@ Supply named functions under `clients` and choose `client` per generation. A mis
 
 `DreamCall.issue` records the error's `name` if a client throws, or `Error` for an unnamed failure. It omits the exception message. Unreadable JSON gives `SyntaxError`. An unknown client gives `Unknown dream client.` A client that returns `failure` supplies the issue text itself.
 
+## Try one change at a time
+
+Pass any of these options to `journal.dream(book, options)`. None is part of a preset.
+
+- `instructions: 'standalone'` adds a paragraph to `'current'`. It asks the model to leave gaps in the record out of its conclusions and to keep passage numbers out of the text. It uses the same evidence numbers and checks. The paragraph costs input tokens and takes room away from sources. A model can still ignore it. The wording of `'current'`, `'v2'` and `'v7'` stays the same.
+- `retryInvalid: true` allows one more attempt for an unreadable proposal, check or intuition review. The request repeats the same data with a short explanation of the error. Examples include broken JSON, a missing array, a whole set of malformed proposals or a missing check for one claim. A mixed proposal reply keeps its usable rows. A retry can fill missing verdicts and cannot overturn a valid refusal. A failed client call, cancellation or a valid empty proposal gets no retry. Both calls count toward `maxCalls` and appear separately in `after.calls`. Each has the same output limit. If the correction would exceed `maxPromptBytes` or there are no calls left, it is skipped. An incomplete check can leave work unread. Allow for extra latency, tokens and fewer windows per night.
+- `explainRejections: true` adds `plan.rejected`. Each row identifies the proposal by zero-based `callIndex` in `after.calls` and `rowIndex` in that reply. Inspect the parsed `proposal`, the proposed `change` when available, and `detail`. The `why` field distinguishes invalid form (`form`), evidence rules (`evidence`), repetition (`there`) and checks (`check`, including a missing judgment). Unreadable JSON has no rows. Inspect the call's `issue` instead. Keeping replies in the plan costs memory and can expose source text. It adds no model calls. The journal saves the usual call summaries only.
+
+For a rejection by a check, `judgment` is `'refused'` for a negative verdict or `'unavailable'` when no usable judgment arrived. See [the night comparison](measurements.md#compare-one-night) for a reproducible run. The current options have no live model measurements yet.
+
+## Keep dreams with surviving evidence
+
+Normally a changed or missing source can invalidate the whole generation. Open the journal with `dreamJournal({ notes, selectiveInvalidation: true })` to filter each generation on read. A text keeps its unchanged citations and disappears when it loses the last one. A link needs both ends. A model review needs its new witness. A new original with the same text takes precedence. Explicitly folded evidence can still stand for a deleted original.
+
+The filtered history stays usable for the next dream. An edited source is unread again. This costs a scan of the evidence and sources for each generation and makes no model calls. Surviving text is neither rewritten nor checked again. It can still contain details from a removed source. Stored history and undo retain the original evidence. Use separate data removal procedures for privacy.
+
 ## Inspect, apply and revisit
 
 - `plan.before` holds the snapshot read. `plan.after.changes` lists proposals with evidence and reasons. `withRelation(index, relation)` adds an explicit relation. `select(approved, promoted)` takes zero-based indices. At most three rules can be in context.

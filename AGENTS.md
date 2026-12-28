@@ -6,7 +6,7 @@ Keep one Node.js package for long-term memory. Applications supply models and da
 
 Use Lyntai for .NET and its memory samples to decide behavior, including defaults, failures and edge cases. Read the test body and implementation together. Keep the method map in `test/port.tsv` current. Document missing behavior and its consequences in `docs/migration.md` and report it.
 
-Use functions, options, plain data, promises and `AbortSignal`. Run dreams only on request and keep both `v2` and `v7` available. In a dream graph, `lookup` returns the available originals behind a matching dream. Return the dream itself only when none remain. Keep raw ranking accessible. Let callers choose when to follow a lead from `wander`, look it up or open it.
+Use functions, options, plain data, promises and `AbortSignal`. Run dreams only on request and keep both `v2` and `v7` available. In a dream graph, `lookup` returns the available originals behind a matching dream. Return the dream itself when no originals remain or none fits the budget. Keep raw ranking accessible. Let callers choose when to follow a lead from `wander`, look it up or open it.
 
 ## Keep the boundaries
 

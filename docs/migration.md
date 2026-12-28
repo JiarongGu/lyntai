@@ -25,6 +25,12 @@ See [test coverage](test-coverage.md) for the counts and .NET-specific exclusion
 - Select SQLite tables with `features` or set `migrate: false` to manage the schema yourself. The PostgreSQL adapter installs its memory tables together and creates the vector table on demand. The SQLite busy timeout can block the thread for 30 seconds. Use a worker if the application must remain responsive during contention.
 - Use `evictionFromEnv()` for the four memory environment variables and `composeCurated` for catalog sections. See [stores](files.md) and [reading](reading.md).
 
+## Optional additions in Node
+
+These additions require no table or column changes. The existing calls retain their defaults. The .NET samples have no equivalent switches for the [extra wording, correction attempt, rejection list or selective handling of evidence](dreaming.md#try-one-change-at-a-time). They can produce different prompts, call counts and visible generations. Selective reads can keep text based partly on an edited source. Other readers still apply their own rules to the stored journal.
+
+Graph readers can [include immediate predecessors](writing.md#read-predecessors) and [show matter references](extensions.md#return-to-open-matters). Both expose more information to the recipient. A [graph batch](writing.md#commit-a-batch) extends atomic replacement to a list of approved edits within one graph and task. Other engines and external indexes are outside that transaction. The method map covers the reference methods. These opt-in paths have separate Node tests.
+
 ## Limits of the comparison
 
 - Prefer complete ISO timestamps with explicit offsets. The tools can disagree on accepting short dates such as `1/2/26` or times such as `T09:30`. Local file dates can differ for very early years or times without a date. Only JSON text distinguishes `1.0` or `1E0` from `1` once it reaches a tool.

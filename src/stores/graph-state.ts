@@ -1,6 +1,7 @@
 // The graph that both stores of this process hold, so that they can't differ. A change is planned first, which alters nothing, and
 // then applied: the store in memory applies it at once, and the one in files writes it down in between.
 
+import { runNow } from '../core/graph/steps.ts'
 import type { Provenance } from '../core/provenance.ts'
 import { anchorPosition, anchorTime, anchorWhole } from '../core/anchor.ts'
 import { ArgumentError, ArgumentRangeError, KeyConflictError } from '../core/errors.ts'
@@ -935,7 +936,7 @@ export interface Keeper {
   graph(): GraphState
   /** Write a planned change and apply it, or do neither. */
   commit(change: GraphChange, engine: string, route: Route): void
-  transaction<T>(work: () => T): T
+  transaction<T>(work: () => T, batch?: boolean): T
   close(): void
 }
 
@@ -1052,6 +1053,11 @@ export function entryStore({ graph, commit, transaction, close }: Keeper): Entry
     note: (engine, taskKey, name, value) => commit(graph().planNote(engine, taskKey, name, value), engine, 'lines'),
     notes: (engine, taskKey, prefix) => graph().notes(engine, taskKey, prefix),
     transaction,
+    atomic: (work, cancel) => transaction(() => {
+      cancel?.signal?.throwIfAborted()
+      runNow(work(store))
+      cancel?.signal?.throwIfAborted()
+    }, true),
     close,
   }
   return store

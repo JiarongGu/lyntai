@@ -53,6 +53,8 @@ try {
 
 Open each store on a folder and call its `close()` when finished. A process keeps the index in memory and writes changes through to disk. Give one process exclusive use. Close all writers before editing the files. The reader accepts .md and .MD records in UTF-8 or byte-order-marked UTF-16. Dates without an offset use local time. Unreadable records are skipped with a warning. Keep the journal with the files so interrupted changes can be recovered.
 
+A [graph batch](writing.md#commit-a-batch) uses a single journal commit. Refreshing existing entry files can also write a temporary `state/batch-undo.json` containing their earlier text and metadata. Allow space for those copies. After an interruption, reopen the folder with this version of Node's adapter before switching readers. It checks the committed write count and restores the old files if needed. Other readers do not recover this temporary file. New entry files without a committed journal line are skipped and their IDs remain reserved.
+
 ```js
 import assert from 'node:assert/strict'
 import { fileGraph, graphMemory } from 'lyntai'
