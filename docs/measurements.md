@@ -118,8 +118,9 @@ Output includes reasoning. Haiku exceeded the default `maxTokens` of 1,536 in 13
 
 Of the first attempts at a proposal, 1 of 66 by Haiku was unreadable and 0 of 139 by the others. With `retryInvalid`, 9 of 32 checks by Haiku had an unusable row and none of 75 by the others. Without it, one Sonnet check in 36 came back as prose. That lost two texts and left nine messages for the next night.
 
-- Of the 9 second attempts 8 were usable. Four of them saved 10 texts.
-- **The other five were about links only and saved nothing**, because a link stays without a verdict. One of these failed twice. It left nine messages unread that would have counted as read without the option.
+- Of the 9 second attempts 8 were usable. Five of them saved 11 texts.
+- **The other four were about links only and saved nothing**, because a link stays without a verdict. One of these failed twice. It left nine messages unread that would have counted as read without the option.
+- **Changed since:** an unusable verdict on links alone no longer causes a second attempt. The recorded replies of the 40 theatre nights with the option gave the same entries with 84 calls instead of 86.
 - An attempt cost about 2,770 input and 2,520 output tokens on average, roughly half a theatre night for Haiku in input and a quarter in output.
 - The two unreadable replies from runs without the option were replayed with it, three times each. All six second attempts were usable.
 - Haiku often gives one support array per sentence. The library separates sentences only at a space or line break, so a Chinese text without spaces counts as one. One theatre night without the option lost four of its five texts this way.
@@ -127,6 +128,13 @@ Of the first attempts at a proposal, 1 of 66 by Haiku was unreadable and 0 of 13
 ### An edit under selective invalidation
 
 Five trials stored the fair in a SQLite graph, dreamt once with 60 rows and replaced one message, “the bakery now delivers at nine”, with a correction. Sonnet and Opus ran twice and Haiku once. With `selectiveInvalidation` 9 to 20 dreams stayed instead of none. In all five, a text went on saying nine o'clock, without the citation. The next dream didn't change it. In the three trials that logged the request, it wasn't shown to the model. `lookup` returned the corrected message, while `wander` put the old text above it.
+
+**Changed since:** `selectiveInvalidation` now puts away every dream that cites a changed message and reads the other messages it cited again. Five new trials used the same models, chat and edit.
+
+- The dreams put away were exactly those that cited the message, 1 or 2 of 9 to 12. No text said that the bakery would deliver at nine any more.
+- Between 6 and 13 messages became unread. The next dream was shown all of them. Texts and links then cited each one again, apart from one message in two of the trials.
+- In all five a new text gave the corrected time of eleven.
+- That dream took 2 or 3 calls and 5,774 to 13,116 input tokens. It was also shown neighbors that had been read, 22 to 36 messages in all, and told the unchanged matter of the posters a second time in every trial.
 
 ### A trial check that sees dates
 

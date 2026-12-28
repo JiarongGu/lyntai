@@ -56,11 +56,12 @@ export async function check(claims: readonly DreamChange[], links: readonly Drea
     function problem(rows: Parsed[]): string | undefined {
       const found = byNumber(rows, verdict, ({ id = 0 }) => id)
       let issue: string | undefined
-      for (const [i, { statements, sources }] of batch.entries()) {
+      for (const [i, { change, statements, sources }] of batch.entries()) {
         const id = i + 1, row = found.get(id)
         if (held.has(id)) continue
         if (row && (refusal(row) || usable(row, statements, sources))) held.set(id, row)
-        else issue ??= `Expected one check for id ${id} with contradicts, kept and ${statements} support arrays using sources 1 to ${sources}.`
+        // a link stays without a judgment, so nothing is won by asking for one again
+        else if (change.kind !== 'link') issue ??= `Expected one check for id ${id} with contradicts, kept and ${statements} support arrays using sources 1 to ${sources}.`
       }
       return issue
     }

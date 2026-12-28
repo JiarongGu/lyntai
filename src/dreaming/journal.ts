@@ -49,7 +49,10 @@ export interface DreamSourcePolicy {
 }
 
 export interface DreamJournalOptions {
-  /** Keep outputs with surviving evidence after an edit. Defaults to invalidating the whole generation. */
+  /**
+   * Once an original is changed or removed, put away only the dreams that cite it and read the others they cited again. Defaults to
+   * false, where the whole generation is stale.
+   */
   selectiveInvalidation?: boolean
   /** Keeps the journals, each in a disabled entry of kind `dream.journal`, and the notes to dream over. */
   notes: CuratedStore
@@ -331,10 +334,11 @@ export function dreamJournal(options: DreamJournalOptions) {
     async setContext(book: number, revision: number, keys: Iterable<string>, cancel?: Cancel): Promise<boolean> {
       const current = await read(book, cancel), { active } = current, keep = new Set(keys)
       if (current.revision !== revision || !active) return false
-      const rules = new Set(outputsOf(active).filter(({ promote }) => promote).map(keyOf))
-      if (keep.size > mostInContext || ![...keep].every((key) => rules.has(key))) throw new ArgumentError(`Select up to ${mostInContext} proposed rules.`)
       const { state } = insidesOf(current), choose = (change: DreamChange): DreamChange => ({ ...change, accepted: keep.has(keyOf(change)) })
-      const original = state.history.at(-1)!
+      // a folded dream that came back is stored with the next generation, and can be chosen from then on
+      const original = state.history.at(-1)!, stored = new Set(outputsOf(original).map(keyOf))
+      const rules = new Set(outputsOf(active).filter(({ promote }) => promote).map(keyOf).filter((key) => stored.has(key)))
+      if (keep.size > mostInContext || ![...keep].every((key) => rules.has(key))) throw new ArgumentError(`Select up to ${mostInContext} proposed rules.`)
       return select(book, state, [...state.history.slice(0, -1), { ...original, changes: original.changes.map(choose), retained: original.retained.map(choose) }], cancel)
     },
 

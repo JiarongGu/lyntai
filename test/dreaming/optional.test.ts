@@ -173,7 +173,7 @@ test('rejection details identify the original rows and stay out of stored histor
   assert.doesNotMatch((await notes.get(book))!.content, /denied|misattribution/)
 })
 
-for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + ' removes only stale citations and hides unsupported dreams', async t => {
+for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + ' puts away only the dreams over an edit and reads the rest of their sources again', async t => {
   let notes: CuratedStore
   t.after(async () => { if (sqlite) sqlite.close(); else await notes?.close?.(); await pg?.close() })
   const pg = backend === 'postgres' ? await startPostgres() : undefined
@@ -185,45 +185,138 @@ for (const backend of ['memory', 'files', 'sqlite', 'postgres']) test(backend + 
   const plan = await journal.dream(book, { ...classic, retryInvalid: true, instructions: 'standalone', explainRejections: true })
   assert.equal(plan.rejected!.length, 1)
   assert.ok(await journal.apply(plan.select([0,1,2],[0])))
-  const before = await read()
-  const [one, two] = before.sources.map(s => Number(s.key.slice(5)))
-  await notes.update(one!, { content: 'Blue changed' }, before.sources[0]!.revision)
-  const old = await dreamJournal({ ...settings, selectiveInvalidation: false }).read(book)
-  assert.equal(old.stale, true)
+  const before = await read(), [one, two] = before.sources.map(s => s.key)
+  assert.deepEqual(before.context, [lesson.text])
+  await notes.update(Number(one!.slice(5)), { content: 'Blue changed' }, before.sources[0]!.revision)
+  assert.equal((await dreamJournal({ ...settings, selectiveInvalidation: false }).read(book)).stale, true)
   const revised = await read()
   assert.equal(revised.stale, false)
-  assert.deepEqual(revised.context, [lesson.text])
-  assert.deepEqual(outputsOf(revised.active!).map(d => [d.text, d.evidence.length]), [[lesson.text, 1], ['independent', 2]])
-  assert.deepEqual(revised.entries.find(e => e.change?.text === lesson.text)?.sources, ['note/' + two])
-  const page = await (await revised.build()).recall({ ...place, query: 'Jobs', lens: 'lookup', detail: 'full', limit: 1 })
-  assert.equal(page.items[0]?.content, 'Red queue')
-  const pending = await journal.dream(book)
-  assert.ok(pending.after.deferred.includes('note/' + one))
-  await notes.remove(two!)
+  assert.deepEqual(revised.context, [])
+  assert.deepEqual(outputsOf(revised.active!).map(d => [d.text, d.evidence.length]), [['independent', 2]])
+  for (const lens of ['lookup', 'wander']) {
+    const page = await (await revised.build()).recall({ ...place, query: 'Jobs use queue', lens, detail: 'full' })
+    assert.ok(page.items.every(i => i.content !== lesson.text))
+  }
+  assert.deepEqual((await journal.dream(book)).after.deferred, [one, two])
   assert.equal(await journal.apply(plan), false)
-  const gone = await read()
-  assert.deepEqual(gone.context, [])
-  assert.deepEqual(outputsOf(gone.active!).map(d => d.text), ['independent'])
   provider.propose(topic('after edit'))
-  const next = await journal.dream(book, classic)
-  assert.ok(await journal.apply(next))
+  const again = await journal.dream(book, {})
+  assert.match(provider.calls.at(-1)!.user, /Blue changed.*Red queue/)
+  assert.ok(await journal.apply(again))
   const saved = await read()
   assert.deepEqual(saved.active!.retained.map(d => d.text), ['independent'])
+  assert.deepEqual(saved.active!.changes.map(d => d.text), ['after edit'])
+  assert.deepEqual(saved.active!.deferred, [])
   assert.ok(await journal.undo(book, saved.headId!, saved.revision))
   assert.deepEqual(outputsOf((await read()).active!).map(d => d.text), ['independent'])
+  assert.deepEqual((await journal.dream(book)).after.deferred, [one, two])
 })
 
-test('a surviving intuition is reviewable and folded sources stay folded', async () => {
-  const { journal, book, notes, read, propose, provider } = await fixture(undefined, { selectiveInvalidation: true })
+/** The numbers under which a full window shows these texts. */
+async function numbers({ provider, journal, book }: Awaited<ReturnType<typeof fixture>>) {
+  provider.propose()
+  await journal.dream(book, classic)
+  const rows = JSON.parse(provider.calls.at(-1)!.user) as { source: number; text: string }[]
+  return (...texts: string[]) => texts.map(text => rows.find(r => r.text === text)!.source)
+}
+const selective = { selectiveInvalidation: true }
+
+test('what was made of a dream goes with it, and what rests on other sources stays', async () => {
+  const fixed = await fixture(['one', 'two', 'three', 'four'], selective), { journal, book, notes, read, add, propose } = fixed
+  assert.ok(await journal.apply(await propose(topic('base'), topic('other', 3, 4))))
+  const five = `note/${await add('five')}`, at = await numbers(fixed)
+  assert.ok(await journal.apply(await propose(topic('child', ...at('base', 'five')), topic('cousin', ...at('other', 'five')))))
+  await notes.update(1, { content: 'one, corrected' }, 1)
+  const left = await read()
+  assert.deepEqual(outputsOf(left.active!).map(d => d.text), ['other', 'cousin'])
+  assert.deepEqual((await journal.dream(book)).after.deferred, ['note/1', 'note/2', five])
+  await notes.remove(1)
+  assert.deepEqual((await journal.dream(book)).after.deferred, ['note/2', five])
+})
+
+test('a guess stands without its confirmation, and after a lost correction its sources are read again', async () => {
+  for (const outcome of ['confirmed', 'corrected']) {
+    const { provider, journal, book, notes, read, add, propose } = await fixture(undefined, selective)
+    provider.check(hunch)
+    assert.ok(await journal.apply(await propose(topic('hunch'))))
+    const id = await add('later')
+    provider.verdicts.push(JSON.stringify({ reviews: [{ target: 1, source: 1, outcome }] }))
+    assert.ok(await journal.apply(await propose()))
+    assert.equal((await read()).score()[outcome as 'confirmed'], 1)
+    await notes.remove(id)
+    const left = await read()
+    assert.equal(left.score().open, 1)
+    assert.equal(outputsOf(left.active!).length, Number(outcome === 'confirmed'))
+    assert.deepEqual((await journal.dream(book)).after.deferred, outcome === 'confirmed' ? [] : ['note/1', 'note/2'])
+  }
+})
+
+test('a verdict of the host goes with its guess and not with an original in its words', async () => {
+  const { provider, journal, notes, read, add, propose } = await fixture(undefined, selective)
   provider.check(hunch)
   const claim = topic('hunch')
   assert.ok(await journal.apply(await propose(claim)))
-  await notes.remove(1)
   assert.ok(await journal.apply((await read()).review(keyOf(claim), 'confirmed', 'yes')))
+  await add('yes')
   assert.equal((await read()).score().confirmed, 1)
-  const fold = await fixture(undefined, { selectiveInvalidation: true })
-  fold.provider.propose(topic('fold'))
-  assert.ok(await fold.journal.apply(await fold.journal.dream(fold.book, { ...classic, deleteOriginals: true })))
-  assert.equal((await fold.read()).entries[0]?.text, 'fold')
-  assert.equal(await journal.undo(book, (await read()).headId!, (await read()).revision), true)
+  await notes.remove(1)
+  assert.deepEqual((await read()).score(), { confirmed: 0, corrected: 0, open: 0 })
+})
+
+test('a dream waiting to be made anew is left to its sources once one of them changed', async () => {
+  const fixed = await fixture(['one', 'two', 'three'], selective), { journal, book, notes, read, add, propose } = fixed
+  assert.ok(await journal.apply(await propose(topic('base'))))
+  const first = await numbers(fixed)
+  assert.ok(await journal.apply(await propose(topic('child', ...first('base', 'three')))))
+  const four = `note/${await add('four')}`, at = await numbers(fixed), [revises] = at('base')
+  assert.ok(await journal.apply(await propose({ ...topic('revision', ...at('base', 'four')), revises })))
+  assert.equal((await read()).active!.rebuilds.length, 1)
+  await notes.update(3, { content: 'three, corrected' }, 1)
+  const left = await read()
+  assert.deepEqual(outputsOf(left.active!).map(d => d.text), ['revision'])
+  assert.deepEqual(left.active!.rebuilds, [])
+  assert.deepEqual((await journal.dream(book)).after.deferred, ['note/1', 'note/2', 'note/3', four])
+})
+
+test('a folded dream comes back when its revision goes, for its originals are deleted', async () => {
+  const fixed = await fixture(['one', 'two'], selective), { provider, journal, book, notes, read, add, propose } = fixed
+  provider.propose({ ...lesson, text: 'fold' })
+  const fold = await journal.dream(book, { ...classic, deleteOriginals: true })
+  assert.ok(await journal.apply(fold.select([0], [0])))
+  assert.deepEqual((await read()).entries.map(e => e.text), ['fold'])
+  const id = await add('three'), at = await numbers(fixed), [revises] = at('fold')
+  assert.ok(await journal.apply(await propose({ ...topic('revision', ...at('fold', 'three')), revises })))
+  assert.deepEqual(outputsOf((await read()).active!).map(d => d.text), ['revision'])
+  await notes.update(id, { content: 'three, corrected' }, 1)
+  const left = await read(), [back] = outputsOf(left.active!)
+  assert.deepEqual(left.entries.map(e => e.text), ['three, corrected', 'fold'])
+  assert.deepEqual([left.context, back!.origin], [[], fold.after.id])
+  await assert.rejects(journal.setContext(book, left.revision, [keyOf(back!)]), /proposed rules/)
+  assert.ok(await journal.apply(await propose(topic('anew'))))
+  const saved = await read()
+  assert.deepEqual(outputsOf(saved.active!).map(d => d.text), ['fold', 'anew'])
+  assert.ok(await journal.setContext(book, saved.revision, [keyOf(back!)]))
+  assert.deepEqual((await read()).context, ['fold'])
+})
+
+test('an unusable verdict on a link alone asks for nothing, and none is waited for in a correction', async () => {
+  const { provider, journal, book } = await fixture()
+  const split = { ...row, id: 2, support: [[1], [2]] }
+  provider.propose(topic('claim'), link)
+  provider.check(row, split)
+  const one = await journal.dream(book, { retryInvalid: true })
+  assert.deepEqual(one.after.calls.map(c => c.status), ['readable', 'readable'])
+  provider.propose(topic('claim'), link)
+  provider.check({ ...row, support: [] }, split)
+  provider.check(row, split)
+  const two = await journal.dream(book, { retryInvalid: true })
+  assert.deepEqual(two.after.calls.map(c => c.status), ['readable', 'invalid-response', 'readable'])
+  for (const { after } of [one, two]) {
+    assert.deepEqual(after.changes.map(c => c.kind), ['topic', 'link'])
+    assert.equal(after.skippedSources, 0)
+  }
+  provider.propose(topic('claim'), link)
+  provider.judgments.push('bad')
+  provider.check(row, { ...split, contradicts: true })
+  assert.deepEqual((await journal.dream(book, { retryInvalid: true })).after.changes.map(c => c.kind), ['topic'])
 })

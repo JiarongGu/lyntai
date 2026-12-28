@@ -9,7 +9,7 @@ import { isBlank } from '../core/text/search-terms.ts'
 import { verdictOn } from './checks.ts'
 import type { DreamRejection } from './planner.ts'
 import { buildGraph, type DreamGraph, type DreamReading } from './graph.ts'
-import { displayText, keyOf, outputsOf, type DreamChange, type DreamFeedback, type DreamGeneration, type DreamSource } from './records.ts'
+import { displayText, keyOf, outputsOf, type DreamChange, type DreamFeedback, type DreamGeneration, type DreamRebuild, type DreamSource } from './records.ts'
 import { Fingerprints, type DreamScope, type DreamState } from './state.ts'
 
 /** What can be read: an original with a `source` of its own, or what a dream made of several. */
@@ -62,7 +62,7 @@ export class DreamSnapshot {
   readonly headId: string | undefined
   /** The latest generation cites an original that was changed or removed. `undo` or `clear` it before the next dream. */
   readonly stale: boolean
-  /** Generations whose originals are still as they were, oldest first. */
+  /** Generations whose originals are still as they were, oldest first. With `selectiveInvalidation` all of them, each without the dreams that were put away. */
   readonly history: readonly DreamGeneration[]
   /** The latest generation, unless it is stale. */
   readonly active: DreamGeneration | undefined
@@ -77,9 +77,8 @@ export class DreamSnapshot {
     this.revision = state.revision
     this.selection = state.selection
     this.sources = sources
-    this.history = read.selectiveInvalidation
-      ? state.history.map(generation => surviving(generation, sources, fingerprints))
-      : state.history.filter((generation) => holds(generation, sources, fingerprints))
+    const standing = read.selectiveInvalidation ? state.history.map((generation, i) => standingOf(generation, state.history.slice(0, i), sources, fingerprints)) : undefined
+    this.history = standing?.map(({ generation }) => generation) ?? state.history.filter((generation) => holds(generation, sources, fingerprints))
     this.headId = state.history.at(-1)?.id
     this.stale = this.headId !== this.history.at(-1)?.id
     this.active = this.stale ? undefined : this.history.at(-1)
@@ -89,11 +88,11 @@ export class DreamSnapshot {
       ...sources.map(({ text, grade, key }): DreamEntry => ({ text, grade, sources: [key] })),
       ...outputs.filter(({ kind, text }) => kind !== 'link' && !texts.has(text)).map((change): DreamEntry => ({ text: displayText(change), grade: 'associative', sources: change.evidence.map(({ key }) => key), change })),
     ]
-    const { active } = this, deferred = new Set(active?.deferred)
+    const { active } = this, deferred = new Set(active?.deferred), released = standing?.at(-1)?.released
     insides.set(this, {
       ...read, fingerprints,
-      // all of them before the first dream, and else what that one hasn't read as it is now
-      unread: () => sources.filter(({ key }) => !active || active.inputs[key] !== fingerprints.of(key) || deferred.has(key)).map(({ key }) => key),
+      // all of them before the first dream, and else what that one hasn't read as it is now, or what no longer has the dream it was read for
+      unread: () => sources.filter(({ key }) => !active || active.inputs[key] !== fingerprints.of(key) || deferred.has(key) || released?.has(key)).map(({ key }) => key),
     })
   }
 
@@ -157,29 +156,44 @@ function holds(generation: DreamGeneration, sources: readonly DreamSource[], fin
   return !sources.some(({ key, text }) => made.has(text) && !isAsRead(key))
 }
 
-/** Project each generation without rewriting the evidence kept for history and undo. Evidence already includes ancestors' originals. */
-function surviving(generation: DreamGeneration, sources: readonly DreamSource[], fingerprints: Fingerprints): DreamGeneration {
-  const unchanged = (key: string) => fingerprints.has(key) && fingerprints.of(key) === generation.inputs[key]
-  const collisions = new Set(sources.filter(source => !unchanged(source.key)).map(source => source.text))
-  const removed = new Set<string>()
-  function keep(change: DreamChange): DreamChange[] {
-    const evidence = change.evidence.filter(e => e.quote === '' || unchanged(e.key))
-    // A link needs both endpoints. Automatic feedback cites the new witness last.
-    const lostWitness = change.feedback && change.callIndex !== undefined && evidence.at(-1) !== change.evidence.at(-1)
-    if (!evidence.length || lostWitness || (change.kind === 'link' && evidence.length !== change.evidence.length)
-      || (change.kind !== 'link' && (collisions.has(change.text) || collisions.has(displayText(change))))) {
-      removed.add(keyOf(change))
-      return []
-    }
-    return [{ ...change, evidence }]
+interface Standing {
+  generation: DreamGeneration
+  /** What the dreams that were put away cited, to be read again. */
+  released: ReadonlySet<string>
+}
+
+/** Put away each change that cites an original that isn't as it was read, and leave the others. What is stored stays whole for undo. */
+function standingOf(generation: DreamGeneration, earlier: readonly DreamGeneration[], sources: readonly DreamSource[], fingerprints: Fingerprints): Standing {
+  const { inputs } = generation, isAsRead = (key: string) => fingerprints.has(key) && fingerprints.of(key) === inputs[key]
+  // a dream made of others has their originals among its own, so it goes with them
+  const isOut = ({ evidence }: DreamChange) => evidence.some(({ key, quote }) => quote !== '' && !isAsRead(key))
+  const out = [...generation.retained, ...generation.changes].filter(isOut)
+  // a later original in the words of a dream takes its place, and what was made of the dream stays
+  const later = new Set(sources.filter(({ key }) => !isAsRead(key)).map(({ text }) => text))
+  const isTaken = (change: DreamChange) => change.kind !== 'link' && change.feedback === undefined && (later.has(change.text) || later.has(displayText(change)))
+  const taken = new Set(outputsOf(generation).filter(isTaken).map(keyOf))
+  const left = (changes: readonly DreamChange[]) => changes.filter((change) => !isOut(change) && !isTaken(change)).map((change): DreamChange => ({
+    ...change, parents: change.parents.filter((key) => !taken.has(key)), parentDates: Object.fromEntries(Object.entries(change.parentDates).filter(([key]) => !taken.has(key))),
+  }))
+  const isUnsettled = (rebuild: DreamRebuild) => rebuild.sources.some((key) => Object.hasOwn(inputs, key) && !isAsRead(key))
+  const rest = { ...generation, retained: left(generation.retained), changes: left(generation.changes), rebuilds: generation.rebuilds.filter((rebuild) => !isUnsettled(rebuild)) }
+  return {
+    generation: { ...rest, retained: [...rest.retained, ...foldsUnder(out, rest, earlier)] },
+    // an intuition stands without its confirmation, so only that leaves nothing to read
+    released: new Set([...out.filter(({ feedback }) => feedback !== 'confirmed').flatMap(({ evidence }) => evidence.map(({ key }) => key)), ...generation.rebuilds.filter(isUnsettled).flatMap((rebuild) => rebuild.sources)]),
   }
-  const retained = generation.retained.flatMap(keep), changes = generation.changes.flatMap(keep)
-  function detach(change: DreamChange): DreamChange {
-    const parents = change.parents.filter(key => !removed.has(key))
-    return { ...change, parents, parentDates: Object.fromEntries(Object.entries(change.parentDates).filter(([key]) => !removed.has(key))) }
+}
+
+/** Folded dreams that nothing tells of any more once these are put away. Their originals are deleted and can't be read again. */
+function foldsUnder(out: readonly DreamChange[], rest: DreamGeneration, earlier: readonly DreamGeneration[]): DreamChange[] {
+  const told = new Set(outputsOf(rest).flatMap(({ evidence }) => evidence.map(({ key }) => key)))
+  const lost = new Set(out.flatMap(({ evidence }) => evidence).filter(({ key, quote }) => quote === '' && !told.has(key)).map(({ key }) => key)), back: DreamChange[] = []
+  if (lost.size > 0) for (const { id, proposedAt, ...of } of earlier.toReversed()) {
+    const found = outputsOf(of).filter(({ evidence }) => evidence.every(({ quote }) => quote === '') && evidence.some(({ key }) => lost.has(key)))
+    back.push(...found.map((change): DreamChange => ({ ...change, accepted: false, origin: change.origin ?? id, originDate: change.originDate ?? proposedAt })))
+    for (const { key } of found.flatMap(({ evidence }) => evidence)) lost.delete(key)
   }
-  const rebuilds = generation.rebuilds.map(row => ({ ...row, sources: row.sources.filter(unchanged) })).filter(row => row.sources.length)
-  return { ...generation, retained: retained.map(detach), changes: changes.map(detach), rebuilds }
+  return back
 }
 
 /** What a dream proposes, to be looked through and applied by the journal it came from. */
